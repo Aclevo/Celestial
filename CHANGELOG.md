@@ -3,6 +3,56 @@
 All notable changes to this project will be documented in this file.  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [v5.0.0] - UNRELEASED
+
+### Changed
+
+* rebase on [Debian 13.8 "trixie"](https://www.debian.org/releases/trixie/)
+* desktop: replace the XFCE/LightDM session (and the out-of-tree `cosmic-epoch` package) with [KDE Plasma 6](https://kde.org/plasma-desktop/) 6.3.6 and SDDM
+  * Plasma Wayland session by default, Plasma X11 session available
+  * KDE applications: Dolphin, Konsole, Kate, Ark, Spectacle, Gwenview
+  * KDE screen locker (`kde-config-screenlocker`) and Powerdevil replace light-locker and xfce4-power-manager
+  * Breeze Plasma/GTK/icon styling replaces Papirus and Yaru
+  * the Celestial wallpaper is installed as a Plasma wallpaper package for Plasma and SDDM
+* iso: publisher, volume label, boot menu titles and release artifacts are branded `Celestial Linux 5.0.0`; ISO images are named `celestial-<version>-debian-trixie-amd64.iso`
+* apt: drop `trixie-proposed-updates` from the live system and ISO sources
+* build: create `config/packages.chroot/` idempotently, and stop `make download_extra` from deleting it
+* build: rename the root-permissions hook so live-build actually runs it (`chmod 0775 /`)
+* build: `LAST_TAG` falls back to `CELESTIAL_VERSION` in clones without tags
+* build: optional third-party downloads (extras) are reported and skipped instead of aborting the build
+* build: `make sign_checksums` takes the signing key identity from `MAINTAINER_EMAIL`
+* packages: drop the ~361 MiB of downloaded APT index files from the image (`/var/lib/apt/lists`); a live system regenerates them with `apt update`
+* packages: `gdb` and `cpp`/`cpp-14` stay in the image because they are hard dependencies of the desktop (`plasma-workspace` Depends: `gdb`; `x11-xserver-utils`, a `plasma-workspace` dependency, Depends: `cpp`); purging either one removes `plasma-desktop` and `plasma-workspace`
+* desktop: switch the default look-and-feel to Oxygen (`plasma-theme-oxygen`, `kde-style-oxygen-qt6`, `kwin-decoration-oxygen`, `oxygen-icon-theme`, `oxygencursors`, system defaults in `etc/xdg/`). Breeze remains installed because it is a hard dependency of `plasma-workspace`, `plasma-desktop`, `plasma-integration` and `sddm-theme-breeze`; removing it uninstalls the desktop
+* desktop: keep the Celestial wallpaper with the Oxygen look-and-feel by adding it to Oxygen's `contents/defaults` (Oxygen ships no wallpaper of its own, which would otherwise fall back to Plasma's stock background)
+* apps: add the ArtCraft Craft App Suite and the ArtCraft Launcher from ArtCraft's signed APT repository (`config/archives/artcraft.*`, Apache-2.0): PhotoCraft, LightCraft, VectorCraft, FigCraft, DesignCraft, FilmCraft, EffectCraft, AniCraft, TextureCraft, MaterialCraft, SoundCraft, WordCraft, DeckCraft, GridCraft, PdfCraft, CADCraft, Craft Anything
+* packages: drop LibreOffice, Audacity and pdfchain, which the ArtCraft apps replace
+* docs: add `APP-SUGGESTIONS.md`, a shortlist of ArtCraft-like open-source apps (nothing installed from it)
+* docs: `doc/md/TODO.md` is a pointer list of upstream issue titles produced by `make update_todo` (`Makefile`), not a task list; the project's own task list is the local, untracked `TODO.md`
+* audio: replace PulseAudio with PipeWire (`pipewire`, `pipewire-pulse`, `pipewire-alsa`, `pipewire-audio`, `wireplumber`). Plasma 6 uses PipeWire directly: with PulseAudio only, plasmashell retried kpipewire every 5 s, the media monitor and screen sharing failed, and `pulseaudio@autostart` failed at every login
+* desktop: log the live session into **Plasma (X11)** by default (`sddm.conf.d/10-celestial.conf`). `kwin_wayland` aborts while allocating framebuffers on virtual-machine graphics (QEMU's `std` VGA), taking the whole session down — a black screen — as soon as a launcher popup opens; the X11 session is unaffected and "Plasma (Wayland)" stays selectable on the login screen
+* desktop: ship `etc/systemd/system/celestial-default-session.service`, which rewrites the `Session=` line of `/etc/sddm.conf` before SDDM starts. `live-config`'s `0085-sddm` component regenerates that file on every boot and otherwise overrides the `sddm.conf.d/` drop-in above
+* shutdown: set `LIVE_MEDIUM_EJECT_VERBOSE=false` in `etc/live/tools.conf`. `live-medium-eject` runs from `systemd-shutdown` and otherwise blocks on `read` from `/dev/console` waiting for ENTER after "Please remove the live-medium…", so every shutdown sat out `systemd-shutdown`'s 90 second timeout (measured 102 s from Shut Down to power-off); the medium is still ejected and synced, only the prompt is skipped
+* boot: pre-seed the work the live system redid on every boot (`config/hooks/normal/9500-celestial-boot-preseed.hook.chroot`): compile the locales at build time so `live-config`'s `locale-gen` finds them (it was ~3 s), and build the linker cache followed by `touch /etc/.updated /var/.updated` so `ldconfig.service` (`ConditionNeedsUpdate=/etc`, ~4 s), `systemd-journal-catalog-update.service` (`ConditionNeedsUpdate=/var`, ~0.3 s) and `systemd-update-done.service` all skip. The hook is numbered to run last in the chroot stage, because the stamps are only meaningful while no later step adds or removes an entry in `/etc` or `/var`
+* boot: mask `NetworkManager-wait-online.service` and `lvm2-monitor.service` (`etc/systemd/system/*.service -> /dev/null`). They cost 1.3 s on the boot critical chain and 0.9 s from `sysinit.target`, and neither is needed on a live desktop: NetworkManager still configures the network, and udev still activates LVM volumes
+* printing: drop `cups-browsed` from `config/package-lists/office.list.chroot` instead of masking it. `cups-daemon` only recommends it, and it cannot discover printers without `avahi-daemon`, which the image does not ship, so masking it left a package in the image whose only unit was disabled. `cups`, `cups-client`, `system-config-printer` and the driver packages stay, so a printer can still be added by address
+* boot: mask `atd.service` (`etc/systemd/system/atd.service -> /dev/null`). It was the only unit left failing at boot (`Failed to start atd.service - Deferred execution scheduler`): the immediate cause is not pinned down (`/usr/sbin/atd -f -d` starts and stays up on the unpacked rootfs), and it is moot on a live session: queued jobs would die with the overlay at shutdown, so carrying the daemon buys nothing
+* boot: give the ISO's boot menu a 5 second timeout (`config/bootloaders/isolinux/isolinux.cfg`: `timeout 50`; `config/bootloaders/grub-pc/grub.cfg`: `set timeout=5`) instead of waiting for a keypress forever. It was `timeout 0` in the BIOS menu and no timeout at all in the UEFI menu, so the wait came before `systemd-analyze`'s clock even started, and a machine left alone never booted. Both menus now boot the live English entry on their own; the French entry is no longer marked `menu default`, because with a timeout two defaults leave the booted entry undefined. Measured on the sealed image: the menu counts down (`Automatic boot in 4 seconds...` to `1 second...`) with `Live (amd64) (English)` selected, `/live/vmlinuz` starts loading 5 s after the menu is drawn, and the session reaches the desktop with the Celestial wallpaper and Oxygen defaults without any input
+* boot: measured in the guest on the same QEMU machine, `systemd-analyze`: 5.4 s kernel + 10.1 s userspace (was 6.2 s + 22.5 s), `graphical.target` after 9.8 s of userspace (was 21.6 s), `live-config.service` 5.5 s (was 9.8 s), `ldconfig.service` no longer runs; the remaining `live-config` time is mostly the live user creation (~3 s), which cannot be pre-seeded
+* tools: add `try-celestial.sh`, which boots the built live image in QEMU (it unpacks the kernel and initrd from the ISO because the boot menu has no timeout, and falls back to the menu with `--menu`). It prefers `virtio-vga`, which Plasma's compositor handles reliably, and gives QEMU's `std` VGA 64 MiB of VRAM
+* build: extend `.gitignore` with generated images/manifests, downloaded packages, local notes and credential patterns
+
+### Security
+
+* security: state the live-session privilege policy instead of inheriting it silently from `live-config`. Passwordless administration is a deliberate property of the medium, not of the distribution: `live-config` 11.0.5's `0040-sudo` writes `/etc/sudoers.d/live` (`user ALL=(ALL) NOPASSWD: ALL`, mode 0440, live user added to `sudo`) and `1080-policykit` writes `/usr/share/polkit-1/rules.d/sudo_on_live.rules` (`polkit.Result.YES` only when `subject.local && subject.active && subject.user === "user" && subject.isInGroup("sudo")`). Both files are generated in the running live session and are absent from the sealed image, so an installed system keeps Debian's `%sudo ALL=(ALL:ALL) ALL` and asks for a password, no other account gains anything, the root account stays locked (`passwd -S root` -> `L`), and the live user's password is the documented default `live` - on a medium whose owner can edit it at will, that password protects nothing the sudoers entry does not already grant. Verified in a booted 5.0.0 live session (2026-12-02): the live user's `sudo -n id` is `uid=0(root)`; a throwaway `probe` account gets `sudo: a password is required` (rc 1) and `pkcheck` denies `org.freedesktop.accounts.user-administration` (rc 2, `allow_active=auth_admin_keep`); the same `pkcheck` is authorized for the live user only in the desktop session (rc 0 for the `plasmashell` process, rc 2 from the inactive serial login), and `pkexec --disable-internal-agent id` inside `session-3.scope` prints `uid=0(root)` without a prompt. `pkexec` from the serial console still asks for the password; that is the rule's `subject.active` condition excluding a second, inactive session, not a broken rule.
+
+### Removed
+
+* packages: remove thunar, xfce4-terminal, engrampa, mousepad, papirus-icon-theme and yaru-theme-gtk
+* packages: remove the cosmic-epoch `.deb` download requirement from the documentation
+
+---------------------
+
 ## [v4.3.0](https://gitlab.com/nodiscc/debian-live-config/releases/tag/4.2.1) - UNRELEASED
 
 ### Added
