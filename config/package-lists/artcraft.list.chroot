@@ -1,0 +1,38 @@
+#Title: ArtCraft (Craft App Suite)
+# ArtCraft's own signed APT repository (see config/archives/artcraft.list.chroot)
+# provides these packages. The whole suite is Apache-2.0, so redistribution in the
+# image is allowed. Nightly builds (*-nightly) are deliberately not installed.
+# ArtCraft Studio ("artcraft") is a separate AI product outside the Craft App
+# Suite and the launcher catalog, so it is not installed either.
+
+#Section: Launcher
+artcraft-launcher
+
+#Section: Image, photo and vector
+photocraft
+lightcraft
+vectorcraft
+figcraft
+designcraft
+
+#Section: Video, motion and animation
+filmcraft
+effectcraft
+anicraft
+
+#Section: 3D textures and materials
+texturecraft
+materialcraft
+
+#Section: Audio
+soundcraft
+
+#Section: Documents and office
+wordcraft
+deckcraft
+gridcraft
+pdfcraft
+
+#Section: Engineering and data
+cadcraft
+craft-anything
