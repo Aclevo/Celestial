@@ -46,3 +46,48 @@ live-image-amd64.contents
 live-image-amd64.files
 live-image-amd64.hybrid.iso
 live-image-amd64.packages
+
+# Build output: generated images and manifests (with any version/name)
+live-image-*.iso
+live-image-*.files
+live-image-*.packages
+live-image-*.contents
+live-image-*.list
+*.hybrid.iso
+**/*.squashfs
+
+# Downloaded third-party packages, never committed
+config/packages.chroot/
+cache/downloads/
+cache/indices.*
+
+# Local planning notes, kept out of the published repository
+/TODO.md
+
+# Secrets and credentials - never commit any of these
+# (archive signing keys under config/archives/*.key.* are PUBLIC keys and stay tracked)
+.env
+.env.*
+!/.env.example
+*.env
+secrets/
+secret/
+*.secret
+*.password
+*.passwd
+*.pwd
+*.pass
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*.kdbx
+*.p12
+*.pfx
+
+# Editor/OS noise
+*~
+*.swp
+.DS_Store
+__pycache__/
+*.pyc

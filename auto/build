@@ -1,5 +1,29 @@
 #!/bin/sh
 set -e
 
+# Pin the timestamp live-build stamps into the image (see auto/config and
+# scripts/source-date-epoch.sh); without it live-build defaults
+# SOURCE_DATE_EPOCH to the build start and every build gets a new checksum.
+SOURCE_DATE_EPOCH=$(./scripts/source-date-epoch.sh)
+export SOURCE_DATE_EPOCH
+
+# Only the chroot stage writes chroot.packages.live, and live-build skips
+# finished stages, so re-sealing a chroot that was repaired since the last
+# chroot stage would copy the package list of an older rootfs into the image.
+# Record the packages that are actually about to be sealed.
+if [ -x chroot/usr/bin/dpkg-query ]; then
+	chroot chroot dpkg-query -W > chroot.packages.live
+	# binary_manifest also derives filesystem.packages-remove from this pair of
+	# lists; against an install-pass snapshot from an older chroot it would
+	# advertise long-installed packages as changes. A re-seal keeps the two
+	# consistent - a full chroot run rewrites both from its install and live
+	# passes anyway.
+	cp chroot.packages.live chroot.packages.install
+fi
+
 lb build noauto "${@}" 2>&1 | tee build.log
+./scripts/check-special-modes.sh binary/live/filesystem.squashfs
+./scripts/check-package-manifest.sh binary/live/filesystem.squashfs
+./scripts/check-image-hygiene.sh binary/live/filesystem.squashfs
+./scripts/check-desktop-entries.sh binary/live/filesystem.squashfs
 chmod a+r live-image*.iso

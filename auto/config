@@ -2,6 +2,14 @@
 # live-build configuration script
 # see 'man lb config'
 
+# Reproducible build: live-build exports SOURCE_DATE_EPOCH and, if it is not
+# already set, defaults it to the time the build started - so every build stamps
+# different timestamps into the ISO volume date, the squashfs and the generated
+# files, and every build has a different checksum. Pin it to the source tree so
+# that one commit always builds to the same image.
+SOURCE_DATE_EPOCH=$(./scripts/source-date-epoch.sh) || exit 1
+export SOURCE_DATE_EPOCH
+
 lb config noauto \
 --apt-recommends false \
 --apt-indices false \
@@ -24,9 +32,11 @@ lb config noauto \
 --firmware-binary true \
 --firmware-chroot true \
 --initramfs live-boot \
---iso-publisher debian-live-config \
---iso-volume debian-live-config-4.2.1 \
---linux-packages "linux-image linux-headers" \
+--iso-application "Celestial Linux 5.0.0 (Debian 13.8)" \
+--iso-preparer "Celestial Linux 5.0.0 (Debian 13.8)" \
+--iso-publisher "Celestial Linux 5.0.0 (Debian 13.8)" \
+--iso-volume "Celestial-5.0.0" \
+--linux-packages "linux-image" \
 --bootappend-live "boot=live config splash" \
 --memtest memtest86+
 

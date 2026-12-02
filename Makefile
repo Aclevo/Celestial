@@ -2,8 +2,17 @@
 # Change the default shell /bin/sh which does not implement 'source'
 # source is needed to work in a python virtualenv
 SHELL := /bin/bash
-LAST_TAG := $(shell git describe --tags --abbrev=0)
+# Version of the Celestial release. Used for ISO names, labels and release artifacts.
+CELESTIAL_VERSION ?= 5.0.0
+# Fall back to CELESTIAL_VERSION when the clone does not contain any tags
+LAST_TAG := $(shell git describe --tags --abbrev=0 2>/dev/null || echo $(CELESTIAL_VERSION))
+# Email of the GPG key used to sign release checksums ('make sign_checksums MAINTAINER_EMAIL=...')
+MAINTAINER_EMAIL ?=
 LIBVIRT_STORAGE_PATH := /var/lib/libvirt/images/
+VM_NAME := celestial-test
+ISO_NAME := celestial-$(CELESTIAL_VERSION)-debian-trixie-amd64.iso
+# Squashfs asserted by 'make check_modes' (override for an already-built image)
+SQUASHFS ?= binary/live/filesystem.squashfs
 
 # remove 'download_extra' to build without third party software/dotfiles
 all: install_buildenv download_extra build
@@ -14,27 +23,31 @@ download_extra:
 
 .PHONY: install_buildenv # install packages required to build the image
 install_buildenv:
-	mkdir config/packages.chroot/
+	mkdir -p config/packages.chroot/
 	sudo apt -y install live-build make build-essential wget git unzip colordiff apt-transport-https rename ovmf rsync python3-venv gnupg
 ##############################
 
 .PHONY: clean # clear all caches, only required when changing the mirrors/architecture config
 clean: clean_kvm
-	sudo lb clean --all
+	lb clean --all
 	make -f Makefile.extra clean
 	rm -rf .venv
 
 build:
-	# Build the live system/ISO image
-	sudo lb clean --all
-	sudo lb config
-	sudo lb build
+	# Build the live system/ISO image (run inside the privileged debian:13.8 container as root)
+	lb clean --all
+	lb config
+	lb build
+
+.PHONY: check_modes # fail if the sealed rootfs lost required setuid/setgid modes
+check_modes:
+	./scripts/check-special-modes.sh "$(SQUASHFS)"
 
 ##############################
 
 .PHONY: bump_version # bump all version indicators before a new release
 bump_version:
-	@echo "Please set version to $(LAST_TAG) in doc/md/conf.py config/bootloaders/grub-pc/live-theme/theme.txt config/bootloaders/isolinux/live.cfg.in config/bootloaders/isolinux/menu.cfg auto/config doc/md/download-and-installation.md doc/md/index.md"
+	@echo "Please set version/CELESTIAL_VERSION to $(CELESTIAL_VERSION) in auto/config, config/bootloaders/grub-pc/live-theme/theme.txt, config/bootloaders/isolinux/live.cfg.in, config/bootloaders/isolinux/menu.cfg, doc/md/conf.py and doc/md/download-and-installation.md"
 
 .PHONY: release # generate release files
 release: checksums sign_checksums release_archive
@@ -44,7 +57,7 @@ checksums:
 	@mkdir -p iso/
 	mv *.iso iso/
 	cd iso/; \
-	rename "s/live-image/debian-live-config-$(LAST_TAG)-debian-trixie/" *; \
+	rename "s/live-image/celestial-$(CELESTIAL_VERSION)-debian-trixie/" *; \
 	rename "s/.hybrid.iso/.iso/" *; \
 	sha512sum *.iso  > SHA512SUMS; \
 
@@ -54,15 +67,16 @@ checksums:
 # ssh -t $BUILD_HOST gpg --import $MAINTAINER_EMAIL.key
 .PHONY: sign_checksums # sign checksums with a GPG private key
 sign_checksums:
+	@test -n "$(MAINTAINER_EMAIL)" || (echo "MAINTAINER_EMAIL is not set. Run 'make sign_checksums MAINTAINER_EMAIL=you@example.org'"; exit 1)
 	cd iso; \
 	gpg --detach-sign --armor SHA512SUMS; \
 	mv SHA512SUMS.asc SHA512SUMS.sign
 	# Export the public GPG key used for signing
-	gpg --export --armor nodiscc@gmail.com > iso/debian-live-config-release.key
+	gpg --export --armor $(MAINTAINER_EMAIL) > iso/celestial-release.key
 
 .PHONY: release_archive # generate a source code archive
 release_archive:
-	git archive --format=zip -9 HEAD -o $$(basename $$PWD)-$$(git rev-parse HEAD).zip
+	git archive --format=zip -9 HEAD -o celestial-$(CELESTIAL_VERSION)-$(shell git rev-parse --short HEAD).zip
 
 ################################
 
@@ -79,30 +93,30 @@ test_imagesize:
 
 .PHONY: debug_imagesize # generate ISO/squashfs image disk usage report (requires duc)
 debug_imagesize:
-	sudo mkdir -p /mnt/debian-live-config-iso /mnt/debian-live-config-squashfs
-	-sudo mount iso/*.iso /mnt/debian-live-config-iso
-	-sudo mount /mnt/debian-live-config-iso/live/filesystem.squashfs /mnt/debian-live-config-squashfs
-	sudo duc index /mnt/debian-live-config-squashfs -d debian-live-config-squashfs.duc-index
-	sudo duc index /mnt/debian-live-config-iso -d debian-live-config-iso.duc-index
-	#duc gui /mnt/debian-live-config-squashfs -d debian-live-config-squashfs.duc-index
-	duc gui /mnt/debian-live-config-iso -d debian-live-config-iso.duc-index
+	sudo mkdir -p /mnt/celestial-iso /mnt/celestial-squashfs
+	-sudo mount iso/*.iso /mnt/celestial-iso
+	-sudo mount /mnt/celestial-iso/live/filesystem.squashfs /mnt/celestial-squashfs
+	sudo duc index /mnt/celestial-squashfs -d celestial-squashfs.duc-index
+	sudo duc index /mnt/celestial-iso -d celestial-iso.duc-index
+	#duc gui /mnt/celestial-squashfs -d celestial-squashfs.duc-index
+	duc gui /mnt/celestial-iso -d celestial-iso.duc-index
 
 .PHONY: clean_kvm # remove files generated by test_kvm_bios/test_kvm_uefi
 clean_kvm:
-	-virsh destroy dlc-test
-	-virsh undefine dlc-test --nvram --storage vda
+	-virsh destroy $(VM_NAME)
+	-virsh undefine $(VM_NAME) --nvram --storage vda
 
 # requirements: iso image must be downloaded from the build machine beforehand
-# rsync -avzP $BUILD_HOST:/var/debian-live-config/iso ./
+# rsync -avzP $BUILD_HOST:/var/celestial/iso ./
 # cp iso/*.iso /var/lib/libvirt/images/
 .PHONY: test_kvm_bios # test resulting live image in libvirt VM with legacy BIOS
 test_kvm_bios: clean_kvm
-	virt-install --name dlc-test --osinfo debian11 --boot cdrom --video virtio --disk path=$(LIBVIRT_STORAGE_PATH)/dlc-test-disk0.qcow2,format=qcow2,size=20,device=disk,bus=virtio,cache=none --cdrom "$(LIBVIRT_STORAGE_PATH)debian-live-config-$(LAST_TAG)-debian-trixie-amd64.iso" --memory 3048 --vcpu 2
+	virt-install --name $(VM_NAME) --osinfo debian11 --boot cdrom --video virtio --disk path=$(LIBVIRT_STORAGE_PATH)/$(VM_NAME)-disk0.qcow2,format=qcow2,size=20,device=disk,bus=virtio,cache=none --cdrom "$(LIBVIRT_STORAGE_PATH)$(ISO_NAME)" --memory 3048 --vcpu 2
 
 # UEFI support must be enabled in QEMU config for EFI install tests https://wiki.archlinux.org/index.php/Libvirt#UEFI_Support (/usr/share/OVMF/*.fd)
 .PHONY: test_kvm_uefi # test resulting live image in libvirt VM with UEFI
 test_kvm_uefi: clean_kvm
-	virt-install --name dlc-test --osinfo debian11 --boot uefi --video virtio --disk path=$(LIBVIRT_STORAGE_PATH)/dlc-test-disk0.qcow2,format=qcow2,size=20,device=disk,bus=virtio,cache=none --cdrom "$(LIBVIRT_STORAGE_PATH)debian-live-config-$(LAST_TAG)-debian-trixie-amd64.iso" --memory 3048 --vcpu 2
+	virt-install --name $(VM_NAME) --osinfo debian11 --boot uefi --video virtio --disk path=$(LIBVIRT_STORAGE_PATH)/$(VM_NAME)-disk0.qcow2,format=qcow2,size=20,device=disk,bus=virtio,cache=none --cdrom "$(LIBVIRT_STORAGE_PATH)$(ISO_NAME)" --memory 3048 --vcpu 2
 
 ##### DOCUMENTATION #####
 # requirements: sudo apt install git jq
@@ -159,4 +173,4 @@ codespell:
 
 .PHONY: help # generate list of targets with descriptions
 help:
-	@grep '^.PHONY: .* #' Makefile | sed 's/\.PHONY: \(.*\) # \(.*\)/\1	\2/' | expand -t20
+	@grep '^.PHONY: .* #' Makefile | sed 's/\.PHONY: \(.*\) # \(.*\)/\1\t\2/' | expand -t20

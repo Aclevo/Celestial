@@ -1,0 +1,31 @@
+# Paths the sealed rootfs must not carry, applied by live-build as
+# `mksquashfs -wildcards -ef /excludes` when it builds filesystem.squashfs.
+#
+# The squashfs is made from the build chroot, and the binary stage runs apt in
+# that chroot (it installs squashfs-tools to build the image and removes it
+# again), so the chroot is not guaranteed to be clean at that moment: the 5.0.0
+# image shipped 361 MiB of downloaded APT indexes plus the /tmp scratch of the
+# build itself. A chroot hook cannot guarantee this either - anything that runs
+# apt after the hook repopulates the indexes - so the filtering happens where the
+# image is created. scripts/check-image-hygiene.sh asserts the result.
+#
+# Only the contents are dropped, never the directories: /tmp must exist with its
+# 1777 mode, and apt recreates var/lib/apt/lists/partial (mode 0700) on the first
+# update, exactly as the chroot hook that prunes the lists already relies on.
+
+# Build scratch (the lsb-release/live-build helpers the build leaves behind).
+tmp/*
+
+# Downloaded package indexes: ~361 MiB of already-compressed files. A live
+# session gets them back with `apt update`.
+var/lib/apt/lists/*
+
+# APT package cache and its binary index caches.
+var/cache/apt/archives/*.deb
+var/cache/apt/pkgcache.bin
+var/cache/apt/srcpkgcache.bin
+
+# Root's shell/aptitude/wget state from the build.
+root/.cache
+root/.aptitude
+root/.wget-hsts

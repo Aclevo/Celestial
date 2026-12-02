@@ -1,0 +1,36 @@
+#!/bin/bash
+# Restore the modes and owners listed in config/special-modes.list.
+#
+# A chroot seeded from an extracted rootfs arrives without them: unpacking a
+# squashfs as a normal user drops the setuid/setgid bits and the ownership
+# (unsquashfs: 4755 -> 755, uid 0 -> the unpacking user), and nothing else in the
+# build restored them, so such a chroot used to seal an image where sudo, pkexec,
+# fusermount3 and the Flatpak document portal could not work. dpkg reinstates
+# what it re-unpacks, but never rewrites files it believes are already installed
+# - conffiles and directories - which is why the list also pins paths such as
+# /etc/shadow and the cron spools that Debian creates from a postinst.
+#
+# The list is plain data, "path mode owner group" per line: the same file
+# scripts/check-special-modes.sh asserts on the sealed image, so the two cannot
+# drift. Live-build bind-mounts the config directory read-only at
+# /live-build/config (see its chroot_hooks) and copies hooks in executable, so
+# this file needs no exec bit in the source tree.
+set -e
+echo "I: running $0"
+
+LIST=/live-build/config/special-modes.list
+
+[ -r "$LIST" ] || {
+	echo "E: $LIST is not readable; cannot restore the special modes" >&2
+	exit 1
+}
+
+while read -r path mode owner group; do
+	[ -n "$path" ] || continue
+	if [ ! -e "$path" ]; then
+		echo "E: $path is missing from the chroot; cannot set $mode $owner:$group" >&2
+		exit 1
+	fi
+	chown "$owner:$group" "$path"
+	chmod "$mode" "$path"
+done <"$LIST"
