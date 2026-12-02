@@ -1,0 +1,28 @@
+#!/bin/bash
+set -e
+echo "I: running $0"
+
+# Pre-seed the work the live system would otherwise redo on every boot. This
+# hook is numbered so it runs last in the chroot stage: the two stamps it writes
+# must be newer than /etc and /var in the shipped image, and any later step that
+# adds or removes an entry in those directories would re-arm the conditions they
+# suppress.
+#
+# * locales: live-config's 0050-locales runs `locale-gen`, which compiles
+#   /etc/locale.gen on the live system (~3 s). Generate the locales here; that
+#   same call at boot then only rewrites /etc/default/locale.
+# * ldconfig: ldconfig.service rebuilds the linker cache whenever
+#   ConditionNeedsUpdate=/etc matches (~4 s here). Build the cache so the
+#   shipped cache matches the shipped libraries.
+# * the stamps: these are what systemd-update-done.service writes at boot. With
+#   them in place ldconfig.service (ConditionNeedsUpdate=/etc),
+#   systemd-journal-catalog-update.service (ConditionNeedsUpdate=/var, ~0.3 s)
+#   and systemd-update-done.service itself all skip on a read-only live root.
+#
+# The snakeoil certificate that live-config's 1090-ssl-cert would generate is
+# not pre-seeded here: the ssl-cert package's own postinst has already created
+# it in the image, so that component skips by itself.
+locale-gen
+
+ldconfig -X
+touch /etc/.updated /var/.updated

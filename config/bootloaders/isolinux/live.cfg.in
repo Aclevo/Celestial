@@ -1,9 +1,12 @@
 menu hshift 0
 menu width 82
 
-menu title dlc 4.2.1 - Boot menu
+menu title Celestial Linux 5.0.0 - Boot menu
 include stdmenu.cfg
 
+# The menu timeout (isolinux.cfg) boots this entry, so it must be the only
+# entry marked "menu default": with more than one, which one wins is not
+# well defined.
 label live-@FLAVOUR@-english
         menu label ^Live (@FLAVOUR@) (English)
         menu default
@@ -13,7 +16,6 @@ label live-@FLAVOUR@-english
 
 label live-@FLAVOUR@-french
         menu label ^Live (@FLAVOUR@) (French)
-        menu default
         linux @LINUX@
         initrd @INITRD@
         append @APPEND_LIVE@ locales=fr_FR.UTF-8
