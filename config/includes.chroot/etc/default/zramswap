@@ -1,0 +1,10 @@
+# Compressed RAM swap for the live session (see zram-tools).
+# The live system has no swap device of its own; without this the kernel
+# reclaims until the desktop stalls when memory runs out.
+#
+# Size the device to RAM: it is virtual, only the pages actually swapped cost
+# memory, and zstd compresses them roughly 3:1.
+PERCENT=100
+ALGO=zstd
+# Prefer the compressed device over anything the machine may already have.
+PRIORITY=100

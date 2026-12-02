@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Celestial Linux"
+            }
+        ],
+        "Description": "Celestial Linux default wallpaper",
+        "Id": "Celestial-5.0.0",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Celestial"
+    }
+}

@@ -59,7 +59,7 @@ active_plugins = Title Case
 	Playlist Export
 	Force Write
 	Search artist in Wikipedia
-browsefolders = thunar
+browsefolders = dolphin
 cover_fn = folder.jpg
 icon_tooltip = <album|<album~discnumber~part~tracknumber~title~version>|<artist~title~version>>
 k3b = xfburn

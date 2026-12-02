@@ -127,7 +127,7 @@ gstreamer1.0-plugins-bad
 gstreamer1.0-plugins-base
 gstreamer1.0-plugins-good
 gstreamer1.0-plugins-ugly
-gstreamer1.0-pulseaudio
+gstreamer1.0-pipewire
 gstreamer1.0-tools
 gstreamer1.0-x
 lame
@@ -171,7 +171,7 @@ media-player-info
 #Section: Audio recording/editing
 #Description: audacity
 #Description: gnome-sound-recorder
-audacity
+#audacity # replaced by SoundCraft (see config/package-lists/artcraft.list.chroot)
 gnome-sound-recorder
 #Alt: gjacktransport
 #gwc # bookworm only
@@ -180,14 +180,19 @@ gnome-sound-recorder
 #Alt: qlcplus
 
 #Section: Audio system
-#Description: pulseaudio
+#Description: pipewire
+# Plasma 6 talks to PipeWire directly (kpipewire: screen sharing, media
+# monitor, per-app volume) and pipewire-pulse serves the PulseAudio API that
+# VLC, Firefox and the volume applet use. pulseaudio itself is not installed:
+# with only PulseAudio around, plasmashell logged "Failed to create PipeWire
+# context" every 5 seconds and kpipewire-dependent features crashed.
 pavucontrol
-pulseaudio
-pulseaudio-utils
-pulseaudio-module-bluetooth
-pulseaudio-module-lirc
-#Alt: pulseaudio-module-zeroconf
-pulseaudio-module-jack
+pipewire
+pipewire-bin
+pipewire-pulse
+pipewire-alsa
+pipewire-audio
+wireplumber
 kmod
 alsa-tools
 alsa-utils

@@ -1,3 +1,9 @@
 #!/bin/bash
+set -e
 echo "I: running $0"
-#update-alternatives --set x-session-manager /usr/local/bin/cosmic-session
+# Use the Plasma X11 session as the default X session
+# (SDDM starts the Plasma Wayland session by default, see /etc/sddm.conf.d/)
+if [ -x /usr/bin/startplasma-x11 ]; then
+	update-alternatives --install /usr/bin/x-session-manager x-session-manager /usr/bin/startplasma-x11 50
+	update-alternatives --set x-session-manager /usr/bin/startplasma-x11
+fi

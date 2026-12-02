@@ -46,8 +46,8 @@ command-not-found
 #deborphan # bookworm only
 
 #Section: Task management/monitoring
-#Description: xfce4-taskmanager
-#xfce4-taskmanager
+#Description: plasma-systemmonitor
+#Alt: plasma-systemmonitor
 htop
 iotop
 lm-sensors
@@ -111,7 +111,6 @@ baobab
 ncdu
 dfc
 smartmontools
-mtools
 gdisk
 parted
 hdparm
@@ -120,7 +119,6 @@ dosfstools
 hfsprogs
 ntfs-3g
 kpartx
-xorriso
 lvm2
 #Alt: gsmartcontrol
 #Alt: fsarchiver
@@ -176,7 +174,7 @@ colortail
 #Section: Virtualization
 #Description: virt-manager
 #virt-manager
-virtinst
+#virtinst # pulls xorriso/mtools/squashfs-tools (build tooling) into the image
 virt-viewer
 ebtables
 dnsmasq-base
@@ -185,10 +183,10 @@ gir1.2-spiceclientgtk-3.0
 #qemu-system-x86
 #qemu-system-arm
 #qemu-utils
-libguestfs-tools
+#libguestfs-tools # pulls xorriso/mtools/apt-utils (build tooling) into the image
 #virt-p2v
-libguestfs-rsync
-libguestfs-rescue
+#libguestfs-rsync
+#libguestfs-rescue
 netcat-openbsd
 #Alt: virt-p2v
 #Alt: virt-what
@@ -219,12 +217,15 @@ netcat-openbsd
 default-jre
 
 #Section: Display manager/screen locker
-#Description: lightdm
-lightdm
-lightdm-gtk-greeter
-light-locker
+#Description: sddm
+sddm
+sddm-theme-breeze
+kde-config-sddm
+kde-config-screenlocker
+powerdevil
 #Alt: accountsservice
 #Alt: slim
+#Alt: lightdm
 #Alt: gdm3
 #Alt: arctica-greeter
 #Alt: xsecurelock
@@ -258,6 +259,14 @@ sudo
 #Alt: apparmor-profiles-extra
 #Alt: doas
 
+#Section: Crash reporting
+# drkonqi's "Crashed Processes Viewer" entry (Exec=drkonqi-coredump-gui,
+# TryExec=coredumpctl) needs coredumpctl. systemd only Recommends
+# systemd-coredump and recommends are disabled here, so the viewer was dead and
+# nothing collected crash dumps; this also gives the system a defined
+# core_pattern instead of the kernel default.
+systemd-coredump
+
 #Section: Time
 chrony
 #Alt: ntpsec
@@ -290,10 +299,6 @@ hwdata
 #corctrl # sid only
 
 #Section: Kernel/boot/init
-linux-headers-amd64
-module-assistant
-dkms
-build-essential
 systemd
 os-prober
 initramfs-tools
@@ -313,9 +318,6 @@ firmware-ipw2x00
 firmware-iwlwifi
 amd64-microcode
 intel-microcode
-broadcom-sta-dkms
-broadcom-sta-source
-broadcom-sta-common
 #Alt: firmware-linux-nonfree
 #Alt: firmware-misc-nonfree
 #Alt: firmware-amd-graphics
@@ -336,5 +338,8 @@ live-config
 live-config-systemd
 user-setup
 live-tools
+# Compressed RAM swap: a live session has no disk to swap to, and the desktop
+# froze at 2-3 GB of RAM once MemAvailable reached zero.
+zram-tools
 eject
 #Alt: installation-birthday
