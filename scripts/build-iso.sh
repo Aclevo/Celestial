@@ -83,9 +83,19 @@ die() {
 install_deps() {
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update
-	apt-get install -y --no-install-recommends \
+	# live-build only Depends on cpio and debootstrap; every other host tool
+	# (apt-utils, squashfs-tools, xorriso, the bootloader packages) is checked at
+	# runtime and aborts the build mid-way when absent, so list the whole
+	# toolchain instead of relying on recommends.
+	apt-get install -y \
 		live-build make build-essential wget git ca-certificates debootstrap \
-		rsync gnupg colordiff unzip
+		rsync gnupg colordiff unzip file bzip2 xz-utils cryptsetup systemd-container \
+		apt-utils squashfs-tools xorriso mtools dosfstools \
+		isolinux syslinux-common syslinux-efi grub-pc-bin grub-efi-amd64-bin memtest86+
+	for cmd in lb unsquashfs mksquashfs xorriso mcopy mkfs.vfat; do
+		command -v "$cmd" >/dev/null 2>&1 ||
+			die "build host tool '$cmd' is missing after installing the build dependencies"
+	done
 }
 
 check_host() {
