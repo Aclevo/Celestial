@@ -21,27 +21,15 @@ The documentation on configuring this project can be found here: https://debian-
 
 ## Building from source
 
-The image must be built on Debian 13 "trixie". On another distribution, build inside a pinned Debian 13.8 container:
+One command builds the ISO, runs the four gates and writes the release files. The build needs root for `live-build`, a privileged container runtime, and about 15 GB of disk; it takes 30 to 90 minutes.
 
 ```bash
-# from the repository root
-sudo apt install -y podman
-podman run --privileged --rm -it -v "$PWD":/build -w /build debian:13.8 bash
-
-# inside the container
-apt update
-apt install -y live-build make wget git ca-certificates debootstrap rename colordiff
+sudo apt install -y podman                 # or docker
+make iso                                   # pinned debian:13.8 container, any host distribution
+sudo ./scripts/build-iso.sh --no-container  # on Debian 13 "trixie", without a container
 ```
 
-Then run the build stages (inside the container, from the repository root):
-
-```bash
-lb config
-lb bootstrap
-lb chroot
-lb installer
-lb binary
-```
+`scripts/build-iso.sh` installs the build dependencies, runs `make download_extra`, `make build` (`lb clean --all`, `lb config`, `lb build`) and `make checksums`, then writes `iso/BUILD-INFO` (commit, `SOURCE_DATE_EPOCH`, sizes, sha256/sha512, tool versions) and `iso/gates.log`. It always runs from the repository root, so a build tree holding older copies of the gate scripts cannot supply them, and it exits non-zero as soon as a gate fails.
 
 Before publishing, assert that the sealed rootfs still carries the setuid/setgid modes the administrative tools need (`sudo`, `pkexec`, `fusermount3`, ...). This runs automatically at the end of `lb build` / `make build`:
 
@@ -104,10 +92,32 @@ Allow about 15GB of disk space for the build tree; a build takes 30 to 90 minute
 `make download_extra` fetches optional third-party packages and browser extensions (see `Makefile.extra`); components that are no longer available upstream are reported and skipped.
 
 
+## Release assets
+
+GitHub rejects a release asset of 2 GiB or more, and workflow artifacts count against the storage quota, so the 4.7 GB image is published as parts:
+
+```bash
+make release_assets   # -> iso/<name>.iso.part-aa, .part-ab, ... (1900 MiB each)
+```
+
+Download the parts into one directory and reassemble:
+
+```bash
+cat celestial-5.0.0-debian-trixie-amd64.iso.part-* > celestial-5.0.0-debian-trixie-amd64.iso
+sha512sum -c SHA512SUMS
+```
+
+`SHA512SUMS` covers both the reassembled image and each part, so the transport and the result are verified.
+
+`.github/workflows/build-iso.yml` runs the same script on every push to `main` and on pull requests that touch the build, uploads `BUILD-INFO`, `SHA512SUMS` and `gates.log` (never the ISO), and on a `v*` tag attaches the parts, `SHA512SUMS` and `REASSEMBLE.txt` to the GitHub release.
+
+A code host is not the long-term home for an image this size. The usual paths are a mirror network with signed checksums and a torrent (Debian, Arch, MX) or object storage behind a CDN (Garuda publishes from Cloudflare R2). Neither is set up for Celestial yet; the split release is the interim transport.
+
 ## Release process
 
 ```bash
 make checksums                                     # rename + checksum the ISO
+make release_assets                                # split it for GitHub Releases
 make sign_checksums MAINTAINER_EMAIL=you@example.org   # sign SHA512SUMS with your GPG key
 make release_archive                               # source archive
 ```

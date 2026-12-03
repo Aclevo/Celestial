@@ -11,8 +11,10 @@ MAINTAINER_EMAIL ?=
 LIBVIRT_STORAGE_PATH := /var/lib/libvirt/images/
 VM_NAME := celestial-test
 ISO_NAME := celestial-$(CELESTIAL_VERSION)-debian-trixie-amd64.iso
-# Squashfs asserted by 'make check_modes' (override for an already-built image)
+# Squashfs asserted by 'make check'/'make check_modes' (override for an already-built image)
 SQUASHFS ?= binary/live/filesystem.squashfs
+# Package manifest that ships beside the squashfs; override for an out-of-tree image
+MANIFEST ?= $(dir $(SQUASHFS))filesystem.packages
 
 # remove 'download_extra' to build without third party software/dotfiles
 all: install_buildenv download_extra build
@@ -43,6 +45,20 @@ build:
 check_modes:
 	./scripts/check-special-modes.sh "$(SQUASHFS)"
 
+.PHONY: check # run all four gates against an existing squashfs (SQUASHFS=...)
+check: check_modes
+	./scripts/check-package-manifest.sh "$(SQUASHFS)" "$(MANIFEST)"
+	./scripts/check-image-hygiene.sh "$(SQUASHFS)"
+	./scripts/check-desktop-entries.sh "$(SQUASHFS)"
+
+.PHONY: iso # build the ISO, gates and release files in the pinned container
+iso:
+	./scripts/build-iso.sh
+
+.PHONY: release_assets # split the ISO into GitHub-safe parts with checksums
+release_assets:
+	./scripts/release-assets.sh
+
 ##############################
 
 .PHONY: bump_version # bump all version indicators before a new release
@@ -52,14 +68,19 @@ bump_version:
 .PHONY: release # generate release files
 release: checksums sign_checksums release_archive
 
+# Rename with shell expansion rather than perl-rename, which is not installed
+# everywhere (util-linux ships a different `rename`).
 .PHONY: checksums # generate checksums of the resulting ISO image
 checksums:
 	@mkdir -p iso/
-	mv *.iso iso/
-	cd iso/; \
-	rename "s/live-image/celestial-$(CELESTIAL_VERSION)-debian-trixie/" *; \
-	rename "s/.hybrid.iso/.iso/" *; \
-	sha512sum *.iso  > SHA512SUMS; \
+	@for f in *.iso; do \
+		[ -e "$$f" ] || { echo "checksums: no ISO in $(CURDIR)"; exit 1; }; \
+		n=$$(basename "$$f"); \
+		n=$${n/live-image/celestial-$(CELESTIAL_VERSION)-debian-trixie}; \
+		n=$${n/.hybrid.iso/.iso}; \
+		mv -f "$$f" "iso/$$n"; \
+	done
+	cd iso && sha512sum *.iso > SHA512SUMS
 
 # the signing key must be present and loaded on the build machine
 # gpg --export-secret-keys --armor $MAINTAINER_EMAIL > $MAINTAINER_EMAIL.key
