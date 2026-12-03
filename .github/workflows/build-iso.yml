@@ -41,11 +41,27 @@ jobs:
           df -h /
 
       - name: Build the ISO and run the gates
-        run: ./scripts/build-iso.sh
+        # Docker is required rather than the runner's rootless podman: the build
+        # chroot needs real device nodes, and an unprivileged user namespace
+        # leaves /dev/null a regular file (debootstrap cannot mknod it), which
+        # breaks package postinstalls in the chroot stage.
+        run: ./scripts/build-iso.sh --runtime docker
 
       # BUILD-INFO, SHA512SUMS and the gate log are kilobytes. The ISO itself is
       # deliberately not an artifact: it is 4.7 GB, well past the artifact
       # storage quota, and GitHub caps release assets below 2 GiB.
+      - name: Upload the build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            build.log
+            binary.log
+            prepare.log
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload build metadata
         uses: actions/upload-artifact@v4
         with:

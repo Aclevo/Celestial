@@ -24,10 +24,12 @@ The documentation on configuring this project can be found here: https://debian-
 One command builds the ISO, runs the four gates and writes the release files. The build needs root for `live-build`, a privileged container runtime, and about 15 GB of disk; it takes 30 to 90 minutes.
 
 ```bash
-sudo apt install -y podman                 # or docker
+sudo apt install -y docker.io              # or podman, run as root
 make iso                                   # pinned debian:13.8 container, any host distribution
 sudo ./scripts/build-iso.sh --no-container  # on Debian 13 "trixie", without a container
 ```
+
+The container needs `--privileged` device nodes: `debootstrap` writes `/dev/null` inside the build chroot, and an unprivileged user namespace leaves it a regular file, which fails package postinstalls late in the chroot stage. A rootful Docker daemon works; rootless podman is refused with a message.
 
 `scripts/build-iso.sh` installs the build dependencies, runs `make download_extra`, `make build` (`lb clean --all`, `lb config`, `lb build`) and `make checksums`, then writes `iso/BUILD-INFO` (commit, `SOURCE_DATE_EPOCH`, sizes, sha256/sha512, tool versions) and `iso/gates.log`. It always runs from the repository root, so a build tree holding older copies of the gate scripts cannot supply them, and it exits non-zero as soon as a gate fails.
 

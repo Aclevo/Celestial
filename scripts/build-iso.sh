@@ -16,6 +16,7 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
 
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
+RUNTIME=${CELESTIAL_BUILD_RUNTIME:-auto}
 USE_CONTAINER=1
 
 usage() {
@@ -27,10 +28,18 @@ Build the Celestial ISO, run the four build gates and write the release files.
 Options:
   --no-container    build on this host instead of in a container (Debian 13 only)
   --image IMAGE     container image to build in (default: debian:13.8)
+  --runtime RUNTIME container runtime: auto (default), docker or podman
   --help            show this help
 
 Environment:
-  CELESTIAL_BUILD_IMAGE   same as --image
+  CELESTIAL_BUILD_IMAGE     same as --image
+  CELESTIAL_BUILD_RUNTIME   same as --runtime
+
+The container must be able to create device nodes: debootstrap writes /dev/null
+inside the build chroot, and an unprivileged user namespace silently leaves it a
+regular file, which makes package postinstalls fail much later in the chroot
+stage. Docker (rootful) works; rootless podman does not, so --runtime podman is
+refused when podman reports itself rootless.
 
 Output:
   iso/celestial-<version>-debian-trixie-amd64.iso
@@ -47,6 +56,10 @@ while [ $# -gt 0 ]; do
 	--no-container) USE_CONTAINER=0 ;;
 	--image)
 		CONTAINER_IMAGE=${2:?--image needs a value}
+		shift
+		;;
+	--runtime)
+		RUNTIME=${2:?--runtime needs a value}
 		shift
 		;;
 	-h | --help)
@@ -128,18 +141,36 @@ build_iso() {
 }
 
 container_runtime() {
-	if command -v podman >/dev/null 2>&1; then
-		echo podman
-	elif command -v docker >/dev/null 2>&1; then
-		echo docker
-	else
+	case "$RUNTIME" in
+	docker | podman)
+		command -v "$RUNTIME" >/dev/null 2>&1 || return 1
+		echo "$RUNTIME"
+		;;
+	auto)
+		# Docker is the default because a rootful daemon can create the device
+		# nodes debootstrap needs; podman is only usable when it runs as root.
+		if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+			echo docker
+		elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+			echo podman
+		else
+			return 1
+		fi
+		;;
+	*)
+		echo "build-iso: unknown runtime '$RUNTIME' (expected auto, docker or podman)" >&2
 		return 1
-	fi
+		;;
+	esac
 }
 
 if [ "$USE_CONTAINER" -eq 1 ]; then
 	runtime=$(container_runtime) ||
-		die "no container runtime found: install podman or docker, or run as root on Debian 13 with --no-container"
+		die "no usable container runtime (tried '$RUNTIME'): install docker, or run as root on Debian 13 with --no-container"
+	if [ "$runtime" = podman ] &&
+		[ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = true ]; then
+		die "rootless podman cannot create the build chroot's device nodes, and debootstrap leaves /dev/null a regular file so package postinstalls fail late in the chroot stage; use docker or run on Debian 13 with --no-container"
+	fi
 	# Rootless podman maps container root to the invoking user; a rootful docker
 	# daemon does not, so hand the tree back to the host user afterwards.
 	"$runtime" run --privileged --rm -i \
