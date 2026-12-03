@@ -22,6 +22,10 @@ echo "I: running $0"
 # The snakeoil certificate that live-config's 1090-ssl-cert would generate is
 # not pre-seeded here: the ssl-cert package's own postinst has already created
 # it in the image, so that component skips by itself.
+command -v locale-gen >/dev/null 2>&1 || {
+	echo "E: locale-gen is missing (the locales package must be in config/package-lists/system.list.chroot)" >&2
+	exit 1
+}
 locale-gen
 
 ldconfig -X

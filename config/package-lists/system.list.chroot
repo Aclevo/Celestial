@@ -303,6 +303,7 @@ systemd
 os-prober
 initramfs-tools
 console-setup
+locales
 user-setup
 libpam-systemd
 #Alt: kexec-tools
