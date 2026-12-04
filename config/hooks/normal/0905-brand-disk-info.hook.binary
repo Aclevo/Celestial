@@ -1,0 +1,6 @@
+#!/bin/sh
+# live-build writes a Debian-branded .disk/info for Debian derivatives; replace
+# it with the Celestial identity so the ISO's metadata is consistent.
+set -e
+
+echo "Celestial Linux 5.0.0 (Debian 13.8) - Live amd64 Binary" > .disk/info

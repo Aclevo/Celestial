@@ -1,0 +1,12 @@
+[General]
+ColorScheme=Oxygen
+
+[Icons]
+Theme=oxygen
+
+[KDE]
+# Oxygen look-and-feel package (plasma-theme-oxygen): Plasma theme, colour
+# scheme, window decoration, widget style, icons and cursor in one setting.
+LookAndFeelPackage=org.kde.oxygen
+widgetStyle=Oxygen
+SingleClick=false

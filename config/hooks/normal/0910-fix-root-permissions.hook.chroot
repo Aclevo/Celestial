@@ -1,0 +1,5 @@
+#!/bin/bash
+set -e
+echo "I: running $0"
+# without this, live-build sets the mode of / to 770 leading to failures during boot
+chmod 0775 /

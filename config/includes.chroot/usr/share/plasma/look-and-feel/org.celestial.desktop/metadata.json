@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Celestial Linux"
+            }
+        ],
+        "Category": "",
+        "Description": "Celestial Linux default look and feel",
+        "Id": "org.celestial.desktop",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Celestial"
+    },
+    "X-Plasma-APIVersion": "2"
+}

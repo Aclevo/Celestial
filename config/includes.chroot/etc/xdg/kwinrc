@@ -1,0 +1,5 @@
+[org.kde.kdecoration2]
+library=org.kde.oxygen
+theme=Oxygen
+ButtonsOnLeft=
+ButtonsOnRight=MS

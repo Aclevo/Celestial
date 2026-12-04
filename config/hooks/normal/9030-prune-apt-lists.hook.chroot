@@ -1,0 +1,16 @@
+#!/bin/sh
+# The downloaded APT index files are build-time artefacts: in this image they
+# add ~361 MiB of already-compressed `Packages`/`Contents` files that squashfs
+# cannot shrink further. A live system gets them back with `apt update`, so
+# they are dropped from the shipped rootfs. This hook runs after everything
+# that needs them at build time (apt-file/apt-xapian-index cache hooks are
+# numbered 5xxx), so nothing later in the chroot stage can miss them.
+set -e
+echo "I: running $0"
+
+rm -rf /var/lib/apt/lists/*
+
+# APT requires the directory and its partial/ subdirectory to exist.
+mkdir -p /var/lib/apt/lists/partial
+chmod 0755 /var/lib/apt/lists
+chmod 0700 /var/lib/apt/lists/partial

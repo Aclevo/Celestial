@@ -1,0 +1,72 @@
+#Title: Desktop environment (KDE Plasma 6)
+# apt recommends are disabled for the build (see auto/config), so the Plasma
+# components that are normally pulled in as recommends are listed explicitly.
+#
+# Two compiler/debugger packages remain in the image on purpose. They are not
+# listed here; they are hard dependencies of the Plasma stack, so removing them
+# removes the desktop:
+#  * gdb        <- plasma-workspace Depends: gdb
+#  * cpp, cpp-14 <- x11-xserver-utils Depends: cpp (x11-xserver-utils is itself
+#                  a plasma-workspace dependency)
+# `apt-get -s purge gdb cpp cpp-14` in the built chroot removes plasma-desktop,
+# plasma-workspace and sddm-theme-breeze as well, so both stay.
+
+#Section: Plasma 6 core
+plasma-desktop
+plasma-workspace
+kwin-x11
+kwin-wayland
+systemsettings
+kscreen
+kde-config-screenlocker
+plasma-nm
+plasma-pa
+polkit-kde-agent-1
+xdg-desktop-portal-kde
+qt6-wayland
+
+#Section: Plasma 6 styling
+# Oxygen is the default look: see config/includes.chroot/etc/xdg/kdeglobals
+# (LookAndFeelPackage=org.kde.oxygen).
+plasma-theme-oxygen
+kde-style-oxygen-qt6
+kwin-decoration-oxygen
+oxygen-icon-theme
+oxygen-sounds
+oxygencursors
+
+# Breeze stays installed on purpose: plasma-workspace, plasma-desktop,
+# plasma-integration, plasma-desktoptheme and sddm-theme-breeze are hard
+# dependencies of the Plasma session. `apt-get -s purge breeze breeze-gtk-theme
+# kde-style-breeze plasma-desktoptheme sddm-theme-breeze` also removes
+# plasma-workspace, plasma-desktop, kscreen, plasma-nm, plasma-pa, kate and
+# kwin-common, so removing Breeze breaks the desktop.
+# breeze-gtk-theme is also the only GTK3 theme in the image (Oxygen has no GTK3
+# port), so GTK applications keep a usable theme.
+breeze
+breeze-gtk-theme
+kde-style-breeze
+
+#Section: KDE integration (normally pulled in as recommends)
+# kcmshell6: the per-module aliases in /usr/share/applications (kcm_trash,
+# kcm_kded, kcm_webshortcuts, kcm_krunnersettings, kcm_qtquicksettings, the
+# Breeze/Oxygen style and decoration panels - 8 entries) are `Exec=kcmshell6
+# <module>`. kcmshell6 ships in libkf6kcmutils-bin, which is only a Recommends of
+# libkf6kcmutils6, and recommends are disabled here - so all 8 were dead.
+libkf6kcmutils-bin
+kio-extras
+kde-config-gtk-style
+plasma-systemmonitor
+fonts-noto-core
+
+#Section: KDE applications
+dolphin
+konsole
+kate
+ark
+kde-spectacle
+gwenview
+#Alt: okular
+#Alt: kcalc
+#Alt: kfind
+#Alt: filelight

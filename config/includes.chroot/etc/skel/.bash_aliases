@@ -3,7 +3,7 @@
 #shortcuts
 alias d="colordiff" #pretty diffs
 alias n="nano" # nano text editor
-alias m="mousepad" # mousepad text editor
+alias m="kate" # kate text editor
 alias o="xdg-open" # open file with associated program
 alias encrypt="gpg -c" # encrypt file with GPG
 alias decrypt="gpg -d" # decrypt GPG encrypted file

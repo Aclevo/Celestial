@@ -1,6 +1,6 @@
 #!/bin/bash
-rm -vr pool/non-free-firmware/f/firmware-nonfree/firmware-amd-graphics*
-rm -vr pool/non-free-firmware/f/firmware-nonfree/firmware-libertas*
-rm -vr pool/non-free-firmware/f/firmware-nonfree/firmware-qcom-soc*
-rm -vr pool/non-free-firmware/f/firmware-nonfree/firmware-netronome*
-rm -vr pool/non-free-firmware/f/firmware-nonfree/firmware-atheros*
+rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-amd-graphics*
+rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-libertas*
+rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-qcom-soc*
+rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-netronome*
+rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-atheros*

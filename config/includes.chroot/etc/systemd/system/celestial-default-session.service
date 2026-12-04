@@ -1,0 +1,20 @@
+[Unit]
+Description=Celestial Linux: start the live session in Plasma (X11)
+Documentation=file:///etc/sddm.conf.d/10-celestial.conf
+# live-config's own /lib/live/config/0085-sddm writes /etc/sddm.conf at every
+# boot with Session=plasma.desktop, which overrides /etc/sddm.conf.d/. KWin's
+# Wayland session aborts while allocating framebuffers on virtual-machine
+# graphics and takes the whole desktop down (black screen) as soon as a
+# launcher popup opens, so the live system logs into Plasma X11 instead.
+# "Plasma (Wayland)" stays selectable on the login screen.
+After=live-config.service
+Before=sddm.service display-manager.service
+ConditionPathExists=/etc/sddm.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'sed -i "s/^Session=.*/Session=plasmax11/" /etc/sddm.conf'
+
+[Install]
+WantedBy=multi-user.target

@@ -1,8 +1,7 @@
 #Title: Graphics
 
 #Section: Image viewers and managers
-#Description: ristretto
-ristretto
+#Description: gwenview (installed from desktop-kde.list.chroot)
 #Alt: eog
 #Alt: eog-plugins
 #Alt: viewnior

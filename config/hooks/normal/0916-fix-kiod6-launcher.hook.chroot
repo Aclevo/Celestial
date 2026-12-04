@@ -1,0 +1,34 @@
+#!/bin/bash
+# Point the KIO desktop entry at the binary it advertises.
+#
+# kio6 ships /usr/share/applications/org.kde.kiod6.desktop with `Exec=kiod6`
+# (NoDisplay, an alias that KIO's D-Bus service uses), but Debian installs the
+# daemon at /usr/lib/<triplet>/libexec/kf6/kiod6, which is not in PATH - so the
+# entry could never start anything. The binary stays in libexec (that is where
+# the D-Bus service file points); only the alias gets the absolute path.
+#
+# Usage of unsquashfs-independent tools only: the chroot has no dpkg-file
+# helpers worth relying on for this.
+set -e
+echo "I: running $0"
+
+ENTRY=/usr/share/applications/org.kde.kiod6.desktop
+[ -f "$ENTRY" ] || {
+	echo "E: $ENTRY is missing; cannot fix the KIO launcher" >&2
+	exit 1
+}
+
+kiod=$(ls /usr/lib/*/libexec/kf6/kiod6 2>/dev/null | head -n 1)
+[ -n "$kiod" ] || {
+	echo "E: no kiod6 binary under /usr/lib/*/libexec/kf6; cannot fix $ENTRY" >&2
+	exit 1
+}
+
+if grep -qx 'Exec=kiod6' "$ENTRY"; then
+	sed -i "s|^Exec=kiod6$|Exec=${kiod}|" "$ENTRY"
+	echo "I: $ENTRY now runs ${kiod}"
+else
+	echo "I: $ENTRY already points at an absolute path"
+fi
+
+grep -n '^Exec=' "$ENTRY"

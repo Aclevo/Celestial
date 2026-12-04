@@ -2,18 +2,20 @@
 
 #Section: Office suite
 #Description: libreoffice
-libreoffice-writer
-libreoffice-impress
-libreoffice-draw
-libreoffice-calc
-libreoffice-gtk3
-libreoffice-java-common
-libreoffice-gnome
+# LibreOffice is replaced by the ArtCraft suite (WordCraft/DeckCraft/GridCraft/
+# DesignCraft, see config/package-lists/artcraft.list.chroot).
+#libreoffice-writer
+#libreoffice-impress
+#libreoffice-draw
+#libreoffice-calc
+#libreoffice-gtk3
+#libreoffice-java-common
+#libreoffice-gnome
 libwmf-bin
 hyphen-fr
-libreoffice-l10n-fr
+#libreoffice-l10n-fr
 mythes-fr
-libreoffice-help-fr
+#libreoffice-help-fr
 #Alt: libreoffice-base
 #Alt: abiword
 #Alt: calligraplan
@@ -80,7 +82,7 @@ evince
 
 #Section: PDF editor/utilities
 #Description: pdfchain
-pdfchain
+#pdfchain # replaced by PdfCraft (merge/split/organize PDFs)
 pdfgrep
 poppler-utils
 #Alt: qpdf
@@ -160,7 +162,6 @@ printer-driver-cups-pdf
 printer-driver-gutenprint
 system-config-printer
 system-config-printer-udev
-cups-browsed
 #Alt: hplip-gui
 #Alt: colord
 #mtink # sid only

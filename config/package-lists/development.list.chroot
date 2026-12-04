@@ -94,7 +94,6 @@ dos2unix
 #glow # trixie only
 
 #Section: Packaging
-build-essential
 debconf-utils
 #Alt: checkinstall
 #Alt: fakeroot
@@ -123,10 +122,8 @@ python3-setuptools
 python3-wheel
 python3-pip
 python3-venv
-python3-all-dev
 
 #Section: Live system
-live-build
 #Alt: debootstrap
 #Alt: live-config-doc
 #Alt: live-manual-pdf
