@@ -4,6 +4,8 @@
 
 Celestial Linux is a live and installable operating system built with [live-build](https://packages.debian.org/trixie/live-build), based on Debian 13.8 "trixie" (amd64) and shipping the KDE Plasma 6 desktop.
 
+**Download:** [celestial-5.0.0-debian-trixie-amd64.iso](https://archive.org/download/celestial-5.0.0-amd64/celestial-5.0.0-debian-trixie-amd64.iso) — 4.42 GiB
+
 The documentation on configuring this project can be found here: https://debian-live-config.readthedocs.io/en/latest/custom.html
 
 # Stay in touch with us! **[Join Our Discord](https://discord.gg/C6QVUKnJRq)** or **[Join our Matrix](https://matrix.to/#/#aclevo-general:matrix.org)**
