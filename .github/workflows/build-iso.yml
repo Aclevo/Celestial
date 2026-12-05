@@ -73,11 +73,14 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Split the image into release assets
+      # The image itself is served from the Internet Archive: GitHub caps
+      # release assets below 2 GiB, and a 4.7 GB file is not an artifact. The
+      # release carries the checksum whose one line names that download.
+      - name: Prepare the release asset
         if: startsWith(github.ref, 'refs/tags/v')
         run: ./scripts/release-assets.sh
 
-      - name: Publish the split assets to the release
+      - name: Publish the release with the ISO checksum
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -86,8 +89,4 @@ jobs:
           tag="$GITHUB_REF_NAME"
           gh release view "$tag" >/dev/null 2>&1 ||
             gh release create "$tag" --title "$tag" --notes "Celestial $tag"
-          gh release upload "$tag" \
-            iso/celestial-*.iso.part-* \
-            iso/SHA512SUMS \
-            iso/REASSEMBLE.txt \
-            --clobber
+          gh release upload "$tag" iso/SHA512SUMS --clobber

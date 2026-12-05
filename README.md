@@ -98,30 +98,31 @@ Allow about 15GB of disk space for the build tree; a build takes 30 to 90 minute
 
 ## Release assets
 
-GitHub rejects a release asset of 2 GiB or more, and workflow artifacts count against the storage quota, so the 4.7 GB image is published as parts:
+GitHub rejects a release asset of 2 GiB or more, so the 4.7 GB image is not stored on the code host at all. It is published as a single file from the Internet Archive, and the GitHub release carries only the checksum that names it:
 
 ```bash
-make release_assets   # -> iso/<name>.iso.part-aa, .part-ab, ... (1900 MiB each)
+make release_assets   # -> iso/SHA512SUMS, one line for the whole image
 ```
 
-Download the parts into one directory and reassemble:
+Download the image directly, with no reassembly step:
 
 ```bash
-cat celestial-5.0.0-debian-trixie-amd64.iso.part-* > celestial-5.0.0-debian-trixie-amd64.iso
+wget https://archive.org/download/celestial-5.0.0-amd64/celestial-5.0.0-debian-trixie-amd64.iso
 sha512sum -c SHA512SUMS
 ```
 
-`SHA512SUMS` covers both the reassembled image and each part, so the transport and the result are verified.
+`SHA512SUMS` lists that one file, so the download is verified in a single step. `scripts/release-assets.sh` also deletes the `*.iso.part-*` files and `REASSEMBLE.txt` that releases before 5.0.0 shipped.
 
-`.github/workflows/build-iso.yml` runs the same script on every push to `main` and on pull requests that touch the build, uploads `BUILD-INFO`, `SHA512SUMS` and `gates.log` (never the ISO), and on a `v*` tag attaches the parts, `SHA512SUMS` and `REASSEMBLE.txt` to the GitHub release.
+`.github/workflows/build-iso.yml` runs the build on every push to `main` and on pull requests that touch the build, uploads `BUILD-INFO`, `SHA512SUMS` and `gates.log` (never the ISO), and on a `v*` tag creates the release and attaches `SHA512SUMS`. The image is uploaded to the Internet Archive item separately, under the file name the release notes link to.
 
-A code host is not the long-term home for an image this size. The usual paths are a mirror network with signed checksums and a torrent (Debian, Arch, MX) or object storage behind a CDN (Garuda publishes from Cloudflare R2). Neither is set up for Celestial yet; the split release is the interim transport.
+Mirror networks and CDN-backed object storage are still the usual long-term home for an image this size; the Internet Archive is what serves it today.
 
 ## Release process
 
 ```bash
 make checksums                                     # rename + checksum the ISO
-make release_assets                                # split it for GitHub Releases
+make release_assets                                # release asset: iso/SHA512SUMS for the single image
+#   upload iso/<name>.iso to the Internet Archive item, then tag it v<version>
 make sign_checksums MAINTAINER_EMAIL=you@example.org   # sign SHA512SUMS with your GPG key
 make release_archive                               # source archive
 ```
