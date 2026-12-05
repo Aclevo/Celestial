@@ -87,6 +87,36 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+
+          # build-iso.sh writes BUILD-INFO next to the ISO; the release body is
+          # built from it so the numbers can never drift from the image.
+          info=iso/BUILD-INFO
+          [ -s "$info" ] || { echo "::error::$info is missing"; exit 1; }
+          iso=$(sed -n 's/^iso: //p' "$info")
+          bytes=$(sed -n 's/^iso_bytes: //p' "$info")
+          sha256=$(sed -n 's/^sha256: //p' "$info")
+          sha512=$(sed -n 's/^sha512: //p' "$info")
+          url="https://archive.org/download/celestial-${version}-amd64/${iso}"
+          gib=$(awk -v b="$bytes" 'BEGIN { printf "%.2f", b / 1073741824 }')
+
+          cat > release-notes.md <<EOF
+          Celestial ${version} — Debian trixie, KDE Plasma 6.
+
+          **Download:** [${iso}](${url}) — ${gib} GiB (${bytes} bytes)
+
+          ## Checksums
+
+          \`\`\`
+          sha256    ${sha256}
+          sha512    ${sha512}
+          \`\`\`
+
+          \`SHA512SUMS\` is attached to this release and lists the same file, so
+          \`sha512sum -c SHA512SUMS\` verifies the download. Write it to a USB stick
+          with \`dd bs=4M status=progress oflag=sync\` and boot it.
+          EOF
+
           gh release view "$tag" >/dev/null 2>&1 ||
-            gh release create "$tag" --title "$tag" --notes "Celestial $tag"
+            gh release create "$tag" --title "$tag" --notes-file release-notes.md
           gh release upload "$tag" iso/SHA512SUMS --clobber
