@@ -1,0 +1,9 @@
+== scenario log ==
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 resume_offset=176128
+== act disabled ==
+celestial-fast-startup: fast startup is now disabled
+celestial-fast-startup: fast startup is disabled in /etc/celestial/fast-startup.conf; 'celestial-fast-startup enable' turns it back on
+celestial-fast-startup: doing a normal poweroff instead
+scenario_rc=0
+== previous boot ==

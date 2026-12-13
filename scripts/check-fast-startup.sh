@@ -1,0 +1,286 @@
+#!/bin/bash
+# Assert that Celestial Fast Startup is wired correctly.
+#
+# Two modes:
+#
+#   scripts/check-fast-startup.sh                      # the source tree
+#   scripts/check-fast-startup.sh path/filesystem.squashfs   # the sealed rootfs
+#
+# Source mode needs no build, so the helper, the launcher entries, the SDDM
+# HaltCommand and the "nothing per-machine is baked in" rule can be checked on
+# every edit. The squashfs mode is the fifth build gate (see auto/build): it
+# runs the same assertions against what the ISO actually carries.
+#
+# The live session cannot hibernate (its swap is zram), so the helper must
+# refuse there and the image must not claim a resume target it does not have.
+#
+# usage: scripts/check-fast-startup.sh [path/to/filesystem.squashfs]
+set -u
+
+die() {
+	echo "check-fast-startup: $*" >&2
+	exit 1
+}
+
+FAILS=0
+pass() { printf 'PASS  %s\n' "$*"; }
+fail() {
+	printf 'FAIL  %s\n' "$*"
+	FAILS=$((FAILS + 1))
+}
+
+check_tree() {
+	base=$1
+	helper=$base/usr/local/bin/celestial-fast-startup
+
+	# ---- the helper ---------------------------------------------------------
+	if [ -f "$helper" ]; then
+		pass "helper installed"
+		if [ -x "$helper" ]; then
+			pass "helper is executable"
+		else
+			fail "helper is not executable"
+		fi
+		if sh -n "$helper" 2>/dev/null; then
+			pass "helper parses"
+		else
+			fail "helper has a syntax error"
+		fi
+		if grep -q 'boot=live' "$helper" && grep -q '/run/live' "$helper"; then
+			pass "live systems are detected"
+		else
+			fail "no live-medium detection in the helper"
+		fi
+		if grep -q 'zram' "$helper"; then
+			pass "zram swap is excluded from the resume area"
+		else
+			fail "the helper does not exclude zram swap"
+		fi
+		if grep -q 'systemctl poweroff' "$helper"; then
+			pass "the helper can fall back to a real poweroff"
+		else
+			fail "the helper has no real-poweroff fallback"
+		fi
+		if grep -q 'resume_offset' "$helper"; then
+			pass "swap-file resume offset is configured"
+		else
+			fail "the helper never writes resume_offset= for a swap file"
+		fi
+	else
+		fail "usr/local/bin/celestial-fast-startup is missing"
+	fi
+
+	# ---- the toggle ---------------------------------------------------------
+	conf=$base/etc/celestial/fast-startup.conf
+	if [ -f "$conf" ]; then
+		pass "configuration installed"
+		if grep -qx 'ENABLED=yes' "$conf"; then
+			pass "fast startup is on by default"
+		else
+			fail "$conf does not default to ENABLED=yes"
+		fi
+		if grep -q '^SWAPFILE=/var/lib/' "$conf"; then
+			pass "swap file lives outside /home, /root and /run/user"
+		else
+			fail "SWAPFILE must be outside /home, /root and /run/user (logind cannot see it there)"
+		fi
+	else
+		fail "etc/celestial/fast-startup.conf is missing"
+	fi
+
+	# ---- launcher entries ---------------------------------------------------
+	if command -v desktop-file-validate >/dev/null 2>&1; then
+		for name in celestial-fast-startup celestial-full-shutdown; do
+			entry=$base/usr/share/applications/$name.desktop
+			if [ ! -f "$entry" ]; then
+				fail "$name.desktop is missing"
+				continue
+			fi
+			if desktop-file-validate "$entry" 2>/dev/null; then
+				pass "$name.desktop is a valid desktop entry"
+			else
+				fail "$name.desktop does not validate"
+			fi
+		done
+	else
+		echo "note: desktop-file-validate not installed; entry syntax not checked"
+	fi
+
+	entry=$base/usr/share/applications/celestial-fast-startup.desktop
+	if [ -f "$entry" ]; then
+		if grep -qx 'Exec=/usr/local/bin/celestial-fast-startup fast-shutdown' "$entry"; then
+			pass "fast startup entry runs the helper"
+		else
+			fail "fast startup entry does not run 'celestial-fast-startup fast-shutdown'"
+		fi
+		if grep -qx 'Terminal=true' "$entry"; then
+			pass "fast startup entry keeps a terminal for its messages"
+		else
+			fail "fast startup entry needs Terminal=true, or the user never sees a refusal"
+		fi
+		if grep -qx 'Categories=System;' "$entry" && grep -q '^Name=' "$entry"; then
+			pass "fast startup entry is named and categorised"
+		else
+			fail "fast startup entry needs Name= and Categories=System;"
+		fi
+	fi
+
+	entry=$base/usr/share/applications/celestial-full-shutdown.desktop
+	if [ -f "$entry" ]; then
+		if grep -qx 'Exec=systemctl poweroff' "$entry"; then
+			pass "full-shutdown entry powers off for real"
+		else
+			fail "full-shutdown entry does not run 'systemctl poweroff'"
+		fi
+	fi
+
+	# ---- SDDM ---------------------------------------------------------------
+	sddm=$base/etc/sddm.conf.d/10-celestial.conf
+	if [ -f "$sddm" ]; then
+		if grep -qx 'HaltCommand=/usr/local/bin/celestial-fast-startup greeter-shutdown' "$sddm"; then
+			pass "the greeter's Shut Down goes through fast startup"
+		else
+			fail "HaltCommand does not call the fast-startup helper"
+		fi
+		if grep -qx 'RebootCommand=/usr/bin/systemctl reboot' "$sddm"; then
+			pass "the greeter's Reboot stays a real reboot"
+		else
+			fail "RebootCommand must stay a real reboot"
+		fi
+	else
+		fail "etc/sddm.conf.d/10-celestial.conf is missing"
+	fi
+
+	# ---- the sleep hook -----------------------------------------------------
+	sleep_hook=$base/usr/lib/systemd/system-sleep/50-celestial-fast-startup
+	if [ -f "$sleep_hook" ]; then
+		pass "system-sleep hook installed"
+		if [ -x "$sleep_hook" ]; then
+			pass "system-sleep hook is executable"
+		else
+			fail "system-sleep hook is not executable"
+		fi
+		if sh -n "$sleep_hook" 2>/dev/null; then
+			pass "system-sleep hook parses"
+		else
+			fail "system-sleep hook has a syntax error"
+		fi
+		if grep -q 'verify-resume' "$sleep_hook"; then
+			pass "system-sleep hook re-validates the resume configuration"
+		else
+			fail "system-sleep hook never re-validates the resume configuration"
+		fi
+	else
+		fail "usr/lib/systemd/system-sleep/50-celestial-fast-startup is missing"
+	fi
+
+	# ---- nothing per-machine is baked into the image ------------------------
+	if grep -rqsE '^[[:space:]]*HandlePowerKey=hibernate' "$base/etc"; then
+		fail "a logind drop-in hibernates on the power key; only the greeter and the launcher do"
+	else
+		pass "the power key is left alone"
+	fi
+
+	if grep -rqsE '(RESUME|resume)(_OFFSET|_offset)?=(UUID=|/dev/)' "$base/etc" 2>/dev/null; then
+		fail "the image carries a resume target; it belongs to the installed machine"
+	else
+		pass "no resume target is baked into the image"
+	fi
+
+	if [ -e "$base/etc/initramfs-tools/conf.d/resume" ]; then
+		fail "etc/initramfs-tools/conf.d/resume must be absent from the image"
+	fi
+	if [ -e "$base/etc/default/grub.d/99-celestial-fast-startup.cfg" ]; then
+		fail "the GRUB resume drop-in must be absent from the image"
+	fi
+	if [ -e "$base/var/lib/celestial/swap.img" ]; then
+		fail "a swap file was baked into the image"
+	fi
+}
+
+check_repo() {
+	repo=$(cd "$(dirname "$0")/.." && pwd)
+
+	hook=$repo/config/hooks/normal/0930-celestial-fast-startup.hook.chroot
+	if [ -f "$hook" ] && [ -x "$hook" ]; then
+		pass "build hook installed and executable"
+	else
+		fail "config/hooks/normal/0930-celestial-fast-startup.hook.chroot is missing or not executable"
+	fi
+
+	if [ -f "$repo/auto/build" ] && grep -q 'check-fast-startup.sh' "$repo/auto/build"; then
+		pass "auto/build runs this gate"
+	else
+		fail "auto/build does not run scripts/check-fast-startup.sh"
+	fi
+
+	# The hibernate/resume check needs an installed system, so it is a separate
+	# opt-in harness; only its fixture self-test belongs in a build gate.
+	harness=$repo/scripts/smoke-fast-startup.sh
+	if [ -f "$harness" ] && [ -x "$harness" ]; then
+		pass "installed-system resume harness present"
+	else
+		fail "scripts/smoke-fast-startup.sh is missing or not executable"
+	fi
+	if [ -f "$harness" ] && bash -n "$harness" 2>/dev/null; then
+		pass "resume harness parses"
+	else
+		fail "scripts/smoke-fast-startup.sh has a syntax error"
+	fi
+	if [ -f "$harness" ] && "$harness" --self-test >/dev/null 2>&1; then
+		pass "resume harness self-test passes"
+	else
+		fail "scripts/smoke-fast-startup.sh --self-test failed"
+	fi
+	if grep -q 'smoke-fast-startup' "$repo/scripts/smoke-harness.sh" 2>/dev/null; then
+		fail "the live smoke run must not pull in the fast-startup resume test"
+	else
+		pass "the resume test stays separate from the live smoke run"
+	fi
+	if grep -q '^test_fast_startup:' "$repo/Makefile"; then
+		pass "make test_fast_startup exists"
+	else
+		fail "the Makefile has no test_fast_startup target"
+	fi
+	if grep -q -- '--prompt' "$repo/scripts/smoke-console.py"; then
+		pass "smoke-console can wait for a root prompt"
+	else
+		fail "scripts/smoke-console.py cannot drive a root console"
+	fi
+
+	if grep -q 'check-fast-startup.sh' "$repo/Makefile"; then
+		pass "make check runs this gate"
+	else
+		fail "the Makefile does not reference scripts/check-fast-startup.sh"
+	fi
+}
+
+case ${1:-} in
+'')
+	BASE=$(cd "$(dirname "$0")/.." && pwd)/config/includes.chroot
+	[ -d "$BASE" ] || die "no config/includes.chroot in $(cd "$(dirname "$0")/.." && pwd)"
+	check_repo
+	check_tree "$BASE"
+	;;
+*)
+	SQUASHFS=$1
+	[ -f "$SQUASHFS" ] || die "no squashfs at '$SQUASHFS' (did the binary stage run?)"
+	command -v unsquashfs >/dev/null 2>&1 || die "'unsquashfs' is required (squashfs-tools)"
+	TMP=$(mktemp -d)
+	trap 'rm -rf "$TMP"' EXIT
+	unsquashfs -d "$TMP/root" "$SQUASHFS" \
+		usr/local/bin/celestial-fast-startup etc \
+		usr/share/applications usr/lib/systemd/system-sleep \
+		var/lib/celestial >/dev/null 2>&1 ||
+		die "cannot extract the fast-startup files from $SQUASHFS"
+	check_tree "$TMP/root"
+	;;
+esac
+
+echo
+if [ "$FAILS" -eq 0 ]; then
+	echo "check-fast-startup: OK"
+	exit 0
+fi
+echo "check-fast-startup: FAILED ($FAILS check(s))"
+exit 1

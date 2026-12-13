@@ -1,6 +1,31 @@
-#!/bin/bash
-rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-amd-graphics*
-rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-libertas*
-rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-qcom-soc*
-rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-netronome*
-rm -fvr pool/non-free-firmware/f/firmware-nonfree/firmware-atheros*
+#!/bin/sh
+# Drop the firmware packages that the image no longer carries from the installer
+# pool, so the ISO does not offer firmware it does not ship (~165 MB of .deb
+# files: NVIDIA 78 MB, Marvell Prestera 61 MB, MediaTek 20 MB, server NICs
+# 6 MB).
+#
+# The pool is filled by the installer stage (`lb installer`, stage 3) before this
+# binary stage, and a binary hook runs with binary/ as its working directory. The
+# 5.0.0 version of this hook used the single firmware-nonfree source path of
+# older Debian releases; trixie ships one source package per device family, so
+# none of those paths matched and the debs stayed in the image.
+#
+# The apt Packages index in dists/ still lists these debs. That only affects
+# hardware this cut drops on purpose: debian-installer reports a missing
+# download for it instead of offering the firmware.
+set -e
+
+# The rest of the packages 0800-remove-large-firmware.hook.chroot purges, so the
+# pool does not offer firmware the image does not ship. firmware-nvidia-graphics
+# alone is 39,481,748 bytes of the pool.
+for pkg in firmware-nvidia-tesla-535-gsp firmware-marvell-prestera \
+	firmware-mediatek firmware-cavium firmware-qlogic firmware-myricom \
+	firmware-netxen firmware-bnx2 firmware-bnx2x \
+	firmware-nvidia-graphics firmware-libertas firmware-sof-signed \
+	firmware-netronome firmware-qcom-soc dahdi-firmware-nonfree; do
+	for dir in pool/*/*/"${pkg}"; do
+		[ -d "${dir}" ] || continue
+		echo "I: dropping ${dir} from the installer pool"
+		rm -rf "${dir}"
+	done
+done

@@ -1,0 +1,63 @@
+# Packages the live image does not ship
+#
+# Both builds use this list, so they cannot drift apart:
+#   - the root build: the names are commented out of
+#     config/package-lists/*.list.chroot, so apt never installs them,
+#   - the rootless build: scripts/build-iso-rootless.sh takes the root
+#     filesystem from a reference ISO that still has them, so their files and
+#     their dpkg records are deleted from the tree there. That script fails when
+#     a name here is still an active line of a package list.
+#
+# The measured cost of each set was taken on the 5.0.0 rootless tree with zstd 19
+# at a 1 MiB block. One package per line: no version, no architecture, no
+# comments on the line.
+
+# Java runtime: 204,175,415 bytes unpacked, 51,597,312 bytes packed. Nothing in
+# the image uses it; the only reverse dependencies are the JRE metapackages
+# themselves, so the whole chain goes.
+default-jre
+default-jre-headless
+openjdk-21-jre
+openjdk-21-jre-headless
+java-common
+ca-certificates-java
+
+# Thunderbird: 317,890,675 bytes unpacked, 92,569,600 bytes packed, of which
+# libxul.so alone is 196,865,336 bytes. Its only reverse dependency is its own
+# French language pack.
+thunderbird
+thunderbird-l10n-fr
+
+# Firefox ESR's French language pack: the browser follows LANG, and the image
+# generates en_US.UTF-8 only (config/includes.chroot/etc/locale.gen).
+firefox-esr-l10n-fr
+
+# GNOME applications the Plasma image does not need: 54,215 KB unpacked, and
+# nothing that stays depends on any of them (checked with the dpkg status file:
+# no installed package Depends or Recommends one of these names except the ones
+# dropped here). The App Center goes with them: gnome-software, its three
+# plugins and PackageKit, so Software, its GUI firmware updates and its flatpak
+# installs stop; apt on the command line is unaffected.
+# Kept on purpose: gnome-keyring (seahorse depends on it and libqt6keychain1
+# recommends it for the KDE apps that store passwords), gnome-video-effects
+# (cheese depends on it), gnome-desktop3-data and libgnome-desktop-3-20t64
+# (evince and cheese depend on them).
+gnome-software
+gnome-software-common
+gnome-software-plugin-deb
+gnome-software-plugin-flatpak
+gnome-software-plugin-fwupd
+packagekit
+packagekit-tools
+gnome-calculator
+gnome-disk-utility
+gnome-font-viewer
+gnome-logs
+gnome-nettool
+gnome-sound-recorder
+gnome-system-tools
+gnome-audio
+gnome-themes-extra
+gnome-themes-extra-data
+gnome-menus
+menulibre

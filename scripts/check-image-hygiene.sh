@@ -62,6 +62,10 @@ bad_lists=$(printf '%s\n' "$listing" |
 bad_cache=$(printf '%s\n' "$listing" |
 	awk '/^\/var\/cache\/apt\/archives\/.*\.deb$/ || /^\/var\/cache\/apt\/(src)?pkgcache\.bin$/' || true)
 
+# The installer stage downloads its packages into /binary.deb in the chroot; the
+# 5.0.0 image shipped 540 MiB of them.
+bad_binary_deb=$(printf '%s\n' "$listing" | awk '/^\/binary\.deb(\/|$)/' || true)
+
 bad_root=$(printf '%s\n' "$listing" | awk '/^\/root\/(\.cache|\.aptitude|\.wget-hsts)(\/|$)/' || true)
 
 fail=0
@@ -78,6 +82,7 @@ report "build tooling installed" "$bad_packages"
 report "/tmp is not empty" "$bad_tmp"
 report "APT package indexes shipped" "$bad_lists"
 report "APT caches shipped" "$bad_cache"
+report "installer package cache (/binary.deb) shipped" "$bad_binary_deb"
 report "root's build state shipped" "$bad_root"
 
 [ "$fail" -eq 0 ] ||

@@ -179,7 +179,7 @@ tty-clock
 #Section: Calculators
 #Description: gnome-calculator
 #Screenshot: gnome-calculator
-gnome-calculator
+#gnome-calculator # dropped: see config/rootfs/dropped-packages.list
 bc
 units
 #Alt: num-utils
@@ -217,8 +217,8 @@ redshift-gtk
 #Alt: cdrdao
 
 #Section: Desktop configuration utilities
-gnome-system-tools
-menulibre
+#gnome-system-tools # dropped: see config/rootfs/dropped-packages.list
+#menulibre # dropped with gnome-menus: see config/rootfs/dropped-packages.list
 dconf-editor
 dconf-cli
 dconf-gsettings-backend
@@ -250,7 +250,7 @@ pm-utils
 
 #Section: Character map/font viewer
 gucharmap
-gnome-font-viewer
+#gnome-font-viewer # dropped: see config/rootfs/dropped-packages.list
 #Alt: font-manager
 #Alt: thunar-font-manager
 
@@ -275,9 +275,9 @@ wfrench
 # desktop-base ships the plymouth "ceratopsian" theme referenced by /etc/plymouth/plymouthd.conf
 # KDE styling (breeze, breeze-gtk-theme, kde-style-breeze) comes from desktop-kde.list.chroot
 desktop-base
-gnome-themes-extra
+#gnome-themes-extra # dropped: see config/rootfs/dropped-packages.list
 sound-theme-freedesktop
-gnome-audio
+#gnome-audio # dropped: see config/rootfs/dropped-packages.list
 qt5-gtk-platformtheme
 #Alt: faenza-icon-theme
 #Alt: deepin-icon-theme

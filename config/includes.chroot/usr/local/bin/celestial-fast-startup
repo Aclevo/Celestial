@@ -1,0 +1,930 @@
+#!/bin/sh
+# celestial-fast-startup - Celestial Linux "Fast Startup" (hibernate on shutdown)
+#
+# Windows Fast Startup logs the user out and hibernates the kernel instead of
+# powering it off; the next power-on restores the saved image and shows the
+# login screen. This is that, on systemd:
+#
+#   fast-shutdown     log every user out, then hibernate; fall back to a real
+#                     poweroff whenever hibernation cannot work
+#   greeter-shutdown  what SDDM's HaltCommand runs
+#   setup             provision the resume-capable swap area (idempotent)
+#   status            read-only report of every precondition
+#   check             machine-readable self-test (exit 0 when ready)
+#   verify-resume     called by the system-sleep hook after a hibernation
+#   enable/disable    flip ENABLED in /etc/celestial/fast-startup.conf
+#
+# Installed systems only: the live session's swap is zram, which lives in RAM,
+# so a hibernation image written there disappears at power-off. Live refuses.
+#
+# A hibernation image can only go to a disk swap area that is at least as large
+# as the memory in use, and the kernel has to find it again before any
+# filesystem is mounted: a swap partition by UUID, or a swap file by its
+# partition UUID plus the file's physical offset in pages (resume_offset=).
+# `setup` writes both, plus the initramfs and GRUB configuration that carry them.
+#
+# See doc/md/fast-startup.md.
+
+set -u
+
+PROG=${0##*/}
+SELF=$0
+# pkexec (the unprivileged launcher's re-exec) needs an absolute path.
+case $SELF in
+/*) ;;
+*) SELF=$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)/$(basename "$SELF") ;;
+esac
+CONF=/etc/celestial/fast-startup.conf
+RESUME_CONF=/etc/initramfs-tools/conf.d/resume
+GRUB_DROPIN=/etc/default/grub.d/99-celestial-fast-startup.cfg
+
+# Defaults; /etc/celestial/fast-startup.conf overrides them.
+ENABLED=yes
+SWAPFILE=/var/lib/celestial/swap.img
+SWAP_MARGIN_MB=256
+# Seconds fast-shutdown keeps asking for the poweroff after a blocking shutdown
+# inhibitor is released. logind refuses a poweroff while the inhibitor is held
+# instead of queueing it, so asking once would leave the machine running after
+# the program lets go; 0 gives up immediately.
+INHIBIT_WAIT_S=120
+
+# Exit codes of fast-shutdown and greeter-shutdown: 0 means the kernel was
+# hibernated (or, with --dry-run, would be); 2 means fast startup refused and a
+# real poweroff was requested instead (or would be, with --dry-run); 1 means
+# nothing was done. greeter-shutdown treats 2 as handled, so the fallback
+# poweroff is requested once.
+REFUSED=2
+
+say() { printf '%s: %s\n' "$PROG" "$*"; }
+warn() { printf '%s: %s\n' "$PROG" "$*" >&2; }
+die() {
+	printf '%s: %s\n' "$PROG" "$*" >&2
+	exit 1
+}
+
+load_conf() {
+	[ -r "$CONF" ] || return 0
+	# KEY=VALUE only: the file is data, never something we execute.
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in
+		'' | '#'*) continue ;;
+		esac
+		key=${line%%=*}
+		val=${line#*=}
+		val=${val%\"}
+		val=${val#\"}
+		case $key in
+		ENABLED) ENABLED=$val ;;
+		SWAPFILE) SWAPFILE=$val ;;
+		SWAP_MARGIN_MB)
+			# The margin feeds arithmetic in the shutdown path; a hand-edited
+			# non-number keeps the default instead of breaking need_mb().
+			case $val in
+			'' | *[!0-9]*) ;;
+			*) SWAP_MARGIN_MB=$val ;;
+			esac
+			;;
+		INHIBIT_WAIT_S)
+			case $val in
+			'' | *[!0-9]*) ;;
+			*) INHIBIT_WAIT_S=$val ;;
+			esac
+			;;
+		esac
+	done <"$CONF"
+}
+
+# ---------------------------------------------------------------- system facts
+
+is_live() {
+	[ -d /run/live ] && return 0
+	[ -r /proc/cmdline ] && grep -qw 'boot=live' /proc/cmdline && return 0
+	return 1
+}
+
+mem_total_mb() {
+	awk '/^MemTotal:/ {printf "%d", ($2 + 1023) / 1024}' /proc/meminfo 2>/dev/null ||
+		echo 4096
+}
+
+need_mb() {
+	# One RAM-size of memory plus a little headroom.
+	printf '%d' "$(($(mem_total_mb) + SWAP_MARGIN_MB))"
+}
+
+pagesize() {
+	ps=$(getconf PAGESIZE 2>/dev/null || echo 4096)
+	case $ps in
+	'' | *[!0-9]*) ps=4096 ;;
+	esac
+	printf '%s' "$ps"
+}
+
+swap_rows() {
+	tail -n +2 /proc/swaps 2>/dev/null
+}
+
+swap_size_kb() {
+	awk -v d="$1" '$1 == d {print $3}' /proc/swaps 2>/dev/null
+}
+
+# The largest swap area that can hold a hibernation image (zram cannot: it is
+# RAM, so the image would vanish at power-off).
+biggest_disk_swap() {
+	swap_rows | awk '$1 !~ /zram/ {print $3 "\t" $1}' | sort -rn | head -n 1 | cut -f2
+}
+
+disk_swap_free_kb() {
+	# /proc/swaps lists Size then Used, so free is the difference; summing Used
+	# would report an untouched swap area as completely full.
+	swap_rows | awk '$1 !~ /zram/ {f += $3 - $4} END {printf "%d", f + 0}'
+}
+
+active_anon_kb() {
+	awk '/^Active\(anon\):/ {printf "%d", $2 + 0}' /proc/meminfo 2>/dev/null
+}
+
+root_device() {
+	dev=$(findmnt -no SOURCE / 2>/dev/null || true)
+	dev=${dev%%[*}
+	printf '%s' "$dev"
+}
+
+root_fstype() {
+	findmnt -no FSTYPE / 2>/dev/null || true
+}
+
+# The filesystem that holds a path. The swap file can live on a filesystem of its
+# own (a separate btrfs, mounted at /var/lib/celestial), and that filesystem - not
+# the root one - decides how the file has to be made.
+path_fstype() {
+	findmnt -no FSTYPE --target "$1" 2>/dev/null || true
+}
+
+# The block device that holds a path. A swap file can live on a filesystem of
+# its own (a separate btrfs, say), and then that filesystem - not the root
+# filesystem - is what the kernel has to be told to resume from.
+holder_device() {
+	dev=$(findmnt -no SOURCE --target "$1" 2>/dev/null || true)
+	dev=${dev%%[*}
+	printf '%s' "$dev"
+}
+
+fs_uuid() {
+	u=$(blkid -s UUID -o value "$1" 2>/dev/null || true)
+	# blkid reads the raw device, which an unprivileged 'status' may not open;
+	# lsblk answers from the udev database instead.
+	[ -n "$u" ] || u=$(lsblk -no UUID "$1" 2>/dev/null | head -n 1)
+	printf '%s' "$u"
+}
+
+file_size_mb() {
+	stat -c %s "$1" 2>/dev/null | awk '{printf "%d", ($1 + 1048575) / 1048576}'
+}
+
+free_space_kb() {
+	df -Pk "$1" 2>/dev/null | awk 'NR == 2 {print $4}'
+}
+
+# The nearest existing directory at or above the given path: the swap file's own
+# directory does not exist before the first setup.
+space_dir() {
+	d=$1
+	while [ ! -d "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do
+		d=$(dirname "$d")
+	done
+	printf '%s' "$d"
+}
+
+# The resume_offset= value of a swap file, as the kernel wants it: the physical
+# offset of the file's first extent, in pages.
+swapfile_offset() {
+	fs=$(findmnt -no FSTYPE --target "$1" 2>/dev/null || true)
+	case $fs in
+	btrfs)
+		# map-swapfile prints the value resume_offset= expects.
+		btrfs inspect-internal map-swapfile -r "$1" 2>/dev/null
+		;;
+	*)
+		# filefrag reports physical offsets in filesystem blocks; resume_offset=
+		# wants pages.
+		bs=$(stat -f -c %S "$1" 2>/dev/null || pagesize)
+		filefrag -v "$1" 2>/dev/null |
+			awk -v bs="$bs" -v ps="$(pagesize)" '$1 == "0:" {
+				v = $4; sub(/\.\..*/, "", v); sub(/:$/, "", v)
+				if (v ~ /^[0-9]+$/) printf "%d", v * bs / ps
+				exit
+			}'
+		;;
+	esac
+}
+
+logind_can_hibernate() {
+	v=
+	# systemd 256+ exposes this as a method on logind; older releases had a
+	# property of the same name, and 'systemctl show' reads the manager's copy.
+	# busctl quotes a method's string reply, but print it bare when the string is
+	# a plain word, so both shapes have to parse.
+	if command -v busctl >/dev/null 2>&1; then
+		v=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 \
+			org.freedesktop.login1.Manager CanHibernate 2>/dev/null |
+			sed -n 's/^s "\{0,1\}\(yes\|no\|na\)"\{0,1\}$/\1/p')
+		[ -n "$v" ] || v=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+			org.freedesktop.login1.Manager CanHibernate 2>/dev/null |
+			sed -n 's/^s "\{0,1\}\(yes\|no\|na\)"\{0,1\}$/\1/p')
+	fi
+	[ -n "$v" ] || v=$(systemctl show -p CanHibernate --value 2>/dev/null | tr -d '\n')
+	printf '%s' "$v"
+}
+
+can_hibernate() {
+	v=
+	i=0
+	# The first answer right after boot can be 'na' while logind has not looked
+	# at the swap area yet; it settles within a second or two, so ask again
+	# before telling the user hibernation is unavailable.
+	while :; do
+		v=$(logind_can_hibernate)
+		case $v in yes | no) break ;; esac
+		i=$((i + 1))
+		[ "$i" -ge 3 ] && break
+		sleep 1
+	done
+	printf '%s' "${v:-unknown}"
+}
+
+# Whether this boot's kernel was told where the resume image lives. A running
+# kernel cannot gain that, so a boot without it can never hibernate no matter
+# what setup writes.
+boot_has_resume() {
+	grep -q 'resume=' /proc/cmdline 2>/dev/null
+}
+
+# Is the recorded resume configuration the one the current swap area needs?
+# The offset can only be read as root (FIBMAP), so an unprivileged report checks
+# the target alone rather than claiming the machine is not ready.
+resume_current() {
+	rc_pair=$(expected_resume)
+	rc_target=${rc_pair%%|*}
+	rc_offset=${rc_pair#*|}
+	[ -n "$rc_target" ] || return 1
+	[ "$(recorded_resume)" = "$rc_target" ] || return 1
+	if [ -n "$rc_offset" ]; then
+		[ "$(recorded_offset)" = "$rc_offset" ] || return 1
+	fi
+	return 0
+}
+
+lockdown_blocks() {
+	[ -r /sys/kernel/security/lockdown ] || return 1
+	grep -q '\[none\]' /sys/kernel/security/lockdown && return 1
+	return 0
+}
+
+# The (target, offset) pair the resume configuration should carry for the swap
+# area that would take the image, one line, "target|offset".
+expected_resume() {
+	dev=$(biggest_disk_swap)
+	need=$(need_mb)
+	dev_kb=
+	[ -n "$dev" ] && dev_kb=$(swap_size_kb "$dev")
+	# A swap partition is addressed by its own UUID; a swap file by the UUID of
+	# the filesystem that holds it plus the file's physical offset.
+	if [ -n "$dev" ] && [ "$dev" != "$SWAPFILE" ] && [ "${dev_kb:-0}" -ge $((need * 1024)) ]; then
+		printf '%s|%s\n' "UUID=$(fs_uuid "$dev")" ""
+		return 0
+	fi
+	if [ -f "$SWAPFILE" ]; then
+		printf '%s|%s\n' "UUID=$(fs_uuid "$(holder_device "$SWAPFILE")")" "$(swapfile_offset "$SWAPFILE")"
+	fi
+}
+
+recorded_resume() {
+	sed -n 's/^RESUME=//p' "$RESUME_CONF" 2>/dev/null || true
+}
+
+recorded_offset() {
+	sed -n 's/^RESUME_OFFSET=//p' "$RESUME_CONF" 2>/dev/null || true
+}
+
+cmdline_resume() {
+	sed -n 's/.*[ ]resume=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null || true
+}
+
+# ------------------------------------------------------------------- provision
+
+write_default_conf() {
+	mkdir -p "$(dirname "$CONF")" || die "cannot create $(dirname "$CONF")"
+	cat >"$CONF" <<'EOF'
+# Celestial Fast Startup (hibernate on shutdown) - see doc/md/fast-startup.md
+# Read by /usr/local/bin/celestial-fast-startup. Toggle with
+#   celestial-fast-startup disable   /   celestial-fast-startup enable
+ENABLED=yes
+# Where the resume-capable swap file lives. It must not be under /home, /root
+# or /run/user (logind cannot see swap files there), and it needs room for one
+# RAM-size of memory.
+SWAPFILE=/var/lib/celestial/swap.img
+# Extra space above RAM size, in MiB.
+SWAP_MARGIN_MB=256
+EOF
+}
+
+provision_swapfile() {
+	need=$1
+	dir=$(dirname "$SWAPFILE")
+	mkdir -p "$dir" || die "cannot create $dir"
+	# After mkdir: the directory may be a mountpoint of its own, and only then
+	# does findmnt see the filesystem the file will actually live on.
+	fs=$(path_fstype "$dir")
+
+	avail=$(free_space_kb "$dir")
+	[ -n "$avail" ] || die "cannot tell how much space is left on $dir"
+	required=$((need * 1024 * 105 / 100))
+	if [ "$avail" -lt "$required" ]; then
+		die "not enough space on $dir for a ${need} MiB swap file (plus 5% headroom); $(($avail / 1024)) MiB free"
+	fi
+
+	if [ -f "$SWAPFILE" ] && [ "$(file_size_mb "$SWAPFILE")" -ge "$need" ]; then
+		say "reusing the existing swap file $SWAPFILE"
+	else
+		say "creating a ${need} MiB swap file at $SWAPFILE"
+		rm -f "$SWAPFILE" || die "cannot replace $SWAPFILE"
+		case $fs in
+		btrfs)
+			# btrfs swap files need no copy-on-write and a single extent;
+			# mkswapfile creates exactly that and formats it. It refuses a file
+			# that already exists, so nothing is created here: a new file in the
+			# directory inherits the nocow flag set on the directory.
+			chattr +C "$dir" 2>/dev/null || die "cannot disable copy-on-write on $dir"
+			command -v btrfs >/dev/null 2>&1 ||
+				die "btrfs-progs are missing; cannot create a swap file on btrfs"
+			btrfs filesystem mkswapfile --size "${need}M" "$SWAPFILE" ||
+				die "btrfs filesystem mkswapfile failed"
+			;;
+		*)
+			fallocate -l "${need}M" "$SWAPFILE" 2>/dev/null ||
+				dd if=/dev/zero of="$SWAPFILE" bs=1M count="$need" status=none ||
+				die "cannot allocate $SWAPFILE (preallocated, no holes: the kernel resumes from the raw extents)"
+			;;
+		esac
+	fi
+
+	chmod 600 "$SWAPFILE" || die "cannot restrict $SWAPFILE to root"
+	case $fs in
+	btrfs) ;; # mkswapfile already wrote the swap header
+	*)
+		# Only format a file that is not a swap area yet: setup runs again
+		# whenever the resume configuration needs refreshing, and mkswap
+		# refuses a swap file that is in use.
+		if ! swaplabel "$SWAPFILE" >/dev/null 2>&1; then
+			mkswap "$SWAPFILE" >/dev/null 2>&1 || die "mkswap failed on $SWAPFILE"
+		fi
+		;;
+	esac
+
+	if ! grep -qF "$SWAPFILE" /etc/fstab 2>/dev/null; then
+		{
+			echo ''
+			echo '# Celestial Fast Startup: resume-capable swap file'
+			printf '%s none swap sw,pri=-2 0 0\n' "$SWAPFILE"
+		} >>/etc/fstab || die "cannot append to /etc/fstab"
+	fi
+
+	if [ -z "$(swap_size_kb "$SWAPFILE")" ]; then
+		# Below zram's priority: ordinary swapping still prefers the compressed
+		# device, and systemd ignores zram when it picks a hibernation device.
+		swapon --priority -2 "$SWAPFILE" || die "cannot enable $SWAPFILE"
+	fi
+}
+
+write_resume_conf() {
+	mkdir -p "$(dirname "$RESUME_CONF")" || die "cannot create $(dirname "$RESUME_CONF")"
+	{
+		echo '# Celestial Fast Startup: where the hibernation image is written.'
+		echo '# Generated by "celestial-fast-startup setup"; rerun it instead of editing.'
+		echo "RESUME=$1"
+		# An if, not "[ ... ] && echo": a partition needs no offset, and the
+		# group's last status must not fail the write.
+		if [ -n "$2" ]; then
+			echo "RESUME_OFFSET=$2"
+		fi
+	} >"$RESUME_CONF" || die "cannot write $RESUME_CONF"
+}
+
+write_grub_dropin() {
+	mkdir -p "$(dirname "$GRUB_DROPIN")" || die "cannot create $(dirname "$GRUB_DROPIN")"
+	args="resume=$1"
+	[ -n "$2" ] && args="$args resume_offset=$2"
+	{
+		echo '# Celestial Fast Startup: the kernel has to find the image before'
+		echo '# any filesystem is mounted. Generated by "celestial-fast-startup setup";'
+		echo '# /etc/default/grub sources grub.d/*.cfg after its own defaults.'
+		echo 'GRUB_CMDLINE_LINUX_DEFAULT=$(printf "%s" "$GRUB_CMDLINE_LINUX_DEFAULT" | sed -E "s/(^| +)resume(_offset)?=[^ ]*//g")'
+		printf 'GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT} %s"\n' "$args"
+	} >"$GRUB_DROPIN" || die "cannot write $GRUB_DROPIN"
+}
+
+grub_update() {
+	if command -v update-grub >/dev/null 2>&1; then
+		update-grub >/dev/null 2>&1
+	elif command -v grub-mkconfig >/dev/null 2>&1; then
+		grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1
+	else
+		return 1
+	fi
+}
+
+grub_entry_has() { # grub_entry_has TARGET OFFSET
+	want="resume=$1"
+	[ -n "$2" ] && want="$want resume_offset=$2"
+	[ -f /boot/grub/grub.cfg ] && grep -q -F -- "$want" /boot/grub/grub.cfg
+}
+
+# Not every release's /etc/default/grub sources /etc/default/grub.d/*.cfg, and an
+# entry without resume= (or without the swap file's offset) means the image is
+# never found: the machine would hibernate and then boot cold. So the drop-in is
+# not trusted - after update-grub the entry is checked, and if the parameters are
+# missing they are appended to the file update-grub provably reads.
+grub_defaults_add() { # grub_defaults_add TARGET OFFSET
+	file=/etc/default/grub
+	args="resume=$1"
+	[ -n "$2" ] && args="$args resume_offset=$2"
+	[ -f "$file" ] || : >"$file"
+	sed -i -E 's/[[:space:]]+resume(_offset)?=[^ "[:space:]]*//g' "$file" || return 1
+	if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "$file"; then
+		tmp=$(mktemp) || return 1
+		awk -v args="$args" '
+			/^GRUB_CMDLINE_LINUX_DEFAULT=/ {
+				line = $0
+				sub(/^GRUB_CMDLINE_LINUX_DEFAULT="/, "", line)
+				sub(/"[[:space:]]*$/, "", line)
+				print "GRUB_CMDLINE_LINUX_DEFAULT=\"" line (line == "" ? "" : " ") args "\""
+				next
+			}
+			{ print }
+		' "$file" >"$tmp" && cat "$tmp" >"$file"
+		rm -f "$tmp"
+	else
+		printf 'GRUB_CMDLINE_LINUX_DEFAULT="%s"\n' "$args" >>"$file" || return 1
+	fi
+}
+
+apply_grub_args() { # apply_grub_args TARGET OFFSET
+	grub_update || return 1
+	grub_entry_has "$1" "$2" && return 0
+	grub_defaults_add "$1" "$2" || return 1
+	grub_update || return 1
+	grub_entry_has "$1" "$2"
+}
+
+setup() {
+	[ "$(id -u)" = 0 ] || die "setup must run as root (it writes /etc and regenerates the initramfs)"
+	is_live && die "fast startup needs an installed system: the live session's swap is zram, which cannot hold a hibernation image"
+
+	need=$(need_mb)
+	target=
+	offset=
+
+	dev=$(biggest_disk_swap)
+	dev_kb=
+	[ -n "$dev" ] && dev_kb=$(swap_size_kb "$dev")
+	if [ -n "$dev" ] && [ "$dev" != "$SWAPFILE" ] && [ "${dev_kb:-0}" -ge $((need * 1024)) ]; then
+		say "an existing swap partition is large enough to hold the image: $dev"
+		target="UUID=$(fs_uuid "$dev")"
+	else
+		provision_swapfile "$need"
+		target="UUID=$(fs_uuid "$(holder_device "$SWAPFILE")")"
+		offset=$(swapfile_offset "$SWAPFILE")
+		[ -n "$offset" ] ||
+			die "cannot determine the swap file's physical offset; the kernel needs it as resume_offset="
+	fi
+
+	[ -n "$target" ] && [ "$target" != "UUID=" ] ||
+		die "cannot read the UUID of the resume device (is blkid available?)"
+
+	write_resume_conf "$target" "$offset"
+	write_grub_dropin "$target" "$offset"
+
+	if command -v update-initramfs >/dev/null 2>&1; then
+		say "regenerating the initramfs (it carries the resume hook)"
+		update-initramfs -u -k all >/dev/null 2>&1 ||
+			warn "update-initramfs failed; the image may not be found on the next boot"
+	else
+		warn "update-initramfs is missing; the initramfs still carries the old resume target"
+	fi
+
+	if ! apply_grub_args "$target" "$offset"; then
+		die "the boot loader entry still does not carry resume=$target${offset:+ resume_offset=$offset}; add it to the kernel command line yourself"
+	fi
+
+	state=$(can_hibernate)
+	if [ "$state" = yes ]; then
+		say "fast startup is ready: shut down with the launcher entry or 'celestial-fast-startup fast-shutdown'"
+	else
+		warn "logind still reports CanHibernate=$state; fast startup will fall back to a real poweroff"
+	fi
+}
+
+# ---------------------------------------------------------------------- actions
+
+shutdown_inhibitors() {
+	# Anything holding a blocking "shutdown" lock also blocks a real poweroff.
+	systemd-inhibit --list --no-legend --no-pager 2>/dev/null |
+		awk '$(NF) == "block" && /shutdown/ {print}'
+}
+
+user_sessions() {
+	loginctl list-sessions --no-legend --no-pager 2>/dev/null |
+		awk '$2 != 0 {print $3}' | sort -u
+}
+
+fast_shutdown() {
+	dry=0
+	[ "${1:-}" = --dry-run ] && dry=1
+
+	if is_live; then
+		warn "fast startup needs an installed system: this session runs from RAM and its swap is zram, which cannot hold a hibernation image"
+		if [ "$dry" = 1 ]; then
+			say "would do a normal poweroff"
+			return "$REFUSED"
+		fi
+		say "doing a normal poweroff instead"
+		systemctl poweroff
+		return "$REFUSED"
+	fi
+
+	if [ "$ENABLED" != yes ]; then
+		warn "fast startup is disabled in $CONF; 'celestial-fast-startup enable' turns it back on"
+		if [ "$dry" = 1 ]; then
+			say "would do a normal poweroff"
+			return "$REFUSED"
+		fi
+		say "doing a normal poweroff instead"
+		systemctl poweroff
+		return "$REFUSED"
+	fi
+
+	if lockdown_blocks; then
+		warn "kernel lockdown is active ($(cat /sys/kernel/security/lockdown 2>/dev/null)); the kernel refuses to resume an unsigned image"
+		if [ "$dry" = 1 ]; then
+			say "would do a normal poweroff"
+			return "$REFUSED"
+		fi
+		say "doing a normal poweroff instead"
+		systemctl poweroff
+		return "$REFUSED"
+	fi
+
+	if [ "$(id -u)" != 0 ] && [ "$dry" = 0 ]; then
+		# Logging other users out and writing the resume configuration are
+		# administrative actions.
+		if command -v pkexec >/dev/null 2>&1; then
+			say "fast startup needs administrator authentication"
+			exec pkexec "$SELF" fast-shutdown
+		fi
+		warn "fast startup must run as root; start it from the 'Shut Down (Fast Startup)' entry"
+		return 1
+	fi
+
+	blockers=$(shutdown_inhibitors)
+	if [ -n "$blockers" ]; then
+		warn "fast startup refused: a program holds a blocking shutdown inhibitor:"
+		printf '%s\n' "$blockers" | sed 's/^/  /' >&2
+		if [ "$dry" = 1 ]; then
+			say "would do a normal poweroff instead; systemd enforces the inhibitor on that poweroff"
+			return "$REFUSED"
+		fi
+		say "doing a normal poweroff instead (systemd enforces the inhibitor on it)"
+		# logind refuses a poweroff while a blocking inhibitor is held; it does
+		# not queue one. Ask once, then keep asking while the holder is still
+		# there, so the machine goes down when the program lets go instead of
+		# silently doing nothing. Bounded, so a stuck inhibitor cannot keep the
+		# greeter's shutdown request alive forever.
+		systemctl poweroff || true
+		i=0
+		while [ -n "$(shutdown_inhibitors)" ] && [ "$i" -lt "$INHIBIT_WAIT_S" ]; do
+			if [ "$i" = 0 ] || [ $((i % 15)) = 0 ]; then
+				say "waiting for the blocking shutdown inhibitor to clear (${i}s of ${INHIBIT_WAIT_S}s)"
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+		if [ "$i" -gt 0 ] && [ -z "$(shutdown_inhibitors)" ]; then
+			say "the inhibitor cleared; asking for the poweroff again"
+			systemctl poweroff || true
+		fi
+		return "$REFUSED"
+	fi
+
+	state=$(can_hibernate)
+	if [ "$state" != yes ] || ! resume_current; then
+		if resume_current; then
+			# Provisioned already; the boot itself is what cannot hibernate.
+			if [ "$dry" = 1 ]; then
+				say "would need one reboot first: this boot predates the configured resume=, and only the next boot can hibernate"
+				return "$REFUSED"
+			fi
+			say "this boot predates the configured resume=; checking the provisioning anyway"
+			( set -u; setup ) >/dev/null 2>&1 || true
+			if [ "$(can_hibernate)" != yes ]; then
+				warn "this boot predates the configured resume=, so it cannot hibernate; powering off (the next power-on can)"
+				systemctl poweroff
+				return "$REFUSED"
+			fi
+		else
+			# Nothing is provisioned yet, so setup has to run first.
+			if [ "$dry" = 1 ]; then
+				say "would run 'celestial-fast-startup setup' (CanHibernate=$state, resume configuration missing)"
+				if boot_has_resume; then
+					say "would hibernate now (the resume target is written by setup)"
+				else
+					say "would power off after setup: this boot predates the resume= it writes, and only the next boot can hibernate"
+				fi
+				return "$REFUSED"
+			fi
+			say "the system is not ready to hibernate yet; provisioning a resume-capable swap area"
+			if ! (
+				set -u
+				setup
+			); then
+				warn "could not provision hibernation; powering off"
+				systemctl poweroff
+				return "$REFUSED"
+			fi
+			if [ "$(can_hibernate)" != yes ] || ! resume_current; then
+				warn "hibernation is still not possible (CanHibernate=$(can_hibernate)); powering off"
+				systemctl poweroff
+				return "$REFUSED"
+			fi
+		fi
+	fi
+
+	users=$(user_sessions)
+	if [ -n "$users" ]; then
+		# Fast Startup restores the kernel, not a session, so end them first.
+		if [ "$dry" = 1 ]; then
+			for u in $users; do
+				say "would log out $u"
+			done
+		else
+			say "logging out: $(printf '%s ' $users)"
+			for u in $users; do
+				loginctl terminate-user "$u" >/dev/null 2>&1 || true
+			done
+			i=0
+			while [ "$i" -lt 10 ] && [ -n "$(user_sessions)" ]; do
+				sleep 1
+				i=$((i + 1))
+			done
+			[ -n "$(user_sessions)" ] && warn "some sessions did not end; hibernating anyway"
+		fi
+	fi
+
+	pair=$(expected_resume)
+	target=${pair%%|*}
+	offset=${pair#*|}
+	if [ "$dry" = 1 ]; then
+		if [ -n "$target" ]; then
+			say "would hibernate now (resume target $target${offset:+, resume_offset=$offset})"
+		else
+			say "would hibernate now (the resume target is written by setup)"
+		fi
+		return 0
+	fi
+
+	say "hibernating; the next power-on resumes the kernel and shows the login screen"
+	if systemctl hibernate; then
+		return 0
+	fi
+	warn "hibernation failed; powering off instead"
+	systemctl poweroff
+	return "$REFUSED"
+}
+
+greeter_shutdown() {
+	rc=0
+	fast_shutdown || rc=$?
+	# 0: it hibernated. 2: it refused and already asked for a real poweroff;
+	# asking again would be a second shutdown request for one click.
+	case $rc in 0 | 2) return 0 ;; esac
+	warn "fast startup did not run; powering off"
+	systemctl poweroff
+}
+
+verify_resume() {
+	is_live && return 0
+	pair=$(expected_resume)
+	target=${pair%%|*}
+	offset=${pair#*|}
+	rec=$(recorded_resume)
+	rec_off=$(recorded_offset)
+
+	if [ -n "$target" ] && { [ "$rec" != "$target" ] || [ "$rec_off" != "$offset" ]; }; then
+		msg="resume configuration is stale (recorded ${rec:-unset}${rec_off:+, offset $rec_off}; now ${target}${offset:+, offset $offset}); refreshing it"
+		logger -t celestial-fast-startup "$msg" 2>/dev/null || true
+		warn "$msg"
+		if [ "$(id -u)" = 0 ]; then
+			setup || true
+		fi
+		return 1
+	fi
+
+	logger -t celestial-fast-startup "resumed with resume target ${rec:-unset}${rec_off:+, offset $rec_off}" 2>/dev/null || true
+	return 0
+}
+
+# ---------------------------------------------------------------------- reports
+
+status() {
+	say "Celestial Fast Startup"
+	printf '  %-18s %s\n' "config" "$CONF (ENABLED=$ENABLED)"
+	if is_live; then
+		printf '  %-18s %s\n' "system" "live medium: unsupported (zram swap cannot hold an image)"
+	else
+		printf '  %-18s %s\n' "system" "installed"
+	fi
+	printf '  %-18s %s\n' "memory" "$(mem_total_mb) MiB (swap area needs about $(need_mb) MiB)"
+	printf '  %-18s %s\n' "logind" "CanHibernate=$(can_hibernate)"
+	if [ -r /sys/kernel/security/lockdown ]; then
+		if lockdown_blocks; then
+			printf '  %-18s %s\n' "lockdown" "$(cat /sys/kernel/security/lockdown) (blocks hibernation)"
+		else
+			printf '  %-18s %s\n' "lockdown" "none (hibernation allowed)"
+		fi
+	else
+		printf '  %-18s %s\n' "lockdown" "not active"
+	fi
+
+	printf '  %s\n' "swap:"
+	if [ -z "$(swap_rows)" ]; then
+		printf '    %s\n' "(none)"
+	fi
+	swap_rows | while IFS= read -r row; do
+		set -- $row
+		size=$(( $3 / 1024 ))
+		case $1 in
+		*zram*)
+			printf '    %-24s %5s MiB  priority %-4s  zram: RAM-only, cannot hold the image\n' "$1" "$size" "$5"
+			;;
+		*)
+			printf '    %-24s %5s MiB  priority %-4s\n' "$1" "$size" "$5"
+			;;
+		esac
+	done
+	anon_kb=$(active_anon_kb)
+	printf '    anonymous memory in use: %s MiB, disk swap free: %s MiB\n' \
+		"$(( ${anon_kb:-0} / 1024 ))" "$(( $(disk_swap_free_kb) / 1024 ))"
+
+	if [ -f "$SWAPFILE" ]; then
+		printf '  %-18s %s (%s MiB)' "swap file" "$SWAPFILE" "$(file_size_mb "$SWAPFILE")"
+		if [ -n "$(swap_size_kb "$SWAPFILE")" ]; then
+			printf ', active\n'
+		else
+			printf ', not active\n'
+		fi
+	else
+		printf '  %-18s %s\n' "swap file" "$SWAPFILE (not created yet)"
+	fi
+	sd=$(space_dir "$(dirname "$SWAPFILE")")
+	free_kb=$(free_space_kb "$sd")
+	printf '  %-18s %s MiB free on %s\n' "disk space" "$(( ${free_kb:-0} / 1024 ))" "$sd"
+
+	rec=$(recorded_resume)
+	rec_off=$(recorded_offset)
+	printf '  %-18s %s: %s%s\n' "resume file" "$RESUME_CONF" "${rec:-unset}" "${rec_off:+, offset $rec_off}"
+	if [ -f "$GRUB_DROPIN" ]; then
+		printf '  %-18s %s\n' "GRUB drop-in" "$GRUB_DROPIN"
+	else
+		printf '  %-18s %s\n' "GRUB drop-in" "missing (run 'celestial-fast-startup setup')"
+	fi
+	resume_arg=$(cmdline_resume)
+	printf '  %-18s %s\n' "kernel cmdline" "${resume_arg:+resume=$resume_arg}${resume_arg:-no resume= (a reboot is needed after setup)}"
+
+	if [ "$ENABLED" = yes ] && ! is_live && [ "$(can_hibernate)" = yes ] && resume_current; then
+		printf '  %-18s %s\n' "state" "ready: 'Shut Down (Fast Startup)' hibernates"
+	else
+		printf '  %-18s %s\n' "state" "not ready: 'Shut Down (Fast Startup)' would do a real poweroff"
+	fi
+}
+
+check() {
+	rc=0
+	ok() { echo "OK: $*"; }
+	bad() {
+		echo "FAIL: $*"
+		rc=1
+	}
+
+	if is_live; then
+		bad "running from the live medium: hibernation needs an installed system"
+	else
+		ok "installed system"
+	fi
+
+	if [ "$ENABLED" = yes ]; then
+		ok "fast startup is enabled in $CONF"
+	else
+		bad "fast startup is disabled in $CONF"
+	fi
+
+	if lockdown_blocks; then
+		bad "kernel lockdown is active; the kernel will not resume an unsigned image"
+	else
+		ok "no kernel lockdown"
+	fi
+
+	need=$(need_mb)
+	dev=$(biggest_disk_swap)
+	dev_kb=${dev:+$(swap_size_kb "$dev")}
+	if [ -n "$dev" ] && [ "${dev_kb:-0}" -ge $((need * 1024)) ]; then
+		ok "swap area $dev can hold a ${need} MiB image"
+	elif [ -f "$SWAPFILE" ] && [ "$(file_size_mb "$SWAPFILE")" -ge "$need" ]; then
+		ok "swap file $SWAPFILE can hold a ${need} MiB image"
+	else
+		avail=$(free_space_kb "$(space_dir "$(dirname "$SWAPFILE")")")
+		if [ -n "$avail" ] && [ "$avail" -ge $((need * 1024 * 105 / 100)) ]; then
+			ok "no swap area yet; a ${need} MiB swap file can be created on $(space_dir "$(dirname "$SWAPFILE")")"
+		else
+			bad "no swap area can hold a ${need} MiB image and $(dirname "$SWAPFILE") has no room for one"
+		fi
+	fi
+
+	pair=$(expected_resume)
+	target=${pair%%|*}
+	offset=${pair#*|}
+	if resume_current; then
+		ok "resume configuration is current ($target${offset:+, offset $offset})"
+	elif [ -n "$target" ]; then
+		bad "resume configuration is missing or stale; run 'celestial-fast-startup setup'"
+	else
+		bad "no resume area has been provisioned yet; run 'celestial-fast-startup setup'"
+	fi
+
+	state=$(can_hibernate)
+	if [ "$state" = yes ]; then
+		ok "logind reports CanHibernate=yes"
+	else
+		bad "logind reports CanHibernate=$state"
+	fi
+
+	[ "$rc" = 0 ] && echo "READY" || echo "NOT READY"
+	return "$rc"
+}
+
+set_enabled() {
+	[ "$(id -u)" = 0 ] || die "changing $CONF needs root"
+	[ -f "$CONF" ] || write_default_conf
+	if grep -q '^ENABLED=' "$CONF"; then
+		sed -i "s/^ENABLED=.*/ENABLED=$1/" "$CONF" || die "cannot update $CONF"
+	else
+		printf 'ENABLED=%s\n' "$1" >>"$CONF" || die "cannot update $CONF"
+	fi
+	say "fast startup is now $2"
+}
+
+usage() {
+	cat <<EOF
+$PROG - Celestial Fast Startup (log out, hibernate, resume on the next power-on)
+
+Usage: $PROG COMMAND
+
+  fast-shutdown [--dry-run]  log every user out and hibernate; falls back to a
+                             real poweroff when hibernation cannot work
+  greeter-shutdown           what SDDM's HaltCommand runs
+  setup                      provision the resume-capable swap area (root)
+  status                     read-only report of every precondition
+  check                      machine-readable self-test (exit 0 when ready)
+  verify-resume              check that the resume configuration is current
+  enable | disable           turn the feature on or off for every caller
+  help                       this text
+
+The live medium does not support fast startup: its swap is zram, which cannot
+hold a hibernation image, so it always does a normal poweroff.
+
+While a program holds a blocking shutdown inhibitor, fast startup refuses and
+asks for a normal poweroff; systemd refuses that too, so the request is repeated
+for up to INHIBIT_WAIT_S seconds after the program lets go.
+
+Exit status of fast-shutdown and greeter-shutdown: 0 the kernel hibernated
+(or, with --dry-run, would); 2 fast startup refused and a real poweroff was
+requested instead (or would be); 1 nothing was done.
+EOF
+}
+
+load_conf
+
+case ${1:-help} in
+fast-shutdown) shift; fast_shutdown "$@" ;;
+greeter-shutdown) greeter_shutdown ;;
+setup) setup ;;
+status) status ;;
+check) check ;;
+verify-resume) verify_resume ;;
+enable) set_enabled yes enabled ;;
+disable) set_enabled no disabled ;;
+help | -h | --help) usage ;;
+*)
+	usage >&2
+	exit 2
+	;;
+esac

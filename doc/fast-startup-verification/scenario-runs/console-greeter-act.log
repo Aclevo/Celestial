@@ -1,0 +1,37 @@
+[22;1H   The highlighted entry will be executed automatically in 4s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 3s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 2s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 1s.                 [5;78H[22;1H                                                                               [23;1H                                                                               [5;78H[?25h[H[J[1;1H[H[J[1;1HLoading Linux 6.12.117+deb13-amd64 ...
+Loading initial ramdisk ...
+/dev/vda5: clean, 40390/2068528 files, 520545/8263168 blocks
+
+[!p]104[?7h[    3.090690] systemd-ssh-generator[235]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+[    3.099252] (sd-exec-[227]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+[!p]104[?7h
+[6n[32766;32766H[6n[!p]104[?7h[6n[32766;32766H[6n
+Debian GNU/Linux 13 debian ttyS0
+
+debian login: root
+Password: 
+Linux debian 6.12.117+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+[?2004hroot@debian:~# 
+smoke-console: logged in as root
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/act-greeter.sh http://10.0.2.2:8098/act-greeter.sh && break; sleep 2; done; sh /tmp/act-greeter.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-greeter-act, max 1800s)
+ ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; d o curl -fsS -o /tmp/act-greeter.sh http://10.0.2.2:8098/act-greeter.sh && break;  sleep 2; done; sh /tmp/act-greeter.sh
+[?2004lcurl: (7) Failed to connect to 10.0.2.2 port 8098 after 0 ms: Could not connect to server
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet
+== act greeter ==
+celestial-fast-startup: the system is not ready to hibernate yet; provisioning a resume-capable swap area
+celestial-fast-startup: creating a 1224 MiB swap file at /var/lib/celestial/swap.img
+celestial-fast-startup: regenerating the initramfs (it carries the resume hook)
+celestial-fast-startup: logind still reports CanHibernate=na; fast startup will fall back to a real poweroff
+celestial-fast-startup: hibernation is still not possible (CanHibernate=na); powering off
+scenario_rc=0
+[!p]104[?7h[6n[32766;32766H[6n[   46.477763] reboot: Power down
+smoke-console: serial connection closed

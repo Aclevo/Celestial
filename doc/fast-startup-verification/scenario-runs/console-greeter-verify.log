@@ -1,0 +1,32 @@
+[H[J[1;1H[?25l[m[H[J[1;1H[2;25HGNU GRUB  version 2.12-9+deb13u4
+
+[m[4;2H+----------------------------------------------------------------------------+[5;2H|[5;79H|[6;2H|[6;79H|[7;2H|[7;79H|[8;2H|[8;79H|[9;2H|[9;79H|[10;2H|[10;79H|[11;2H|[11;79H|[12;2H|[12;79H|[13;2H|[13;79H|[14;2H|[14;79H|[15;2H|[15;79H|[16;2H|[16;79H|[17;2H+----------------------------------------------------------------------------+[m[18;2H[19;2H[m     Use the ^ and v keys to select which entry is highlighted.          
+      Press enter to boot the selected OS, `e' to edit the commands       
+      before booting or `c' for a command-line.                           [5;80H [7m[5;3H*Debian GNU/Linux                                                           [m[5;78H[m[m[6;3H Advanced options for Debian GNU/Linux                                      [m[6;78H[m[m[7;3H                                                                            [m[7;78H[m[m[8;3H                                                                            [m[8;78H[m[m[9;3H                                                                            [m[9;78H[m[m[10;3H                                                                            [m[10;78H[m[m[11;3H                                                                            [m[11;78H[m[m[12;3H                                                                            [m[12;78H[m[m[13;3H                                                                            [m[13;78H[m[m[14;3H                                                                            [m[14;78H[m[m[15;3H                                                                            [m[15;78H[m[m[16;3H                                                                            [m[16;78H[m[16;80H [5;78H[22;1H   The highlighted entry will be executed automatically in 5s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 4s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 3s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 2s.                 [5;78H[22;1H                                                                               [23;1H                                                                               [5;78H[?25h[H[J[1;1H[H[J[1;1HLoading Linux 6.12.117+deb13-amd64 ...
+Loading initial ramdisk ...
+/dev/vda5: clean, 40843/2068528 files, 837180/8263168 blocks
+
+[!p]104[?7h[    3.211731] systemd-ssh-generator[241]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+[    3.218059] (sd-exec-[233]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+[!p]104[?7h
+[6n[32766;32766H[6n[!p]104[?7h[6n[32766;32766H[6n
+Debian GNU/Linux 13 debian ttyS0
+
+debian login: root
+Password: 
+Linux debian 6.12.117+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+[?2004hroot@debian:~# 
+smoke-console: logged in as root
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/verify-greeter.sh http://10.0.2.2:8098/verify-greeter.sh && break; sleep 2; done; sh /tmp/verify-greeter.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-greeter-verify.txt, max 900s)
+ ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; d o curl -fsS -o /tmp/verify-greeter.sh http://10.0.2.2:8098/verify-greeter.sh &&  break; sleep 2; done; sh /tmp/verify-greeter.sh
+[?2004lo
+smoke-console: step done
+

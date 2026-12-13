@@ -1,0 +1,43 @@
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 resume_offset=176128
+== dmesg ==
+[    0.016093] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.016095] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.152609] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.265417] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    0.625179] PM: genpd: Disabling unused power domains
+[    2.038167] PM: Image not found (code -22)
+[    3.542796] systemd[1]: systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+== check ==
+OK: installed system
+OK: fast startup is enabled in /etc/celestial/fast-startup.conf
+OK: no kernel lockdown
+OK: swap file /var/lib/celestial/swap.img can hold a 1224 MiB image
+OK: resume configuration is current (UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37, offset 176128)
+OK: logind reports CanHibernate=yes
+READY
+check_rc=0
+== sddm ==
+active
+== sessions ==
+1 101 sddm seat0 690 greeter       tty2  no -
+2 101 sddm -     695 manager-early -     no -
+3   0 root -     661 user-early    ttyS0 no -
+4   0 root -     729 manager-early -     no -
+== scenario log ==
+celestial-fast-startup: the system is not ready to hibernate yet; provisioning a resume-capable swap area
+celestial-fast-startup: not enough space on /mnt/small for a 1224 MiB swap file (plus 5% headroom); 256 MiB free
+celestial-fast-startup: could not provision hibernation; powering off
+scenario_rc=2
+== previous boot ==
+PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+LSM: initializing lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+systemd-poweroff.service: Deactivated successfully.
+Finished systemd-poweroff.service - System Power Off.
+Reached target poweroff.target - System Power Off.
+Shutting down.
+== config ==
+ENABLED=yes
+SWAPFILE=/var/lib/celestial/swap.img

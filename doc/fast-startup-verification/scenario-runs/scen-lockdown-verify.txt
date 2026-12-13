@@ -1,0 +1,60 @@
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet lockdown=integrity resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 resume_offset=106496
+== dmesg ==
+[    0.015976] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.015977] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.142784] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.242234] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    0.591851] Lockdown: swapper/0: hibernation is restricted; see man kernel_lockdown.7
+[    0.591918] PM: genpd: Disabling unused power domains
+[    2.787409] Lockdown: resume: hibernation is restricted; see man kernel_lockdown.7
+[    4.147693] systemd[1]: systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+[    7.447680] Lockdown: systemd-logind: hibernation is restricted; see man kernel_lockdown.7
+[    7.449132] Lockdown: systemd-logind: hibernation is restricted; see man kernel_lockdown.7
+[    7.449853] Lockdown: systemd-logind: hibernation is restricted; see man kernel_lockdown.7
+== check ==
+OK: installed system
+OK: fast startup is enabled in /etc/celestial/fast-startup.conf
+FAIL: kernel lockdown is active; the kernel will not resume an unsigned image
+OK: swap file /var/lib/celestial/swap.img can hold a 1224 MiB image
+OK: resume configuration is current (UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37, offset 106496)
+FAIL: logind reports CanHibernate=na
+NOT READY
+check_rc=1
+== sddm ==
+active
+== sessions ==
+1 101 sddm seat0 693 greeter       tty2  no -
+2 101 sddm -     698 manager-early -     no -
+3   0 root -     665 user-early    ttyS0 no -
+4   0 root -     733 manager-early -     no -
+== scenario log ==
+== lockdown ==
+none [integrity] confidentiality
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet lockdown=integrity resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 resume_offset=106496
+== act lockdown ==
+celestial-fast-startup: kernel lockdown is active (none [integrity] confidentiality); the kernel refuses to resume an unsigned image
+celestial-fast-startup: doing a normal poweroff instead
+scenario_rc=2
+== previous boot ==
+Command line: BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet lockdown=integrity resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 resume_offset=106496
+Kernel is locked down from command line; see man kernel_lockdown.7
+PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+Kernel command line: BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet lockdown=integrity resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 resume_offset=106496
+LSM: initializing lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+Lockdown: swapper/0: hibernation is restricted; see man kernel_lockdown.7
+Lockdown: resume: hibernation is restricted; see man kernel_lockdown.7
+systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+Lockdown: Xorg: raw io port access is restricted; see man kernel_lockdown.7
+Lockdown: systemd-logind: hibernation is restricted; see man kernel_lockdown.7
+Lockdown: systemd-logind: hibernation is restricted; see man kernel_lockdown.7
+Lockdown: systemd-logind: hibernation is restricted; see man kernel_lockdown.7
+systemd-poweroff.service: Deactivated successfully.
+Finished systemd-poweroff.service - System Power Off.
+Reached target poweroff.target - System Power Off.
+Shutting down.
+== config ==
+ENABLED=yes
+SWAPFILE=/var/lib/celestial/swap.img

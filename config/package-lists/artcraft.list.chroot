@@ -4,35 +4,42 @@
 # image is allowed. Nightly builds (*-nightly) are deliberately not installed.
 # ArtCraft Studio ("artcraft") is a separate AI product outside the Craft App
 # Suite and the launcher catalog, so it is not installed either.
+#
+# The 17 Craft apps are held back to keep the ISO small. This image ships
+# artcraft-launcher only: it reads the app list from its online catalog and
+# installs the app the user picks on first use. The held-back names live in
+# config/rootfs/held-back-packages.list, and scripts/build-iso-rootless.sh
+# deletes the same packages from the tree it copies out of the reference ISO.
+# Do not uncomment a line below without taking the name out of that list.
 
 #Section: Launcher
 artcraft-launcher
 
-#Section: Image, photo and vector
-photocraft
-lightcraft
-vectorcraft
-figcraft
-designcraft
+#Section: Image, photo and vector (held back, installed on demand)
+#photocraft
+#lightcraft
+#vectorcraft
+#figcraft
+#designcraft
 
-#Section: Video, motion and animation
-filmcraft
-effectcraft
-anicraft
+#Section: Video, motion and animation (held back, installed on demand)
+#filmcraft
+#effectcraft
+#anicraft
 
-#Section: 3D textures and materials
-texturecraft
-materialcraft
+#Section: 3D textures and materials (held back, installed on demand)
+#texturecraft
+#materialcraft
 
-#Section: Audio
-soundcraft
+#Section: Audio (held back, installed on demand)
+#soundcraft
 
-#Section: Documents and office
-wordcraft
-deckcraft
-gridcraft
-pdfcraft
+#Section: Documents and office (held back, installed on demand)
+#wordcraft
+#deckcraft
+#gridcraft
+#pdfcraft
 
-#Section: Engineering and data
-cadcraft
-craft-anything
+#Section: Engineering and data (held back, installed on demand)
+#cadcraft
+#craft-anything

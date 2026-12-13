@@ -3,7 +3,9 @@
 #Section: Web browsers
 #Description: firefox-esr
 firefox-esr
-firefox-esr-l10n-fr
+# English only: the French language pack is dead weight for a browser that
+# follows LANG=en_US.UTF-8. See config/hooks/normal/0810-celestial-english-only.hook.chroot.
+#firefox-esr-l10n-fr
 webext-ublock-origin-firefox
 webext-keepassxc-browser
 #Alt: luakit
@@ -49,9 +51,12 @@ mumble
 #jami # bookworm only
 
 #Section: Mail clients
+# No mail client ships: Thunderbird was 317,890,675 bytes unpacked and
+# 92,569,600 bytes of the packed squashfs, and nothing in the image needs it.
+# See config/rootfs/dropped-packages.list.
 #Description: thunderbird
-thunderbird
-thunderbird-l10n-fr
+#thunderbird
+#thunderbird-l10n-fr
 #Alt: geary
 #Alt: claws-mail
 #Alt: claws-mail-plugins
@@ -213,7 +218,7 @@ iptables
 
 #Section: Network diagnostic/monitoring
 #Description: gnome-nettool
-gnome-nettool
+#gnome-nettool # dropped: see config/rootfs/dropped-packages.list
 traceroute
 bind9-dnsutils
 #Alt: dnsmasq

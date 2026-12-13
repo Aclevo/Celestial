@@ -45,11 +45,24 @@ build:
 check_modes:
 	./scripts/check-special-modes.sh "$(SQUASHFS)"
 
-.PHONY: check # run all four gates against an existing squashfs (SQUASHFS=...)
-check: check_modes
+.PHONY: check_startup # assert the Fast Startup helper, its entries and its SDDM wiring
+check_startup:
+	./scripts/check-fast-startup.sh
+
+.PHONY: test_fast_startup # slow: install in QEMU, hibernate, assert the resume (ISO=path/to.iso)
+test_fast_startup:
+	./scripts/smoke-fast-startup.sh $(ISO)
+
+.PHONY: test_fast_startup_selftest # fast: check the fast-startup harness itself, no ISO needed
+test_fast_startup_selftest:
+	./scripts/smoke-fast-startup.sh --self-test
+
+.PHONY: check # run all five gates against an existing squashfs (SQUASHFS=...)
+check: check_modes check_startup
 	./scripts/check-package-manifest.sh "$(SQUASHFS)" "$(MANIFEST)"
 	./scripts/check-image-hygiene.sh "$(SQUASHFS)"
 	./scripts/check-desktop-entries.sh "$(SQUASHFS)"
+	./scripts/check-fast-startup.sh "$(SQUASHFS)"
 
 .PHONY: iso # build the ISO, gates and release files in the pinned container
 iso:

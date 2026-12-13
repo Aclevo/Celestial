@@ -1,0 +1,46 @@
+#!/bin/bash
+# English only: keep the translations of the locales this image generates.
+#
+# /etc/locale.gen is the one place that decides which locales the image has
+# (en_US.UTF-8), and live-config's 0050-locales runs locale-gen on it at boot,
+# so every other language's message catalogue is dead weight: dropping the rest
+# of /usr/share/locale was measured at 126,926,848 bytes of the packed squashfs
+# (zstd 19, 1 MiB block) against the 5,193,728 bytes the English directories
+# take. The rule below reads that configuration instead of naming languages
+# here: a directory of /usr/share/locale stays when its language is generated.
+#
+# QtWebEngine keeps one .pak per UI language and falls back to en-US when its own
+# is missing, so only the English ones stay.
+#
+# scripts/build-iso-rootless.sh applies the same rule to the tree it copies out
+# of the reference ISO; it does not run this hook.
+set -eu
+
+KEEP=
+while read -r name _; do
+	case $name in '' | '#'*) continue ;; esac
+	lang=${name%%[._@]*}
+	KEEP="$KEEP $lang"
+done </etc/locale.gen
+if [ -z "$KEEP" ]; then
+	echo "E: /etc/locale.gen names no language" >&2
+	exit 1
+fi
+
+removed=0
+for dir in /usr/share/locale/*; do
+	[ -d "$dir" ] || continue
+	lang=$(basename "$dir")
+	lang=${lang%%[._@]*}
+	case " $KEEP " in *" $lang "*) continue ;; esac
+	rm -rf "$dir"
+	removed=$((removed + 1))
+done
+
+for pak in /usr/share/qt6/translations/qtwebengine_locales/*.pak; do
+	[ -e "$pak" ] || continue
+	case $(basename "$pak") in en-*) continue ;; esac
+	rm -f "$pak"
+done
+
+echo "I: english only: $removed language directories of /usr/share/locale removed"

@@ -1,2 +1,19 @@
 #!/bin/bash
-apt-get -y purge firmware-netronome firmware-qcom-soc firmware-nvidia-gsp nvidia-tesla-470-kernel-support firmware-nvidia-graphics firmware-amd-graphics firmware-sof-signed firmware-atheros firmware-libertas raspi-firmware
+# AMD graphics and Atheros wifi firmware stay in the image: they were dropped
+# here before, which left amdgpu, radeon, ath10k and ath11k cards without
+# firmware. Measured cost of both packages: 192 MB unpacked, 63,770,624 bytes
+# packed (zstd 19, 1 MiB block). Dropping the very old GCN 1-3 families and the
+# 60 GHz wigig/ath6k/ar5523 files would save only 4,363,240 bytes, so they stay.
+apt-get -y purge firmware-netronome firmware-qcom-soc firmware-nvidia-gsp nvidia-tesla-470-kernel-support firmware-nvidia-graphics firmware-sof-signed firmware-libertas raspi-firmware
+
+# Space cut: the firmware this image does not need (191 MB unpacked). NVIDIA,
+# Marvell Prestera, MediaTek and the server network cards go; Intel, AMD, Realtek
+# and Broadcom wifi stay, and so does every file the live boot loads (i915, xe,
+# cirrus, brcm, iwlwifi). To undo, delete the two blocks below.
+apt-get -y purge firmware-nvidia-tesla-535-gsp firmware-marvell-prestera firmware-mediatek firmware-cavium firmware-qlogic firmware-myricom firmware-netxen firmware-bnx2 firmware-bnx2x
+
+# The server NIC firmware that ships inside firmware-misc-nonfree, which also
+# holds the legacy and Bluetooth firmware the image keeps: Chelsio cxgb3/cxgb4
+# and the Cavium OCTEON management NIC (cnm). Only the files are removed, so the
+# package stays installed and dpkg stays consistent.
+rm -rf /usr/lib/firmware/cxgb3 /usr/lib/firmware/cxgb4 /usr/lib/firmware/cnm

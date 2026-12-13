@@ -1,0 +1,56 @@
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet resume=UUID=8272b82d-9537-4a0b-a287-cb634c7c15ba resume_offset=140544
+== dmesg ==
+[    0.017598] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.017600] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.146821] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.357790] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    0.783932] PM: genpd: Disabling unused power domains
+[    3.133521] PM: Image not found (code -22)
+[    4.427103] systemd[1]: systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+[   70.922705] PM: hibernation: hibernation entry
+[   70.937200] PM: hibernation: Marking nosave pages: [mem 0x00000000-0x00000fff]
+[   70.937205] PM: hibernation: Marking nosave pages: [mem 0x0009f000-0x000fffff]
+[   70.937208] PM: hibernation: Basic memory bitmaps created
+[   70.937232] PM: hibernation: Preallocating image memory
+[   71.275223] PM: hibernation: Allocated 92079 pages for snapshot
+[   71.275231] PM: hibernation: Allocated 368316 kbytes in 0.33 seconds (1116.10 MB/s)
+[   71.342706] ACPI: PM: Preparing to enter system sleep state S4
+[   71.342817] ACPI: PM: Saving platform NVS memory
+[   71.345886] PM: hibernation: Creating image:
+[   71.364222] PM: hibernation: Need to copy 85471 pages
+[   71.364230] PM: hibernation: Normal pages needed: 85471 + 1024, available pages: 176506
+[18446743989.001269] ACPI: PM: Restoring platform NVS memory
+[18446743989.006313] ACPI: PM: Waking up from system sleep state S4
+[18446743989.117432] PM: hibernation: Basic memory bitmaps freed
+[18446743989.126079] PM: hibernation: hibernation exit
+== check ==
+OK: installed system
+OK: fast startup is enabled in /etc/celestial/fast-startup.conf
+OK: no kernel lockdown
+OK: swap file /var/lib/celestial/swap.img can hold a 1224 MiB image
+OK: resume configuration is current (UUID=8272b82d-9537-4a0b-a287-cb634c7c15ba, offset 140544)
+OK: logind reports CanHibernate=yes
+READY
+check_rc=0
+== sddm ==
+active
+== sessions ==
+3 0 root - 682 user-early    ttyS0 no -
+4 0 root - 778 manager-early -     no -
+== scenario log ==
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet resume=UUID=8272b82d-9537-4a0b-a287-cb634c7c15ba resume_offset=140544
+== act btrfs ==
+celestial-fast-startup: logging out: sddm 
+celestial-fast-startup: hibernating; the next power-on resumes the kernel and shows the login screen
+scenario_rc=0
+== previous boot ==
+PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+LSM: initializing lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+Shutting down.
+== config ==
+ENABLED=yes
+SWAPFILE=/var/lib/celestial/swap.img

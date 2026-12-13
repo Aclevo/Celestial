@@ -19,11 +19,12 @@ The documentation on configuring this project can be found here: https://debian-
 - KDE applications: Dolphin, Konsole, Kate, Ark, Spectacle, Gwenview
 - Live system (runs entirely in memory, unlock password `live`) and graphical/text installer
 - Swap: `zram-tools` gives the session a compressed swap device sized to RAM (zstd, priority 100, `/etc/default/zramswap`) with `vm.swappiness = 100`, so a full session compresses pages instead of stalling
+- Fast Startup: "Shut Down (Fast Startup)" logs the session out and hibernates the kernel, and the next power-on resumes it straight to the login screen. It provisions its own resume-capable swap area on the installed system; the live session refuses it, because its zram swap cannot hold a hibernation image. See `doc/md/fast-startup.md`
 
 
 ## Building from source
 
-One command builds the ISO, runs the four gates and writes the release files. The build needs root for `live-build`, a privileged container runtime, and about 15 GB of disk; it takes 30 to 90 minutes.
+One command builds the ISO, runs the five gates and writes the release files. The build needs root for `live-build`, a privileged container runtime, and about 15 GB of disk; it takes 30 to 90 minutes.
 
 ```bash
 sudo apt install -y docker.io              # or podman, run as root
@@ -60,6 +61,15 @@ sudo apt install -y qemu-system-x86 curl libarchive-tools   # bsdtar
 ```
 
 The guest scripts are served by `scripts/smoke-serve.py` and POST their reports back to it, so a session that hangs still leaves its last samples on the host. The harness prints a PASS/FAIL line per expectation and exits non-zero when one fails; it works only in a temporary directory, and `-k` keeps the reports, screenshots, QEMU log and console transcript, `-o DIR` copies the reports out.
+
+Hibernation is not part of that run: it needs an installed system with a disk swap. `scripts/smoke-fast-startup.sh` is a separate, slow, opt-in check that installs the ISO into a virtual disk with an unattended preseed, boots it, runs `celestial-fast-startup fast-shutdown`, then boots the same disk again and asserts that `dmesg` shows the kernel resuming (`PM: hibernation: hibernation entry` from the attempt plus `hibernation exit` after the restore, which is what survives in the restored dmesg buffer), that the boot loader's entry carries the `resume=` the helper wrote, and that the login screen came back:
+
+```bash
+./scripts/smoke-fast-startup.sh iso/celestial-5.0.0-debian-trixie-amd64.iso
+./scripts/smoke-fast-startup.sh --self-test     # the harness itself, no ISO or QEMU
+```
+
+With `--stock-iso` it installs a plain Debian netinst image instead (mirror on, the helper and its config fetched from the harness, SDDM installed from the mirror in the installed system because the netinst's `cdrom:` apt source is dropped there), which is enough to exercise the same hibernate/resume path when no Celestial image is at hand. With `--celestial-iso` it drives the released Celestial image through that image's own `live-installer` and then installs this tree's helper, config, SDDM wiring and launcher entries into the target, because the released image predates the feature: the result is a hybrid (5.0.0 image plus the code under test), not a sealed Celestial build, and it installs without a swap partition so the helper's own swap file and `resume_offset=` are exercised. `--cycles N` (default 2) repeats the hibernate-and-resume pair on the same disk, so one run shows the cycle is repeatable; it prints PASS/FAIL per expectation per cycle and returns non-zero on any failure. `-k` keeps the preseed, serial logs, guest reports and the disk image, and `-d DISK` reuses an already-installed disk to skip the install phase. The last end-to-end run (two cycles on a fresh install, no failures) and its transcripts are in `doc/fast-startup-verification/`. The guest reports are uploaded with `curl`, so each step first brings the guest network up (`dhcpcd`) if the installer left it without an IPv4 lease.
 
 The ISO image is written to `live-image-amd64.hybrid.iso` in the repository root. To rename it to the Celestial naming scheme, generate checksums and check its size:
 

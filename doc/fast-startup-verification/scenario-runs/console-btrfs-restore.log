@@ -1,0 +1,13 @@
+
+[?2004l[?2004hroot@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/restore-btrfs.sh http://10.0.2.2:8098/restore-btrfs.sh && break; sleep 2; done; sh /tmp/restore-btrfs.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-btrfs-restore.txt, max 900s)
+ ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; d o curl -fsS -o /tmp/restore-btrfs.sh http://10.0.2.2:8098/restore-btrfs.sh && br eak; sleep 2; done; sh /tmp/restore-btrfs.sh
+[?2004lcelestial-fast-startup: creating a 1224 MiB swap file at /var/lib/celestial/swap.img
+celestial-fast-startup: regenerating the initramfs (it carries the resume hook)
+celestial-fast-startup: logind still reports CanHibernate=na; fast startup will fall back to a real poweroff
+setup_rc=0
+ok
+smoke-console: step done
+

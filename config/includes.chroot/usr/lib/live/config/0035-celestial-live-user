@@ -1,0 +1,88 @@
+#!/bin/sh
+# Celestial Linux - create the live user when live-config's own component did
+# not.
+#
+# live-config's 0030-user-setup makes the account with
+# /usr/lib/user-setup/user-setup-apply, which reads the passwd/* questions from
+# debconf. When the debconf template database is not in the image, the first
+# question live-config does not preset - passwd/root-password - answers
+# "10 passwd/root-password doesn't exist", and user-setup-apply runs with
+# set -e, so it ends with code 10 before its adduser call. live-config runs that
+# script with the error ignored, so the boot goes on without an account: sddm
+# reports "could not identify user (from getpwnam(user))", autologin fails, and
+# the screen stays on the greeter instead of the Plasma desktop.
+#
+# This component runs right after 0030 and creates the same account with
+# adduser, only when /etc/passwd has no such user, so the normal path, a
+# username= or user-fullname= on the kernel command line, and an account made by
+# another means all behave as before. 0040-sudo then adds it to the sudo group
+# and writes the passwordless rule, and 0085-sddm writes the autologin name.
+. /usr/lib/live/config.sh
+
+Cmdline ()
+{
+	for _PARAMETER in ${LIVE_CONFIG_CMDLINE}
+	do
+		case "${_PARAMETER}" in
+			live-config.username=*|username=*)
+				LIVE_USERNAME="${_PARAMETER#*username=}"
+				;;
+
+			live-config.user-fullname=*|user-fullname=*)
+				LIVE_USER_FULLNAME="${_PARAMETER#*user-fullname=}"
+				;;
+
+			live-config.user-default-groups=*|user-default-groups=*)
+				LIVE_USER_DEFAULT_GROUPS="${_PARAMETER#*user-default-groups=}"
+				;;
+		esac
+	done
+}
+
+Init ()
+{
+	# root and an empty name are not accounts this component has to make.
+	case "${LIVE_USERNAME}" in
+		'' | root)
+			exit 0
+			;;
+	esac
+
+	# The account is there: 0030-user-setup did its work.
+	if grep -q "^${LIVE_USERNAME}:" /etc/passwd 2>/dev/null
+	then
+		exit 0
+	fi
+
+	if component_was_executed "celestial-live-user"
+	then
+		exit 0
+	fi
+
+	echo -n " celestial-live-user"
+}
+
+Config ()
+{
+	# The same defaults as live-config's component: uid 1000, the home directory
+	# from /etc/skel, and the documented password "live".
+	adduser --disabled-password --comment "${LIVE_USER_FULLNAME}" \
+		--uid 1000 "${LIVE_USERNAME}" || true
+
+	# The default groups of the live session, when adduser did not take them.
+	if grep -q "^${LIVE_USERNAME}:" /etc/passwd
+	then
+		echo "${LIVE_USERNAME}:live" | chpasswd
+		for _GROUP in $(echo ${LIVE_USER_DEFAULT_GROUPS} | sed -e 's|,| |g')
+		do
+			adduser "${LIVE_USERNAME}" "${_GROUP}" >/dev/null 2>&1 || true
+		done
+	fi
+
+	# Creating state file
+	touch /var/lib/live/config/celestial-live-user
+}
+
+Cmdline
+Init
+Config

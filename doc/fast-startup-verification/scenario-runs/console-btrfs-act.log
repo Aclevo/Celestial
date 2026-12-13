@@ -1,0 +1,15 @@
+
+[?2004l[?2004hroot@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/act-btrfs.sh http://10.0.2.2:8098/act-btrfs.sh && break; sleep 2; done; sh /tmp/act-btrfs.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-btrfs-act, max 1800s)
+ ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; d o curl -fsS -o /tmp/act-btrfs.sh http://10.0.2.2:8098/act-btrfs.sh && break; sle ep 2; done; sh /tmp/act-btrfs.sh
+[?2004l== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet resume=UUID=8272b82d-9537-4a0b-a287-cb634c7c15ba resume_offset=140544
+== act btrfs ==
+celestial-fast-startup: logging out: sddm 
+celestial-fast-startup: hibernating; the next power-on resumes the kernel and shows the login screen
+scenario_rc=0
+o
+smoke-console: step done
+

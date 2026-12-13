@@ -1,0 +1,31 @@
+# Packages the live image holds back
+#
+# The image ships artcraft-launcher only. The launcher lists the Craft apps from
+# its online catalog and installs the one the user picks on first use.
+#
+# Both builds use this list, so they cannot drift apart:
+#   - the root build: config/package-lists/artcraft.list.chroot keeps these
+#     names commented out,
+#   - the rootless build: scripts/build-iso-rootless.sh deletes these packages
+#     from the tree it copies out of the reference ISO, and fails when one of
+#     these names is still an active line of a package list.
+#
+# One package per line: no version, no architecture, no comments on the line.
+
+photocraft
+lightcraft
+vectorcraft
+figcraft
+designcraft
+filmcraft
+effectcraft
+anicraft
+texturecraft
+materialcraft
+soundcraft
+wordcraft
+deckcraft
+gridcraft
+pdfcraft
+cadcraft
+craft-anything

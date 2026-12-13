@@ -1,0 +1,18 @@
+
+debian login: root
+Password: 
+Linux debian 6.12.117+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+[?2004hroot@debian:~# 
+smoke-console: logged in as root
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/boot-drift.sh http://10.0.2.2:8098/boot-drift.sh && break; sleep 2; done; sh /tmp/boot-drift.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-drift-boot.txt, max 1200s)
+
+smoke-console: step done
+

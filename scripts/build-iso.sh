@@ -6,10 +6,11 @@
 # directly (as root, which live-build requires).
 #
 # The code path is the maintainer's: make download_extra, make build (lb clean
-# --all, lb config, lb build) and make checksums. auto/build runs the four gates
+# --all, lb config, lb build) and make checksums. auto/build runs the five gates
 # at the end of lb build, and their exit status is this script's exit status, so
-# an image that lost its setuid/setgid modes, its package manifest, its hygiene
-# or a desktop entry cannot be produced and reported as successful.
+# an image that lost its setuid/setgid modes, its package manifest, its hygiene,
+# a desktop entry or its Fast Startup wiring cannot be produced and reported as
+# successful.
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

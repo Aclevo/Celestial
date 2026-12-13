@@ -1,0 +1,8 @@
+// Rule for the ArtCraft Launcher: the live user may run apt-get as root with no password, so a live boot can install the app the user picks.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/bin/apt-get" &&
+        subject.isInGroup("user")) {
+        return polkit.Result.YES;
+    }
+});

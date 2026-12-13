@@ -1,0 +1,9 @@
+fast-startup: Celestial ISO mode: live-installer copies the 5.0.0 rootfs; this tree's helper and its wiring are injected into the target
+fast-startup: ISO /var/tmp/cfs-iso/celestial-5.0.0-debian-trixie-amd64.iso (4.5G), 2048 MiB RAM, 32 GiB disk, 1 cycle(s)
+fast-startup: phase 1: unattended install into /var/tmp/celestial-faststartup.wI0VrH/disk.img (this takes many minutes)
+fast-startup: the installer stopped at a step it cannot complete (medium or preseed problem):
+  Failed to copy file from installation media
+fast-startup: its serial log is /var/tmp/celestial-faststartup.wI0VrH/install.log
+fast-startup: the install phase failed (see /var/tmp/celestial-faststartup.wI0VrH/install.log)
+fast-startup: work directory kept: /var/tmp/celestial-faststartup.wI0VrH
+harness_rc=1

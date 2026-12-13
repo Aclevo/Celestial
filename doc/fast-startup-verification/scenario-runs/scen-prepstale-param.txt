@@ -1,0 +1,7 @@
+true_offset=106496
+bogus_offset=110592
+== grub ==
+grub_rc=0
+== entry ==
+resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37
+resume_offset=110592

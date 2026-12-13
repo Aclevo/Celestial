@@ -1,0 +1,9 @@
+
+[?2004l[?2004hroot@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/act-disabled.sh http://10.0.2.2:8098/act-disabled.sh && break; sleep 2; done; sh /tmp/act-disabled.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-disabled-act, max 1800s)
+ ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; d o curl -fsS -o /tmp/act-disabled.sh http://10.0.2.2:8098/act-disabled.sh && brea k; sleep 2; done; sh /tmp/act-disabled.sh
+[?2004l== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90[!p]104[?7h[6n[32766;32766H[6n[   23.523847] reboot: Power down
+smoke-console: serial connection closed

@@ -1,0 +1,10 @@
+== scenario log ==
+== lockdown ==
+none [integrity] confidentiality
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet lockdown=integrity resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 resume_offset=106496
+== act lockdown ==
+celestial-fast-startup: kernel lockdown is active (none [integrity] confidentiality); the kernel refuses to resume an unsigned image
+celestial-fast-startup: doing a normal poweroff instead
+scenario_rc=2
+== previous boot ==

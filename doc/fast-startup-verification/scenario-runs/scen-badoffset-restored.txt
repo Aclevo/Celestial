@@ -1,0 +1,21 @@
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 ro console=ttyS0,115200 quiet resume=UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37 resume_offset=106496
+== dmesg ==
+[    0.016934] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.016936] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.152220] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.263453] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    0.607010] PM: genpd: Disabling unused power domains
+[    2.879439] PM: Image not found (code -22)
+[    4.123523] systemd[1]: systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+== check ==
+OK: installed system
+OK: fast startup is enabled in /etc/celestial/fast-startup.conf
+OK: no kernel lockdown
+OK: swap file /var/lib/celestial/swap.img can hold a 1224 MiB image
+OK: resume configuration is current (UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37, offset 106496)
+OK: logind reports CanHibernate=yes
+READY
+check_rc=0
+== sddm ==
+active

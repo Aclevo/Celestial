@@ -1,0 +1,8 @@
+
+[?2004l[?2004hroot@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'curl -s -X POST --data releasing http://10.0.2.2:8098/up/scen-inhibitor-release; pkill -x systemd-inhibit; echo released' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-inhibitor-release, max 120s)
+
+smoke-console: step done
+

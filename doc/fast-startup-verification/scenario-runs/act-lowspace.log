@@ -1,0 +1,6 @@
+== scenario log ==
+celestial-fast-startup: the system is not ready to hibernate yet; provisioning a resume-capable swap area
+celestial-fast-startup: not enough space on /mnt/small for a 1224 MiB swap file (plus 5% headroom); 256 MiB free
+celestial-fast-startup: could not provision hibernation; powering off
+scenario_rc=2
+== previous boot ==

@@ -1,0 +1,38 @@
+== cmdline ==
+BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+== grub cfg ==
+grub_resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398
+== dmesg ==
+[    0.000000] Command line: BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+[    0.022030] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.022032] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.028702] Kernel command line: BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+[    0.164486] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.288631] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    0.760137] PM: genpd: Disabling unused power domains
+[    2.171179] PM: Image not found (code -22)
+[    3.719217] systemd[1]: systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+[   47.499830] PM: hibernation: hibernation entry
+[   47.534546] PM: hibernation: Marking nosave pages: [mem 0x00000000-0x00000fff]
+[   47.534550] PM: hibernation: Marking nosave pages: [mem 0x0009f000-0x000fffff]
+[   47.534553] PM: hibernation: Basic memory bitmaps created
+[   47.534558] PM: hibernation: Preallocating image memory
+[   48.004640] PM: hibernation: Allocated 89348 pages for snapshot
+[   48.004647] PM: hibernation: Allocated 357392 kbytes in 0.47 seconds (760.40 MB/s)
+[   48.075969] PM: hibernation: Creating image:
+[   48.114763] PM: hibernation: Need to copy 85625 pages
+[   48.114773] PM: hibernation: Normal pages needed: 85625 + 1024, available pages: 176355
+[    4.087933] PM: hibernation: Basic memory bitmaps freed
+[    4.090129] PM: hibernation: hibernation exit
+== uptime ==
+ 04:58:49 up 1 min,  1 user,  load average: 0.59, 0.23, 0.08
+== attempt log ==
+celestial-fast-startup: logging out: sddm 
+celestial-fast-startup: hibernating; the next power-on resumes the kernel and shows the login screen
+== sddm ==
+active
+enabled
+== sessions ==
+3 0 root - 667 user-early    ttyS0 no -
+4 0 root - 730 manager-early -     no -
+session_users=root root 

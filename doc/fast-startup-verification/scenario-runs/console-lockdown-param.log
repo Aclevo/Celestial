@@ -1,0 +1,11 @@
+
+[?2004l[?2004hroot@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/param-lockdown.sh http://10.0.2.2:8098/param-lockdown.sh && break; sleep 2; done; sh /tmp/param-lockdown.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-lockdown-param, max 900s)
+ ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; d o curl -fsS -o /tmp/param-lockdown.sh http://10.0.2.2:8098/param-lockdown.sh &&  break; sleep 2; done; sh /tmp/param-lockdown.sh
+[?2004lGRUB_CMDLINE_LINUX_DEFAULT="quiet lockdown=integrity"
+grub_rc=0
+o
+smoke-console: step done
+

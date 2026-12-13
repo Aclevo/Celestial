@@ -1,0 +1,13 @@
+== check ==
+OK: installed system
+OK: fast startup is enabled in /etc/celestial/fast-startup.conf
+OK: no kernel lockdown
+OK: swap file /var/lib/celestial/swap.img can hold a 1224 MiB image
+OK: resume configuration is current (UUID=840cc665-a90e-4a10-9ccb-a6b040e7ba37, offset 106496)
+FAIL: logind reports CanHibernate=na
+NOT READY
+check_rc=1
+== fstab ==
+17:# Celestial Fast Startup: resume-capable swap file
+20:# Celestial Fast Startup: resume-capable swap file
+21:/var/lib/celestial/swap.img none swap sw,pri=-2 0 0

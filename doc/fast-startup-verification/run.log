@@ -1,0 +1,311 @@
+fast-startup: stock Debian installer mode: the helper and its config come from this harness
+fast-startup: ISO /var/tmp/cfs-iso/debian-13.8.0-netinst.iso (758M), 1024 MiB RAM, 32 GiB disk, 2 cycle(s)
+fast-startup: phase 1: unattended install into /var/tmp/celestial-faststartup.9nmVW9/disk.img (this takes many minutes)
+fast-startup: installed
+fast-startup: cycle 1: booting the installed system and hibernating
+GNU GRUB  version 2.12-9+deb13u4
+
+
++----------------------------------------------------------------------------+||||||||||||||||||||||||+----------------------------------------------------------------------------+     Use the ^ and v keys to select which entry is highlighted.          
+
+      Press enter to boot the selected OS, `e' to edit the commands       
+
+      before booting or `c' for a command-line.                            *Debian GNU/Linux                                                            Advanced options for Debian GNU/Linux                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  The highlighted entry will be executed automatically in 5s.                    The highlighted entry will be executed automatically in 4s.                    The highlighted entry will be executed automatically in 3s.                    The highlighted entry will be executed automatically in 2s.                                                                                                                                                                               Loading Linux 6.12.117+deb13-amd64 ...
+
+Loading initial ramdisk ...
+
+/dev/vda5: clean, 40390/2068528 files, 520429/8263168 blocks
+
+[!p]104[    3.274556] systemd-ssh-generator[235]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+[    3.282918] (sd-exec-[227]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+[!p]104
+[!p]104
+
+Debian GNU/Linux 13 debian ttyS0
+
+debian login: root
+
+Password: 
+Linux debian 6.12.117+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+root@debian:~# 
+smoke-console: logged in as root
+
+smoke-console: run 'ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\\n" >>/etc/resolv.conf;  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E \'^(SwapTotal|SwapFree|MemTotal)\' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=$(cat /sys/power/resume 2>&1) offset=$(cat /sys/power/resume_offset 2>&1)"; echo "call=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk \'/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" $0; exit}\' /boot/grub/grub.cfg; echo "entries=$(grep -c \'^menuentry \' /boot/grub/grub.cfg)"; grep -m1 \'^set default\' /boot/grub/grub.cfg; echo "env=$(cat /boot/grub/grubenv 2>/dev/null | tr \'\\n\' \' \')"; grep -n \'grub.d\' /etc/default/grub | head -3; echo "dropin=$(tr \'\\n\' \'|\' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=$(sed -n \'s/^RESUME=//p\' /etc/initramfs-tools/conf.d/resume 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=$?"; echo "== resume conf =="; cat /etc/initramfs-tools/conf.d/resume 2>&1; echo "== fstab =="; cel_f=$(grep -m1 \'/var/lib/celestial/swap.img\' /etc/fstab); echo "fstab_swap=${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=$(grep -m1 -oE \'resume=[^ ]*\' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; cel_o=$(grep -m1 -oE \'resume_offset=[0-9]+\' /boot/grub/grub.cfg); echo "grub_offset=${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk \'{print $3}\' | tr \'\\n\' \' \')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase2-1.txt' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/phase2-1.txt, max 1800s)
+ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\n" >>/etc/resolv.conf;  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E '^(SwapTotal|SwapFree|MemTotal)' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=$(cat /sys/power/resume 2>&1) offset=$(cat /sys/power/resume_offset 2>&1)"; echo "call=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk '/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" $0; exit}' /boot/grub/grub.cfg; echo "entries=$(grep -c '^menuentry ' /boot/grub/grub.cfg)"; grep -m1 '^set default' /boot/grub/grub.cfg; echo "env=$(cat /boot/grub/grubenv 2>/dev/null | tr '\n' ' ')"; grep -n 'grub.d' /etc/default/grub | head -3; echo "dropin=$(tr '\n' '|' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=$(sed -n 's/^RESUME=//p' /etc/initramfs-tools/conf.d/resume 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=$?"; echo "== resume conf =="; cat /etc/initramfs-tools/conf.d/resume 2>&1; echo "== fstab =="; cel_f=$(grep -m1 '/var/lib/celestial/swap.img' /etc/fstab); echo "fstab_swap=${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; cel_o=$(grep -m1 -oE 'resume_offset=[0-9]+' /boot/grub/grub.cfg); echo "grub_offset=${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk '{print $3}' | tr '\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase2-1.txt
+
+o
+smoke-console: step done
+
+PASS  cycle 1: --dry-run planned provisioning and a poweroff on the boot that cannot hibernate yet
+fast-startup: cycle 1: this boot predates the resume= setup just wrote, so it cannot hibernate; rebooting once
+
+
+root@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'systemctl reboot' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/reboot-1, max 45s)
+systemctl reboot
+
+root@debian:~# 
+
+
+[!p]104[   52.856466] reboot: Restarting system
+GNU GRUB  version 2.12-9+deb13u4
+
+
++----------------------------------------------------------------------------+||||||||||||||||||||||||+----------------------------------------------------------------------------+     Use the ^ and v keys to select which entry is highlighted.          
+
+      Press enter to boot the selected OS, `e' to edit the commands       
+
+      before booting or `c' for a command-line.                            *Debian GNU/Linux                                                            Advanced options for Debian GNU/Linux                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  The highlighted entry will be executed automatically in 5s.                    The highlighted entry will be executed automatically in 4s.                    The highlighted entry will be executed automatically in 3s.                    The highlighted entry will be executed automatically in 2s.                    The highlighted entry will be executed automatically in 1s.                    The highlighted entry will be executed automatically in 0s.                   Booting `Debian GNU/Linux'
+
+
+Loading Linux 6.12.117+deb13-amd64 ...
+
+Loading initial ramdisk ...
+
+/dev/vda5: clean, 40843/2068528 files, 837064/8263168 blocks
+[!p]104[    3.198529] systemd-ssh-generator[242]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+[    3.201437] (sd-exec-[234]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+[!p]104[!p]104
+
+Debian GNU/Linux 13 debian ttyS0
+
+debian login: smoke-console: timed out after 45s waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/reboot-1 (systemctl reboot)
+
+
+debian login: root
+
+Password: 
+Linux debian 6.12.117+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+root@debian:~# 
+smoke-console: logged in as root
+
+smoke-console: run 'ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\\n" >>/etc/resolv.conf;  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E \'^(SwapTotal|SwapFree|MemTotal)\' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=$(cat /sys/power/resume 2>&1) offset=$(cat /sys/power/resume_offset 2>&1)"; echo "call=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk \'/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" $0; exit}\' /boot/grub/grub.cfg; echo "entries=$(grep -c \'^menuentry \' /boot/grub/grub.cfg)"; grep -m1 \'^set default\' /boot/grub/grub.cfg; echo "env=$(cat /boot/grub/grubenv 2>/dev/null | tr \'\\n\' \' \')"; grep -n \'grub.d\' /etc/default/grub | head -3; echo "dropin=$(tr \'\\n\' \'|\' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=$(sed -n \'s/^RESUME=//p\' /etc/initramfs-tools/conf.d/resume 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=$?"; echo "== resume conf =="; cat /etc/initramfs-tools/conf.d/resume 2>&1; echo "== fstab =="; cel_f=$(grep -m1 \'/var/lib/celestial/swap.img\' /etc/fstab); echo "fstab_swap=${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=$(grep -m1 -oE \'resume=[^ ]*\' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; cel_o=$(grep -m1 -oE \'resume_offset=[0-9]+\' /boot/grub/grub.cfg); echo "grub_offset=${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk \'{print $3}\' | tr \'\\n\' \' \')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase2-1-b.txt' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/phase2-1-b.txt, max 1800s)
+ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\n" >>/etc/resolv.conf;  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E '^(SwapTotal|SwapFree|MemTotal)' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=$(cat /sys/power/resume 2>&1) offset=$(cat /sys/power/resume_offset 2>&1)"; echo "call=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk '/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" $0; exit}' /boot/grub/grub.cfg; echo "entries=$(grep -c '^menuentry ' /boot/grub/grub.cfg)"; grep -m1 '^set default' /boot/grub/grub.cfg; echo "env=$(cat /boot/grub/grubenv 2>/dev/null | tr '\n' ' ')"; grep -n 'grub.d' /etc/default/grub | head -3; echo "dropin=$(tr '\n' '|' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=$(sed -n 's/^RESUME=//p' /etc/initramfs-tools/conf.d/resume 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=$?"; echo "== resume conf =="; cat /etc/initramfs-tools/conf.d/resume 2>&1; echo "== fstab =="; cel_f=$(grep -m1 '/var/lib/celestial/swap.img' /etc/fstab); echo "fstab_swap=${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; cel_o=$(grep -m1 -oE 'resume_offset=[0-9]+' /boot/grub/grub.cfg); echo "grub_offset=${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk '{print $3}' | tr '\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase2-1-b.txt
+
+ok
+smoke-console: step done
+
+
+
+root@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'mkdir -p /etc/systemd/sleep.conf.d; printf "[Sleep]\\nHibernateMode=shutdown\\n" > /etc/systemd/sleep.conf.d/90-hibernate-test.conf; echo shutdown > /sys/power/disk; (sleep 8; celestial-fast-startup fast-shutdown) 2>&1 | tee /root/fast-startup.log & sleep 1; curl -s -X POST --data ok http://10.0.2.2:8098/up/hibernate-1' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/hibernate-1, max 300s)
+mkdir -p /etc/systemd/sleep.conf.d; printf "[Sleep]\nHibernateMode=shutdown\n" > /etc/systemd/sleep.conf.d/90-hibernate-test.conf; echo shutdown > /sys/power/disk; (sleep 8; celestial-fast-startup fast-shutdown) 2>&1 | tee /root/fast-startup.log & sleep 1; curl -s -X POST --data ok http://10.0.2.2:8098/up/hibernate-1
+
+[1] 4033
+o
+smoke-console: step done
+
+PASS  cycle 1: status, check and setup all succeeded in the guest
+PASS  cycle 1: --dry-run planned 'would hibernate now', then 'would hibernate now', before setup
+PASS  cycle 1: a non-root session is logged in before the fast shutdown
+PASS  cycle 1: the helper's swap file is in /etc/fstab
+PASS  cycle 1: the swap file's resume_offset= reached the boot loader's entry
+PASS  cycle 1: setup wrote the resume= into the boot loader's entry
+fast-startup: cycle 1: it powered off
+fast-startup: cycle 1: booting the same disk again to look for the resume
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                The highlighted entry will be executed automatically in 5s.                    The highlighted entry will be executed automatically in 4s.                    The highlighted entry will be executed automatically in 3s.                    The highlighted entry will be executed automatically in 2s.                                                                                                                                                                               Loading Linux 6.12.117+deb13-amd64 ...
+
+Loading initial ramdisk ...
+
+
+
+
+[1]+  Done                    ( sleep 8; celestial-fast-startup fast-shutdown ) 2>&1 | tee /root/fast-startup.log
+root@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'sleep 10; ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\\n" >>/etc/resolv.conf; { echo "== cmdline =="; cat /proc/cmdline; echo "== grub cfg =="; cel_r=$(grep -m1 -oE \'resume=[^ ]*\' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; echo "== dmesg =="; dmesg | grep -iE "PM:|hibernat|resume" | head -30; echo "== uptime =="; uptime; echo "== attempt log =="; cat /root/fast-startup.log 2>&1; echo "== sddm =="; systemctl is-active sddm; systemctl is-enabled sddm 2>&1; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk \'{print $3}\' | tr \'\\n\' \' \')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase3-1.txt' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/phase3-1.txt, max 900s)
+sleep 10; ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\n" >>/etc/resolv.conf; { echo "== cmdline =="; cat /proc/cmdline; echo "== grub cfg =="; cel_r=$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; echo "== dmesg =="; dmesg | grep -iE "PM:|hibernat|resume" | head -30; echo "== uptime =="; uptime; echo "== attempt log =="; cat /root/fast-startup.log 2>&1; echo "== sddm =="; systemctl is-active sddm; systemctl is-enabled sddm 2>&1; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk '{print $3}' | tr '\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase3-1.txt
+
+o
+smoke-console: step done
+
+PASS  cycle 1: the kernel resumed from the hibernation image
+PASS  cycle 1: the login screen is up after the resume
+PASS  cycle 1: no non-root session is left after the resume
+
+  == cmdline ==
+  BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+  == grub cfg ==
+  grub_resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398
+  == dmesg ==
+  [    0.000000] Command line: BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+  [    0.018834] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+  [    0.018838] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+  [    0.026015] Kernel command line: BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+  [    0.159243] ACPI: PM: (supports S0 S3 S4 S5)
+  [    0.323267] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+  [    0.807536] PM: genpd: Disabling unused power domains
+  [    2.204102] PM: Image not found (code -22)
+  [    3.484607] systemd[1]: systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+  [  127.451683] PM: hibernation: hibernation entry
+  [  127.479673] PM: hibernation: Marking nosave pages: [mem 0x00000000-0x00000fff]
+  [  127.479681] PM: hibernation: Marking nosave pages: [mem 0x0009f000-0x000fffff]
+  [  127.479689] PM: hibernation: Basic memory bitmaps created
+  [  127.479778] PM: hibernation: Preallocating image memory
+  [  127.969227] PM: hibernation: Allocated 91707 pages for snapshot
+  [  127.969235] PM: hibernation: Allocated 366828 kbytes in 0.48 seconds (764.22 MB/s)
+  [  128.042917] PM: hibernation: Creating image:
+  [  128.064797] PM: hibernation: Need to copy 87136 pages
+  [  128.064805] PM: hibernation: Normal pages needed: 87136 + 1024, available pages: 174834
+  [18446744018.094469] PM: hibernation: Basic memory bitmaps freed
+  [18446744018.100322] PM: hibernation: hibernation exit
+  == uptime ==
+   04:57:24 up 2 min,  1 user,  load average: 0.24, 0.10, 0.03
+  == attempt log ==
+  celestial-fast-startup: logging out: sddm 
+  celestial-fast-startup: hibernating; the next power-on resumes the kernel and shows the login screen
+  == sddm ==
+  active
+  enabled
+  == sessions ==
+fast-startup: cycle 2: booting the installed system and hibernating
+GNU GRUB  version 2.12-9+deb13u4
+
+
++----------------------------------------------------------------------------+||||||||||||||||||||||||+----------------------------------------------------------------------------+     Use the ^ and v keys to select which entry is highlighted.          
+
+      Press enter to boot the selected OS, `e' to edit the commands       
+
+      before booting or `c' for a command-line.                            *Debian GNU/Linux                                                            Advanced options for Debian GNU/Linux                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  The highlighted entry will be executed automatically in 5s.                    The highlighted entry will be executed automatically in 4s.                    The highlighted entry will be executed automatically in 3s.                    The highlighted entry will be executed automatically in 2s.                                                                                                                                                                               Loading Linux 6.12.117+deb13-amd64 ...
+
+Loading initial ramdisk ...
+
+/dev/vda5: recovering journal
+
+/dev/vda5: clean, 40849/2068528 files, 837076/8263168 blocks
+[!p]104[    3.395058] systemd-ssh-generator[247]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+[    3.400320] (sd-exec-[239]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+[!p]104
+[!p]104
+
+Debian GNU/Linux 13 debian ttyS0
+
+debian login: root
+
+Password: 
+Linux debian 6.12.117+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+root@debian:~# 
+smoke-console: logged in as root
+
+smoke-console: run 'ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\\n" >>/etc/resolv.conf;  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E \'^(SwapTotal|SwapFree|MemTotal)\' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=$(cat /sys/power/resume 2>&1) offset=$(cat /sys/power/resume_offset 2>&1)"; echo "call=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk \'/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" $0; exit}\' /boot/grub/grub.cfg; echo "entries=$(grep -c \'^menuentry \' /boot/grub/grub.cfg)"; grep -m1 \'^set default\' /boot/grub/grub.cfg; echo "env=$(cat /boot/grub/grubenv 2>/dev/null | tr \'\\n\' \' \')"; grep -n \'grub.d\' /etc/default/grub | head -3; echo "dropin=$(tr \'\\n\' \'|\' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=$(sed -n \'s/^RESUME=//p\' /etc/initramfs-tools/conf.d/resume 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=$?"; echo "== resume conf =="; cat /etc/initramfs-tools/conf.d/resume 2>&1; echo "== fstab =="; cel_f=$(grep -m1 \'/var/lib/celestial/swap.img\' /etc/fstab); echo "fstab_swap=${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=$(grep -m1 -oE \'resume=[^ ]*\' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; cel_o=$(grep -m1 -oE \'resume_offset=[0-9]+\' /boot/grub/grub.cfg); echo "grub_offset=${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk \'{print $3}\' | tr \'\\n\' \' \')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase2-2.txt' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/phase2-2.txt, max 1800s)
+ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\n" >>/etc/resolv.conf;  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E '^(SwapTotal|SwapFree|MemTotal)' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=$(cat /sys/power/resume 2>&1) offset=$(cat /sys/power/resume_offset 2>&1)"; echo "call=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk '/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" $0; exit}' /boot/grub/grub.cfg; echo "entries=$(grep -c '^menuentry ' /boot/grub/grub.cfg)"; grep -m1 '^set default' /boot/grub/grub.cfg; echo "env=$(cat /boot/grub/grubenv 2>/dev/null | tr '\n' ' ')"; grep -n 'grub.d' /etc/default/grub | head -3; echo "dropin=$(tr '\n' '|' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=$(sed -n 's/^RESUME=//p' /etc/initramfs-tools/conf.d/resume 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=$?"; echo "== resume conf =="; cat /etc/initramfs-tools/conf.d/resume 2>&1; echo "== fstab =="; cel_f=$(grep -m1 '/var/lib/celestial/swap.img' /etc/fstab); echo "fstab_swap=${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; cel_o=$(grep -m1 -oE 'resume_offset=[0-9]+' /boot/grub/grub.cfg); echo "grub_offset=${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk '{print $3}' | tr '\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase2-2.txt
+
+ok
+smoke-console: step done
+
+
+
+root@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'mkdir -p /etc/systemd/sleep.conf.d; printf "[Sleep]\\nHibernateMode=shutdown\\n" > /etc/systemd/sleep.conf.d/90-hibernate-test.conf; echo shutdown > /sys/power/disk; (sleep 8; celestial-fast-startup fast-shutdown) 2>&1 | tee /root/fast-startup.log & sleep 1; curl -s -X POST --data ok http://10.0.2.2:8098/up/hibernate-2' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/hibernate-2, max 300s)
+mkdir -p /etc/systemd/sleep.conf.d; printf "[Sleep]\nHibernateMode=shutdown\n" > /etc/systemd/sleep.conf.d/90-hibernate-test.conf; echo shutdown > /sys/power/disk; (sleep 8; celestial-fast-startup fast-shutdown) 2>&1 | tee /root/fast-startup.log & sleep 1; curl -s -X POST --data ok http://10.0.2.2:8098/up/hibernate-2
+
+[1] 4046
+o
+smoke-console: step done
+
+PASS  cycle 2: status, check and setup all succeeded in the guest
+PASS  cycle 2: --dry-run planned 'would hibernate now', then 'would hibernate now', before setup
+PASS  cycle 2: a non-root session is logged in before the fast shutdown
+PASS  cycle 2: the helper's swap file is in /etc/fstab
+PASS  cycle 2: the swap file's resume_offset= reached the boot loader's entry
+PASS  cycle 2: setup wrote the resume= into the boot loader's entry
+fast-startup: cycle 2: it powered off
+fast-startup: cycle 2: booting the same disk again to look for the resume
+GNU GRUB  version 2.12-9+deb13u4
+
+
++----------------------------------------------------------------------------+||||||||||||||||||||||||+----------------------------------------------------------------------------+     Use the ^ and v keys to select which entry is highlighted.          
+
+      Press enter to boot the selected OS, `e' to edit the commands       
+
+      before booting or `c' for a command-line.                            *Debian GNU/Linux                                                            Advanced options for Debian GNU/Linux                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  The highlighted entry will be executed automatically in 5s.                    The highlighted entry will be executed automatically in 4s.                    The highlighted entry will be executed automatically in 3s.                    The highlighted entry will be executed automatically in 2s.                                                                                                                                                                               Loading Linux 6.12.117+deb13-amd64 ...
+
+Loading initial ramdisk ...
+
+
+[    4.116148] e1000 0000:00:03.0 ens3: Reset adapter
+
+
+[1]+  Done                    ( sleep 8; celestial-fast-startup fast-shutdown ) 2>&1 | tee /root/fast-startup.log
+root@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'sleep 10; ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\\n" >>/etc/resolv.conf; { echo "== cmdline =="; cat /proc/cmdline; echo "== grub cfg =="; cel_r=$(grep -m1 -oE \'resume=[^ ]*\' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; echo "== dmesg =="; dmesg | grep -iE "PM:|hibernat|resume" | head -30; echo "== uptime =="; uptime; echo "== attempt log =="; cat /root/fast-startup.log 2>&1; echo "== sddm =="; systemctl is-active sddm; systemctl is-enabled sddm 2>&1; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk \'{print $3}\' | tr \'\\n\' \' \')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase3-2.txt' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/phase3-2.txt, max 900s)
+sleep 10; ip -4 addr show 2>/dev/null | grep -q "inet " || { dhcpcd -t 20 >/dev/null 2>&1 || dhclient -1 ens3 >/dev/null 2>&1 || true; }; grep -q nameserver /etc/resolv.conf 2>/dev/null || printf "nameserver 10.0.2.3\n" >>/etc/resolv.conf; { echo "== cmdline =="; cat /proc/cmdline; echo "== grub cfg =="; cel_r=$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=${cel_r#resume=}"; echo "== dmesg =="; dmesg | grep -iE "PM:|hibernat|resume" | head -30; echo "== uptime =="; uptime; echo "== attempt log =="; cat /root/fast-startup.log 2>&1; echo "== sddm =="; systemctl is-active sddm; systemctl is-enabled sddm 2>&1; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=$(loginctl list-sessions --no-legend | awk '{print $3}' | tr '\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:8098/up/phase3-2.txt
+
+ok
+smoke-console: step done
+
+PASS  cycle 2: the kernel resumed from the hibernation image
+PASS  cycle 2: the login screen is up after the resume
+PASS  cycle 2: no non-root session is left after the resume
+PASS  cycle 2: the resumed kernel's own cmdline carries the resume target
+PASS  cycle 2: the resumed kernel's cmdline carries the swap file's resume_offset=
+
+  == cmdline ==
+  BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+  == grub cfg ==
+  grub_resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398
+  == dmesg ==
+  [    0.000000] Command line: BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+  [    0.022030] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+  [    0.022032] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+  [    0.028702] Kernel command line: BOOT_IMAGE=/vmlinuz-6.12.117+deb13-amd64 root=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 ro console=ttyS0,115200 quiet resume=UUID=60adef9d-0ecd-41f5-a881-76447d0c3398 resume_offset=165888
+  [    0.164486] ACPI: PM: (supports S0 S3 S4 S5)
+  [    0.288631] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+  [    0.760137] PM: genpd: Disabling unused power domains
+  [    2.171179] PM: Image not found (code -22)
+  [    3.719217] systemd[1]: systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+  [   47.499830] PM: hibernation: hibernation entry
+  [   47.534546] PM: hibernation: Marking nosave pages: [mem 0x00000000-0x00000fff]
+  [   47.534550] PM: hibernation: Marking nosave pages: [mem 0x0009f000-0x000fffff]
+  [   47.534553] PM: hibernation: Basic memory bitmaps created
+  [   47.534558] PM: hibernation: Preallocating image memory
+  [   48.004640] PM: hibernation: Allocated 89348 pages for snapshot
+  [   48.004647] PM: hibernation: Allocated 357392 kbytes in 0.47 seconds (760.40 MB/s)
+  [   48.075969] PM: hibernation: Creating image:
+  [   48.114763] PM: hibernation: Need to copy 85625 pages
+  [   48.114773] PM: hibernation: Normal pages needed: 85625 + 1024, available pages: 176355
+  [    4.087933] PM: hibernation: Basic memory bitmaps freed
+  [    4.090129] PM: hibernation: hibernation exit
+  == uptime ==
+   04:58:49 up 1 min,  1 user,  load average: 0.59, 0.23, 0.08
+  == attempt log ==
+  celestial-fast-startup: logging out: sddm 
+  celestial-fast-startup: hibernating; the next power-on resumes the kernel and shows the login screen
+  == sddm ==
+  active
+  enabled
+  == sessions ==
+
+fast-startup: OK (2 cycle(s) hibernated and resumed)
+fast-startup: work directory kept: /var/tmp/celestial-faststartup.9nmVW9
+harness_rc=0

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Celestial Fast Startup: systemd runs this before and after every sleep,
+# including hibernation. After a hibernation the system is running from the
+# restored image, so the resume area and its offset must still be what the
+# configuration records; a swap file that was recreated while the image was
+# being written would leave a stale resume_offset= and the next resume would
+# fail. The helper logs one journal line and refreshes the configuration when it
+# drifted.
+#
+# /usr/lib/systemd/system-sleep/ is root-owned: nothing here takes user input.
+
+case ${1:-} in
+post) ;;
+*) exit 0 ;;
+esac
+[ "${2:-}" = hibernate ] || exit 0
+
+helper=/usr/local/bin/celestial-fast-startup
+[ -x "$helper" ] || exit 0
+
+"$helper" verify-resume >/dev/null 2>&1 || true
+exit 0

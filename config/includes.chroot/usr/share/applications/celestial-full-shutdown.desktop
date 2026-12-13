@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Shut Down (Full)
+GenericName=Power off
+Comment=Power off completely, without saving a hibernation image
+Exec=systemctl poweroff
+TryExec=systemctl
+Icon=system-shutdown
+Terminal=true
+Categories=System;
+Keywords=shutdown;poweroff;

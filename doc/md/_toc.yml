@@ -4,6 +4,8 @@ entries:
     title: Download and installation
   - file: usage.md
     title: Usage
+  - file: fast-startup.md
+    title: Fast Startup
   - file: packages/utility.md
     title: "Software: Utility"
   - file: packages/network.md

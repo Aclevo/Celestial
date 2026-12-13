@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Shut Down (Fast Startup)
+GenericName=Hibernate after logging out
+Comment=Log out, hibernate the kernel, and resume it on the next power-on
+Exec=/usr/local/bin/celestial-fast-startup fast-shutdown
+TryExec=/usr/local/bin/celestial-fast-startup
+Icon=system-suspend-hibernate
+Terminal=true
+Categories=System;
+Keywords=shutdown;hibernate;fast;startup;poweroff;

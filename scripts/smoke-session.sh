@@ -29,7 +29,6 @@ hb baseline "$(free -m | awk '/Mem:/{print "used="$3"MB avail="$7"MB"}')"
 
 echo "===== OPENING LOAD ====="
 setsid firefox-esr "$HOST/" >/tmp/load-ff.log 2>&1 &
-setsid thunderbird >/tmp/load-tb.log 2>&1 &
 setsid gnome-software >/tmp/load-gs.log 2>&1 &
 setsid vlc --no-video /usr/share/sounds/freedesktop/stereo/bell.oga >/tmp/load-vlc.log 2>&1 &
 setsid mpv --no-video --force-window=yes --loop-file=inf /usr/share/sounds/freedesktop/stereo/bell.oga >/tmp/load-mpv.log 2>&1 &

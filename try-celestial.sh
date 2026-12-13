@@ -44,7 +44,8 @@ Options:
   -h, --help          this text
 
 If no ISO is given, the newest of these is used:
-  $ROOT/iso/*.iso, $ROOT/celestial-*.iso, $ROOT/live-image-*.hybrid.iso
+  $ROOT/iso/*.iso, $ROOT/celestial-*.iso, $ROOT/live-image-*.hybrid.iso,
+  /var/tmp/celestial-iso/live-image-amd64.hybrid.iso
 
 QEMU is looked up on PATH, then in \$QEMU_BIN, then in
 \${XDG_DATA_HOME:-\$HOME/.local/share}/celestial/qemu
@@ -103,7 +104,8 @@ if [ -z "$ISO" ]; then
 	ISO=$(newest \
 		"$ROOT"/iso/*.iso \
 		"$ROOT"/celestial-*.iso \
-		"$ROOT"/live-image-*.hybrid.iso)
+		"$ROOT"/live-image-*.hybrid.iso \
+		/var/tmp/celestial-iso/live-image-amd64.hybrid.iso)
 fi
 [ -n "$ISO" ] && [ -f "$ISO" ] || die "no Celestial ISO found - build one with 'make build', or pass the path to an ISO"
 

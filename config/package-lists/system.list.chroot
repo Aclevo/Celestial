@@ -1,12 +1,17 @@
 #Title: System
 
 #Section: Package management
+# The GNOME App Center and PackageKit are dropped: 54,215 KB of GNOME
+# applications left the image, and the App Center is part of that cut (apart
+# from PackageKit thinks nothing needs them). The names live in
+# config/rootfs/dropped-packages.list, so keep these lines commented: a name in
+# that list must not be an active line here.
 #Description: gnome-software
 #Screenshot: gnome-software
-gnome-software
-gnome-software-plugin-flatpak
-gnome-software-plugin-deb
-gnome-software-plugin-fwupd
+#gnome-software
+#gnome-software-plugin-flatpak
+#gnome-software-plugin-deb
+#gnome-software-plugin-fwupd
 apt-listchanges
 apt-transport-https
 aptitude
@@ -14,8 +19,8 @@ debconf-utils
 debian-archive-keyring
 debian-keyring
 debsums
-packagekit
-packagekit-tools
+#packagekit
+#packagekit-tools
 unattended-upgrades
 vrms
 command-not-found
@@ -105,7 +110,7 @@ deja-dup
 #Description: gnome-disk-utility
 #Description: gparted
 #Description: baobab
-gnome-disk-utility
+#gnome-disk-utility # dropped: see config/rootfs/dropped-packages.list
 gparted
 baobab
 ncdu
@@ -159,7 +164,7 @@ bleachbit
 #Description: gnome-logs
 #Screenshot: gnome-logs
 #Screenshot: lnav
-gnome-logs
+#gnome-logs # dropped: see config/rootfs/dropped-packages.list
 lnav
 colortail
 #Alt: gnome-logs
@@ -214,7 +219,12 @@ netcat-openbsd
 #Alt: ansible
 
 #Section: Java
-default-jre
+# No Java runtime ships: the set was 204,175,415 bytes unpacked and 51,597,312
+# bytes of the packed squashfs, and nothing in the image uses it. The names live
+# in config/rootfs/dropped-packages.list, which the rootless build deletes from
+# the tree it copies out of the reference ISO, so keep this line commented: a
+# name in that list must not be an active line here.
+#default-jre
 
 #Section: Display manager/screen locker
 #Description: sddm

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Keep the man pages and the licence files; drop the other documentation.
+#
+# Measured on the 5.0.0 rootless tree (12 December 2026): /usr/share/doc, HTML,
+# /usr/share/help and /usr/share/info packed to 116,654,080 bytes of the xz
+# squashfs and took 45 s of the 1,232 s pack. The man pages stay (they are the
+# documentation a terminal user asks for), and every copyright file stays
+# because that is where a package ships its licence.
+#
+# scripts/build-iso-rootless.sh does the same to the tree it copies out of the
+# reference ISO; keep the two in step.
+set -e
+
+# /usr/share/doc/<package>/: copyright* stays, every other file and symlink
+# goes. A package whose directory is a symlink to another package's directory
+# is not entered, so that shared licence stays readable.
+find /usr/share/doc -mindepth 2 \( -type f -o -type l \) ! -name 'copyright*' -delete
+for _ in 1 2; do
+	find /usr/share/doc -mindepth 2 -type d -empty -delete 2>/dev/null || true
+done
+rm -rf /usr/share/doc/HTML /usr/share/help /usr/share/info
+
+echo "I: docs trimmed: $(find /usr/share/doc -type f | wc -l) copyright files, man pages kept"

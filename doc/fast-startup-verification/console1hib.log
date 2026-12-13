@@ -1,0 +1,10 @@
+
+[?2004l[?2004hroot@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'mkdir -p /etc/systemd/sleep.conf.d; printf "[Sleep]\\nHibernateMode=shutdown\\n" > /etc/systemd/sleep.conf.d/90-hibernate-test.conf; echo shutdown > /sys/power/disk; (sleep 8; celestial-fast-startup fast-shutdown) 2>&1 | tee /root/fast-startup.log & sleep 1; curl -s -X POST --data ok http://10.0.2.2:8098/up/hibernate-1' (waiting for /var/tmp/celestial-faststartup.9nmVW9/http/inbox/hibernate-1, max 300s)
+mkdir -p /etc/systemd/sleep.conf.d; printf "[Sleep]\nHibernateMode=shutdown\n" > /etc/systemd/sleep.conf.d/90-hibernate-test.conf; echo shutdown > /sys/power/disk; (sleep 8; celestial-fast-startup fast-shutdown) 2>&1 | tee /root/fast-startup.log & sleep 1; curl -s -X POST --data ok http://10.0.2.2:8098/up/hibernate-1
+[?2004l[1] 4033
+o
+smoke-console: step done
+

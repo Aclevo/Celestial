@@ -1,0 +1,16 @@
+
+[?2004l[?2004hroot@debian:~# 
+smoke-console: the hibernation image resumed this session
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/act-inhibitor.sh http://10.0.2.2:8098/act-inhibitor.sh && break; sleep 2; done; sh /tmp/act-inhibitor.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-inhibitor-act, max 600s)
+ ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; d o curl -fsS -o /tmp/act-inhibitor.sh http://10.0.2.2:8098/act-inhibitor.sh && br eak; sleep 2; done; sh /tmp/act-inhibitor.sh
+[?2004l== inhibitors ==
+celestial-test 0 root 980 systemd-inhibit shutdown Backup_in_progress block[m
+[Kcelestial-fast-startup: fast startup refused: a program holds a blocking shutdown inhibitor:
+  celestial-test 0 root 980 systemd-inhibit shutdown Backup_in_progress block
+celestial-fast-startup: doing a normal poweroff instead (systemd enforces the inhibitor on it)
+Call to PowerOff failed: Access denied
+celestial-fast-startup: waiting for the blocking shutdown inhibitor to clear (0s of 120s)
+o
+smoke-console: step done
+

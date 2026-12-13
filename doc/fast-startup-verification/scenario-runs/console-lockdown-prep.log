@@ -1,0 +1,30 @@
+[22;1H   The highlighted entry will be executed automatically in 4s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 3s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 2s.                 [5;78H[22;1H   The highlighted entry will be executed automatically in 1s.                 [5;78H[22;1H                                                                               [23;1H                                                                               [5;78H[?25h[H[J[1;1H[H[J[1;1HLoading Linux 6.12.117+deb13-amd64 ...
+Loading initial ramdisk ...
+[    2.747755] I/O error, dev fd0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2
+
+/dev/vda5: recovering journal
+/dev/vda5: clean, 40937/2068528 files, 849222/8263168 blocks
+[!p]104[?7h[    4.024912] systemd-ssh-generator[255]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+[    4.032966] (sd-exec-[247]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+[!p]104[?7h
+[6n[32766;32766H[6n[!p]104[?7h[6n[32766;32766H[6n
+Debian GNU/Linux 13 debian ttyS0
+
+debian login: root
+Password: 
+Linux debian 6.12.117+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+[?2004hroot@debian:~# 
+smoke-console: logged in as root
+
+smoke-console: run 'ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS -o /tmp/scen-prep-lockdown.sh http://10.0.2.2:8098/scen-prep-lockdown.sh && break; sleep 2; done; sh /tmp/scen-prep-lockdown.sh' (waiting for /var/tmp/celestial-faststartup.2nj1bZ/http/inbox/scen-prep-lockdown.txt, max 1800s)
+ ifup -a >/dev/null 2>&1; for _n in 1 2 3 4 5 6 7 8 9 10 11 12; d o curl -fsS -o /tmp/scen-prep-lockdown.sh http://10.0.2.2:8098/scen-prep-lockdow n.sh && break; sleep 2; done; sh /tmp/scen-prep-lockdown.sh
+[?2004lok
+smoke-console: step done
+

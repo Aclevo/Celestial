@@ -91,7 +91,7 @@ bsdtar -xf "$ISO" -C "$WORK/boot" live/vmlinuz live/initrd.img ||
 	{ echo "smoke: cannot unpack live/vmlinuz and live/initrd.img from $ISO" >&2; exit 1; }
 
 # ---- serve the guest scripts ------------------------------------------------
-cp "$HERE/verify-admin.sh" "$HERE/smoke-session.sh" "$WORK/http/root/"
+cp "$HERE/verify-admin.sh" "$HERE/verify-removals.sh" "$HERE/smoke-session.sh" "$WORK/http/root/"
 printf '<!doctype html><meta charset="utf-8"><title>Celestial smoke</title>\n<h1>CELESTIAL SMOKE OK</h1>\n' \
 	>"$WORK/http/root/index.html"
 python3 "$HERE/smoke-serve.py" --root "$WORK/http/root" --inbox "$WORK/http/inbox" \
@@ -136,6 +136,8 @@ done
 CONSOLE_RC=0
 python3 "$HERE/smoke-console.py" --sock "$WORK/serial.sock" \
 	--user user --pass live --boot-timeout "$BOOT_TIMEOUT" \
+	--step "curl -s -f http://10.0.2.2:$PORT/verify-removals.sh | bash" \
+	"@$WORK/http/inbox/verify-removals.txt" 1200 \
 	--step "curl -s -f http://10.0.2.2:$PORT/verify-admin.sh | bash" \
 	"@$WORK/http/inbox/verify-admin.txt" 1200 \
 	--step "curl -s -f http://10.0.2.2:$PORT/smoke-session.sh | bash" \
@@ -143,7 +145,7 @@ python3 "$HERE/smoke-console.py" --sock "$WORK/serial.sock" \
 	2>&1 | tee "$WORK/console.log" || CONSOLE_RC=$?
 
 # ---- collect and judge the reports -----------------------------------------
-for f in verify-admin.txt smoke-session.txt smoke-session-hb.txt; do
+for f in verify-removals.txt verify-admin.txt smoke-session.txt smoke-session-hb.txt; do
 	for _ in $(seq 1 60); do
 		[ -s "$WORK/http/inbox/$f" ] && break
 		sleep 1
@@ -171,9 +173,25 @@ check_absent() { # check_absent LABEL FILE ERE
 	fi
 }
 
+R=$WORK/http/inbox/verify-removals.txt
 V=$WORK/http/inbox/verify-admin.txt
 S=$WORK/http/inbox/smoke-session.txt
 H=$WORK/http/inbox/smoke-session-hb.txt
+
+echo
+echo "=== verify-removals.sh ==="
+check "AMD graphics firmware present"      "$R" '^OK   amdgpu firmware: [1-9][0-9]* files'
+check "Atheros wifi firmware present"      "$R" '^OK   ath10k firmware: [1-9][0-9]* files'
+check "no Java runtime in the image"       "$R" '^OK   no java on PATH$'
+check "no Java package in dpkg"            "$R" '^OK   no Java package in dpkg$'
+check "no Thunderbird binary"              "$R" '^OK   no thunderbird on PATH$'
+check "no Thunderbird launcher"            "$R" '^OK   no Thunderbird launcher$'
+check "no French locale directory"         "$R" '^OK   no /usr/share/locale/fr$'
+check "locales are English only"           "$R" '^OK   no /usr/share/locale directory outside English$'
+check "English is still generated"         "$R" '^OK   en_US\.UTF-8 is still generated$'
+check "apt-get update works"               "$R" '^OK   apt-get update finished'
+check "apt can still plan an install"      "$R" '^OK   apt can still plan an install'
+check "the removals script found no fault" "$R" '^failures=0$'
 
 echo
 echo "=== verify-admin.sh ==="
@@ -198,7 +216,7 @@ fi
 
 echo
 echo "=== reports ==="
-for f in "$V" "$S"; do
+for f in "$R" "$V" "$S"; do
 	echo "--- $(basename "$f")"
 	if [ -f "$f" ]; then sed 's/^/  /' "$f"; else echo "  (missing)"; fi
 done

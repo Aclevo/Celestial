@@ -1,0 +1,40 @@
+#!/bin/bash
+# Celestial Fast Startup: assert that everything the helper needs is in the
+# image, and that no per-machine state (a resume target, a swap file left over
+# from a build host) was baked into the sealed rootfs. The swap area and its
+# resume parameters are per-machine and are written on the installed system at
+# first use by "celestial-fast-startup setup".
+set -e
+
+echo "I: running $0"
+
+for tool in mkswap swaplabel filefrag blkid findmnt getconf update-initramfs update-grub loginctl systemd-inhibit; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		echo "E: $tool is missing from the image; celestial-fast-startup cannot work" >&2
+		exit 1
+	fi
+done
+
+helper=/usr/local/bin/celestial-fast-startup
+[ -x "$helper" ] || {
+	echo "E: $helper is not installed or not executable" >&2
+	exit 1
+}
+sh -n "$helper" || {
+	echo "E: $helper has a syntax error" >&2
+	exit 1
+}
+
+chmod 755 "$helper" /usr/lib/systemd/system-sleep/50-celestial-fast-startup
+chmod 644 /etc/celestial/fast-startup.conf \
+	/usr/share/applications/celestial-fast-startup.desktop \
+	/usr/share/applications/celestial-full-shutdown.desktop
+
+# A resume target is a property of the installed machine, never of the image.
+rm -f /var/lib/celestial/swap.img
+rm -f /etc/default/grub.d/99-celestial-fast-startup.cfg
+if [ -e /etc/initramfs-tools/conf.d/resume ]; then
+	rm -f /etc/initramfs-tools/conf.d/resume
+fi
+
+echo "I: celestial-fast-startup installed; the resume area is provisioned on the installed system at first use"

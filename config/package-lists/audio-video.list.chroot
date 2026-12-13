@@ -172,7 +172,7 @@ media-player-info
 #Description: audacity
 #Description: gnome-sound-recorder
 #audacity # replaced by SoundCraft (see config/package-lists/artcraft.list.chroot)
-gnome-sound-recorder
+#gnome-sound-recorder # dropped: see config/rootfs/dropped-packages.list
 #Alt: gjacktransport
 #gwc # bookworm only
 
