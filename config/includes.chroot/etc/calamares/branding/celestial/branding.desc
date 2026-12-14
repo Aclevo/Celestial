@@ -1,0 +1,29 @@
+---
+componentName: celestial
+
+strings:
+    productName: Celestial Linux 5.0.0
+    shortProductName: Celestial
+    version: 5.0.0
+    shortVersion: 5.0.0
+    versionedName: Celestial Linux 5.0.0 (Debian 13.8)
+    shortVersionedName: Celestial 5.0.0
+    bootloaderEntryName: Celestial
+    productUrl: "https://celestial.invalid/"
+    supportUrl: "https://celestial.invalid/"
+
+# These are resolved from the branding directory, so they point at the files
+# the calamares package already ships.
+images:
+    productLogo: "/usr/share/calamares/branding/default/banner.png"
+    productIcon: "/usr/share/calamares/branding/default/squid.png"
+    productWelcome: "/usr/share/calamares/branding/default/languages.png"
+
+style:
+    sidebarBackground: "#1b1b1f"
+    sidebarText: "#ffffff"
+    sidebarTextSelect: "#76a1d0"
+
+# Shown while the install writes to disk. Calamares requires this key.
+slideshow: "show.qml"
+slideshowAPI: 2

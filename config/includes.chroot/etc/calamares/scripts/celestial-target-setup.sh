@@ -1,0 +1,132 @@
+#!/bin/sh
+# Celestial target setup, run by Calamares in the installed system's chroot
+# after unpackfs and fstab, before the initramfs and bootloader jobs.
+#
+# It enforces the disk contract the installer advertises: every btrfs mount in
+# fstab compresses with zstd level 3, mounts noatime, and names its subvolume.
+# It then prepares snapper on /.snapshots, keeps a swap file safe on @swap,
+# and makes GRUB boot the @ subvolume explicitly.
+set -eu
+
+say() { echo "celestial-target-setup: $*"; }
+die() { echo "celestial-target-setup: $*" >&2; exit 1; }
+
+# 1. Every btrfs line in fstab carries the three options, and every expected
+#    mount point is there. This is the promise the installer makes; fail the
+#    install rather than boot a system that silently lost compression.
+awk '
+	$1 !~ /^#/ && $3 == "btrfs" {
+		if ($4 !~ /(^|,)compress=zstd:3(,|$)/ ||
+		    $4 !~ /(^|,)noatime(,|$)/ ||
+		    $4 !~ /(^|,)subvol=[^,]+(,|$)/) {
+			print "fstab: " $2 " has bad options: " $4 > "/dev/stderr"
+			bad = 1
+		}
+	}
+	END { exit bad }
+' /etc/fstab || die "fstab does not meet the btrfs contract"
+
+for mp in / /home /.snapshots /var/log /var/cache /var/tmp /opt /srv /swap; do
+	awk -v m="$mp" '$1 !~ /^#/ && $2 == m && $3 == "btrfs" { found = 1 }
+		END { exit !found }' /etc/fstab ||
+		die "fstab has no btrfs entry for $mp"
+done
+say "fstab: all btrfs mounts use compress=zstd:3,noatime and subvol="
+
+# 2. @swap is never snapshotted, so a swap file there is safe. New files in the
+#    directory inherit the no-copy-on-write flag.
+if mountpoint -q /swap; then
+	chattr +C /swap 2>/dev/null || true
+	say "/swap: copy-on-write off for a future swap file"
+fi
+
+# 3. snapper. "snapper create-config" refuses a .snapshots that already exists,
+#    and this layout creates it as its own subvolume before the install, so the
+#    config is written from the package's template instead.
+btrfs subvolume show /.snapshots >/dev/null 2>&1 ||
+	die "/.snapshots is not a btrfs subvolume"
+install -d -m 0755 /etc/snapper/configs
+if [ -f /etc/snapper/config-templates/default ]; then
+	sed -e 's|^SUBVOLUME=.*|SUBVOLUME="/"|' \
+		-e 's|^FSTYPE=.*|FSTYPE="btrfs"|' \
+		/etc/snapper/config-templates/default >/etc/snapper/configs/root
+else
+	cat >/etc/snapper/configs/root <<'EOF'
+SUBVOLUME="/"
+FSTYPE="btrfs"
+QGROUP=""
+SPACE_LIMIT="0.5"
+FREE_LIMIT="0.2"
+ALLOW_USERS=""
+ALLOW_GROUPS=""
+SYNC_ACL="no"
+BACKGROUND_COMPARISON="yes"
+COMPRESSION="gzip"
+NUMBER_CLEANUP="yes"
+NUMBER_MIN_AGE="1800"
+NUMBER_LIMIT="50"
+NUMBER_LIMIT_IMPORTANT="10"
+TIMELINE_CREATE="yes"
+TIMELINE_CLEANUP="yes"
+TIMELINE_MIN_AGE="1800"
+TIMELINE_LIMIT_HOURLY="10"
+TIMELINE_LIMIT_DAILY="10"
+TIMELINE_LIMIT_WEEKLY="0"
+TIMELINE_LIMIT_MONTHLY="10"
+TIMELINE_LIMIT_YEARLY="10"
+EMPTY_PRE_POST_CLEANUP="yes"
+EMPTY_PRE_POST_MIN_AGE="1800"
+EOF
+fi
+chmod 0640 /etc/snapper/configs/root
+chown root:root /etc/snapper/configs/root
+
+if [ -f /etc/default/snapper ]; then
+	sed -i -e 's|^SNAPPER_CONFIGS=.*|SNAPPER_CONFIGS="root"|' \
+		-e 's|^DISABLE_APT_SNAPSHOT=.*|DISABLE_APT_SNAPSHOT="no"|' /etc/default/snapper
+else
+	printf 'SNAPPER_CONFIGS="root"\nDISABLE_APT_SNAPSHOT="no"\n' >/etc/default/snapper
+fi
+say "snapper: root config on / with snapshots in /.snapshots"
+
+# The timers and the GRUB snapshot watcher start with the installed system.
+systemctl enable snapper-timeline.timer snapper-cleanup.timer >/dev/null 2>&1 || true
+systemctl enable celestial-snapshots.path celestial-snapshots.service >/dev/null 2>&1 || true
+
+# 4. Boot the @ subvolume explicitly. fstab mounts / with subvol=@, and the
+#    initramfs would otherwise mount the btrfs top level (id 5), which has no
+#    init. The fs default subvolume stays 5 because GRUB needs top-level paths.
+install -d -m 0755 /etc/default/grub.d
+cat >/etc/default/grub.d/99-celestial-btrfs.cfg <<'EOF'
+# Celestial: boot @ explicitly; fstab mounts / with subvol=@.
+case " $GRUB_CMDLINE_LINUX_DEFAULT " in
+*" rootflags="*) ;;
+*) GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT rootflags=subvol=@" ;;
+esac
+EOF
+say "GRUB: rootflags=subvol=@ will be in the kernel command line"
+
+# 5. Test hook: celestial.console=ttyS0,115200 on the installer cmdline keeps a
+#    serial console on the installed system, so the test harness can drive it.
+CONSOLE=$(sed -n 's/.*[ ]celestial\.console=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null || true)
+case "$CONSOLE" in
+ttyS[0-9] | ttyS[0-9][0-9] | ttyS[0-9],* | ttyS[0-9][0-9],*) ;;
+*) CONSOLE="" ;;
+esac
+if [ -n "$CONSOLE" ]; then
+	cat >/etc/default/grub.d/99-celestial-console.cfg <<EOF
+# Celestial test hook: serial console on the installed system.
+case " \$GRUB_CMDLINE_LINUX_DEFAULT " in
+*" console=$CONSOLE "*) ;;
+*) GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT console=$CONSOLE" ;;
+esac
+EOF
+	say "console: console=$CONSOLE will be in the kernel command line"
+fi
+
+# 6. Fast Startup keeps a hibernation swap file. On btrfs it must live outside
+#    the snapshotted @ subvolume, so point it at @swap in the installed system.
+if [ -f /etc/celestial/fast-startup.conf ]; then
+	sed -i 's|^SWAPFILE=.*|SWAPFILE=/swap/swap.img|' /etc/celestial/fast-startup.conf
+	say "fast-startup: swap file moved to /swap/swap.img"
+fi

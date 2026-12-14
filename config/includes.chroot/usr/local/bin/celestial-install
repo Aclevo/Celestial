@@ -1,0 +1,37 @@
+#!/bin/sh
+# Start the Calamares installer.
+#
+# The desktop icon runs it with no argument. The install boot entry starts the
+# same live session with celestial.installer=1 on the kernel command line, and
+# the autostart entry calls this script with --autostart so a normal live boot
+# does not start the installer.
+#
+# The live account has passwordless sudo, so the installer runs as root through
+# sudo rather than pkexec: pkexec needs a polkit agent and an active local
+# session, and the XDG autostart job runs before either is certain.
+if [ "${1:-}" = "--autostart" ]; then
+	grep -qw 'celestial.installer=1' /proc/cmdline 2>/dev/null || exit 0
+	# Let the Plasma session and its D-Bus services settle first.
+	sleep 3
+fi
+
+# sddm writes the session cookie to a file of its own naming: /tmp/xauth_XXXXXX
+# for the session, /run/sddm/xauth_XXXXXX for the X server. Both live in
+# directories or files the live account may not list, but root can read them.
+# The shell started from the console has none of the session variables, so look
+# for the file instead of trusting the environment.
+auth=${XAUTHORITY:-}
+if [ -z "$auth" ] || [ ! -r "$auth" ]; then
+	for _f in "/run/user/$(id -u)"/xauth_* /tmp/xauth_* /run/sddm/xauth_* \
+		"$HOME/.Xauthority"
+	do
+		if [ -r "$_f" ]; then
+			auth=$_f
+			break
+		fi
+	done
+fi
+[ -n "$auth" ] || auth="$HOME/.Xauthority"
+
+exec sudo -n env DISPLAY="${DISPLAY:-:0}" XAUTHORITY="$auth" \
+	/usr/bin/calamares
