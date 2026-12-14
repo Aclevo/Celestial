@@ -1,0 +1,75 @@
+#!/bin/sh
+# Roll the installed system back to a snapper snapshot.
+#
+# usage: celestial-snapshot-rollback SNAPSHOT_NUMBER
+#
+# Run this from a read-only snapshot boot (GRUB > Celestial snapshots) or from
+# a live medium that has the installed btrfs mounted at /. Do not run it from
+# the normal @ boot: the running root is the one being replaced.
+#
+# "snapper rollback" is not used. It changes the btrfs default subvolume, but
+# our fstab mounts / with subvol=@ and GRUB passes rootflags=subvol=@, so the
+# default subvolume is never consulted. This script swaps the top-level
+# subvolumes instead: the old @ is renamed, and the chosen snapshot becomes
+# the new @. Every path in fstab and GRUB stays valid.
+set -eu
+
+usage() {
+	echo "usage: $0 SNAPSHOT_NUMBER" >&2
+	exit 2
+}
+[ $# -eq 1 ] || usage
+case $1 in
+'' | *[!0-9]*) usage ;;
+esac
+N=$1
+
+[ "$(id -u)" -eq 0 ] || {
+	echo "celestial-snapshot-rollback: run as root" >&2
+	exit 1
+}
+
+root_src=$(findmnt -no SOURCE / | sed 's/\[.*//')
+root_sub=$(findmnt -no OPTIONS / | sed -n 's/.*subvol=\([^,]*\).*/\1/p')
+root_sub=${root_sub#/}
+[ "$root_sub" = "@" ] && {
+	echo "celestial-snapshot-rollback: you are running from @." >&2
+	echo "Boot a read-only snapshot from GRUB (Celestial snapshots), then run this." >&2
+	exit 1
+}
+[ -d "/.snapshots/$N/snapshot" ] || {
+	echo "celestial-snapshot-rollback: no snapshot $N" >&2
+	exit 1
+}
+btrfs property get -t s "/.snapshots/$N/snapshot" ro 2>/dev/null | grep -q 'ro=true' || {
+	echo "celestial-snapshot-rollback: snapshot $N is not read-only" >&2
+	exit 1
+}
+
+TOP=$(mktemp -d /run/celestial-rollback.XXXXXX)
+cleanup() {
+	umount "$TOP" 2>/dev/null || true
+	rmdir "$TOP" 2>/dev/null || true
+}
+trap cleanup EXIT
+mount -o subvolid=5 "$root_src" "$TOP"
+[ -d "$TOP/@" ] || {
+	echo "celestial-snapshot-rollback: $root_src has no @ subvolume" >&2
+	exit 1
+}
+
+STAMP=$(date +%Y%m%d-%H%M%S)
+# Keep the current root and a read-only copy before changing anything.
+btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP"
+mv "$TOP/@" "$TOP/@.rolledback-$STAMP"
+btrfs subvolume snapshot "$TOP/@snapshots/$N/snapshot" "$TOP/@"
+sync
+
+cat <<EOF
+Rolled back to snapshot $N.
+  new root:               @
+  old root kept as:       @.rolledback-$STAMP
+  safety copy:            @.before-rollback-$STAMP
+The old root is not snapshotted; remove it from a live medium when its files
+are no longer needed. Reboot now.
+EOF

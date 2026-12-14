@@ -1,0 +1,20 @@
+#!/bin/sh
+# Locked update-grub: every caller - the snapshot watcher, apt and kernel
+# postinst, an administrator - runs grub-mkconfig one at a time.
+#
+# Without the lock two runs share /boot/grub/grub.cfg.new: the first moves it
+# into grub.cfg, and the second then fails with
+#   cannot open `/boot/grub/grub.cfg.new': No such file or directory
+#   Syntax errors are detected in generated GRUB config file
+# The real Debian script is kept unchanged as update-grub.distrib.
+#
+# The build diverts /usr/sbin/update-grub to update-grub.distrib, so an upgrade
+# of grub2-common writes its script there and leaves this wrapper in place.
+distrib=/usr/sbin/update-grub.distrib
+lock=/run/lock/celestial-grub.lock
+
+if [ -d /run/lock ] || mkdir -p /run/lock 2>/dev/null; then
+	exec /usr/bin/flock -w 300 "$lock" "$distrib" "$@"
+fi
+# No /run/lock (an early chroot): run once, unlocked, rather than fail.
+exec "$distrib" "$@"
