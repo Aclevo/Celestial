@@ -89,7 +89,8 @@ echo "check-crash-ui: ${SQUASHFS:-the source tree}"
 for f in /usr/local/bin/celestial-crash-screen \
 	/usr/local/bin/celestial-crash-monitor \
 	/usr/local/bin/celestial-crash-report \
-	/usr/local/libexec/celestial-crash-screen-start; do
+	/usr/local/libexec/celestial-crash-screen-start \
+	/usr/lib/celestial/crash/crash-screen; do
 	check_exec "$f"
 done
 for f in /usr/local/lib/celestial/crash_reports.py \
@@ -151,7 +152,10 @@ fi
 ui=$(cat_of /usr/local/bin/celestial-crash-screen)
 for needle in 'Celestial ran into a problem' '/dev/fb0' 'libqrencode' \
 	'Show details' 'Restart now' 'Close screen' 'KDSETMODE' \
-	'/var/log/celestial-crash' '--render-to' 'STOP CODE' 'Scan for help'; do
+	'/var/log/celestial-crash' '--render-to' 'STOP CODE' 'Scan for help' \
+	'Restart options' 'Restart userspace' 'Restart kernel' 'Full restart' \
+	'/usr/libexec/celestial-restart-helper' '--options-view' \
+	'render_options' 'run_restart_option'; do
 	if printf '%s' "$ui" | grep -Fq -- "$needle"; then
 		pass "the screen handles '$needle'"
 	else
@@ -162,6 +166,36 @@ if printf '%s' "$ui" | grep -q 'save_report'; then
 	pass "the screen saves crash reports"
 else
 	fail "the screen does not save crash reports"
+fi
+
+# ---- the kernel panic crash screen ----------------------------------------
+ksrc=$REPO_ROOT/config/crash-screen/crash-screen.c
+for needle in 'Restart options' 'Full restart (normal boot)' 'Power off' \
+	'VIEW_OPTIONS' 'handle_key' 'restart_option_title' \
+	'not available from the kernel crash screen'; do
+	if grep -Fq -- "$needle" "$ksrc" 2>/dev/null; then
+		pass "the kernel crash screen source handles '$needle'"
+	else
+		fail "the kernel crash screen source does not handle '$needle'"
+	fi
+done
+if [ -n "$SQUASHFS" ]; then
+	kstrings=$(unsquashfs -cat "$SQUASHFS" usr/lib/celestial/crash/crash-screen 2>/dev/null | strings)
+else
+	kstrings=$(strings "$TREE/usr/lib/celestial/crash/crash-screen" 2>/dev/null)
+fi
+for needle in 'Restart options' 'Full restart (normal boot)' 'Power off' \
+	'not available from the kernel crash screen'; do
+	if printf '%s' "$kstrings" | grep -Fq -- "$needle"; then
+		pass "the kernel crash screen binary carries '$needle'"
+	else
+		fail "the kernel crash screen binary does not carry '$needle'"
+	fi
+done
+if printf '%s' "$kstrings" | grep -Fq 'O: restart options'; then
+	pass "the kernel crash screen main hint names O: restart options"
+else
+	fail "the kernel crash screen main hint does not name O: restart options"
 fi
 
 # ---- the report reader and window ----------------------------------------

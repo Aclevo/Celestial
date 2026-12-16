@@ -24,3 +24,4 @@
 /var/spool/cron/crontabs 1730 root crontab
 /var/spool/cron/atjobs 1770 daemon daemon
 /var/spool/cron/atspool 1770 daemon daemon
+/usr/libexec/celestial-sddm-auth 4755 root root

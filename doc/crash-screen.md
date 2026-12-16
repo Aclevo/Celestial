@@ -3,9 +3,9 @@
 When the Celestial kernel panics, the machine shows a full-screen Celestial
 crash screen instead of a text panic or a frozen screen. The screen shows a sad
 face, the Celestial logo, a stop code derived from the panic, a QR code with the
-crash details, a countdown with a progress bar, and a key to show the panic log.
-It saves the panic log on a best-effort basis and reboots by itself after about
-30 seconds.
+crash details, a countdown with a progress bar, keys to show the panic log and
+the **Restart options** page, and a key to restart now. It saves the panic log
+on a best-effort basis and reboots by itself after about 30 seconds.
 
 The mechanism is the kexec crash kernel path. No Debian kernel patch is used:
 the stock trixie kernel `6.12.118+deb13-amd64` carries the whole feature.
@@ -123,7 +123,10 @@ any resolution.
 After the countdown (30 s) or on **Enter**, `/init` calls `sync()` and
 `reboot(RB_AUTOBOOT)`. The crash kernel is not loaded as a normal boot target,
 so the firmware boots the machine normally. If reboot fails, it retries and
-then powers off.
+then powers off. The **Restart options** page keeps the same countdown and
+still defaults to this normal restart; choosing **Power off** calls
+`sync()` and `reboot(RB_POWER_OFF)` (with the same reboot fallback if poweroff
+fails).
 
 ## Screen
 
@@ -138,15 +141,33 @@ Keys:
 | Key | Action |
 |---|---|
 | **Space** | Show the details screen (same screen: Space returns; Esc also returns) |
-| **Enter** | Restart now from either screen |
+| **O** | Open the Restart options page (also from the details screen) |
+| **Up / Down** | On the Restart options page: move the highlight (keys 1 and 2 also select) |
+| **Enter** | Restart now from the main or details screen; on the options page run the selected choice |
+| **Esc** | On the Restart options page: go back to the main screen |
 
 The details screen shows the stop code, panic reason, task, kernel, timestamp,
 hostname, log path and the tail of the crashed kernel's dmesg. It keeps the
 countdown running and shows the remaining seconds.
 
-Serial input on `/dev/ttyS0` also accepts Space and Enter, so the screen can be
-driven from the serial console. Serial output gets a line per stage
-(`celestial-crash: stop code: ...`, `log saved to ...`, `crash screen up`).
+The Restart options page lists plain-word choices and keeps the countdown
+running:
+
+- **Full restart (normal boot)** - the same action as Enter: normal reboot.
+- **Power off** - powers the machine off.
+
+It does not list **Restart userspace (Soft Reboot Low)** or **Restart kernel
+(Soft Reboot High)**, and the page says why: those actions need the running
+Celestial system (systemd and `/usr/libexec/celestial-restart-helper`). The
+panic crash kernel runs from a small initrd with only `/init`, `makedumpfile`,
+its libraries and a few modules, inside the fixed 128 MB crash reservation; it
+has no systemd, no helper and no `kexec-tools`. The userspace crash screen
+(not the panic screen) has all three levels; see `doc/md/restart-options.md`.
+
+Serial input on `/dev/ttyS0` also accepts Space, O, 1, 2 and Enter (and Esc as
+byte 27), so the screen and its options page can be driven from the serial
+console. Serial output gets a line per stage (`celestial-crash: stop code:
+...`, `log saved to ...`, `crash screen up`, `restart options view`).
 
 The QR code encodes the crash details as text: stop code, kernel, task,
 timestamp and the saved log path (or `Log: not saved`).
@@ -245,7 +266,8 @@ Exact numbers from the test build are recorded in
 
 - Added Debian packages: `kexec-tools` and `makedumpfile` (plus their
   dependencies), in `config/package-lists/calamares.list.chroot`.
-- Added files in the image: the compiled renderer (184,392 bytes), the logo
+- Added files in the image: the compiled renderer (188,648 bytes after the
+  Restart options page; 184,392 bytes before), the logo
   (98,294 bytes), the setup script (7,891 bytes), the systemd unit, the sysctl
   drop-in and the config file. The crash initrd is built at boot and not
   stored in the image.
@@ -266,6 +288,8 @@ The test build and QEMU runs are described in
 `doc/crash-screen-verification/README.md`, with commands, logs and screenshots.
 In short:
 
+- `doc/login-restart/README.md` records the Restart options rebuild and QEMU
+  checks for this kernel crash screen and the userspace crash screen.
 - `scripts/smoke-crash-screen.sh --live ISO` boots the ISO live in QEMU, logs
   in on serial, triggers `echo c > /proc/sysrq-trigger`, photographs the crash
   screen and the details view, and checks that the machine reboots.

@@ -1,0 +1,9 @@
+#%PAM-1.0
+# PAM stack for the Celestial SDDM "Restart options" button.
+# The root helper /usr/libexec/celestial-sddm-auth authenticates the
+# administrator account with pam_unix before it runs
+# /usr/libexec/celestial-restart-helper as root. The account phase is
+# permitted here; the helper itself checks that the account is in the sudo
+# group.
+auth    required        pam_unix.so
+account required        pam_permit.so

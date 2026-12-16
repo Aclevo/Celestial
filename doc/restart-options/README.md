@@ -4,6 +4,11 @@ This directory holds the verification record for the **Restart options**
 feature (`restart-options` branch). The feature itself is documented in
 `doc/md/restart-options.md`.
 
+> Follow-up (`login-restart` branch): the SDDM login-screen **Restart options**
+> button and the crash-screen **Restart options** pages are implemented and
+> verified in `doc/login-restart/README.md`. The note below about skipping the
+> login-screen menu describes only the earlier branch.
+
 Test date: 2026-12-16. The tests ran on an installed Celestial system in QEMU,
 installed with Calamares from the final rootless release ISO
 (`iso/celestial-5.0.0-rootless-amd64.iso`). All checks passed.
@@ -126,10 +131,12 @@ stage because the disk already existed). Result: **61 PASS, 0 FAIL**, exit 0
   QEMU checks used the installed system. The helper looks for
   `/boot/vmlinuz-$(uname -r)` first, then `/run/live/medium/live/vmlinuz` and
   `/live/vmlinuz` on the live medium.
-- **SDDM login-screen menu is skipped.** The Breeze theme ships fixed action
-  buttons in its package-owned QML; Celestial only overrides `theme.conf`, so
-  adding the menu there is not a simple configuration change. Other screens
-  can call `celestial-restart-options LEVEL --yes` or the helper directly.
+- **SDDM login-screen menu was skipped on this branch.** The Breeze theme
+  ships fixed action buttons in its package-owned QML; Celestial only
+  overrides `theme.conf` here. This is implemented in the `login-restart`
+  follow-up with a separate Celestial theme folder and a PAM root helper; see
+  `doc/login-restart/README.md`. Other screens can call
+  `celestial-restart-options LEVEL --yes` or the helper directly.
 - **Fast-build path not run** for this feature; the rootless release build
   and all seven gates ran, and the fast-build script was wired into the new
   gate.

@@ -83,6 +83,66 @@ The live medium keeps its documented passwordless live user rule; an installed
 Celestial system shows the standard polkit password dialog through
 `polkit-kde-agent-1`.
 
+## Login screen (SDDM)
+
+The Celestial login screen has a **Restart options** button beside Sleep,
+Restart and Shut Down. It works before any user logs in. The button opens a
+page with the levels that make sense before login:
+
+| Login-screen choice | What it runs | What restarts | What stays |
+|---|---|---|---|
+| **Restart userspace (Soft Reboot Low)** | `soft-reboot` helper action | systemd, every service and user space; the login screen returns | The kernel, drivers and firmware |
+| **Restart kernel (Soft Reboot High)** | `kernel` helper action | The kernel and user space with kexec | Firmware (BIOS/UEFI) |
+| **Restart SDDM** | `sddm` helper action | The login screen only | Other services and the kernel |
+| **Full restart** | `reboot` helper action | Everything | Nothing |
+
+The theme is a separate folder, `/usr/share/sddm/themes/celestial`, derived
+from the Debian Breeze theme package. Celestial sets `Current=celestial` in
+`/etc/sddm.conf.d/10-celestial.conf`; the packaged Breeze files are not edited.
+
+No polkit agent runs before login, so the button uses its own authentication
+path:
+
+1. `RestartOptions.qml` runs `/usr/libexec/celestial-greeter-restart ACTION USER`
+   through the Plasma5Support executable data source. `USER` is the selected
+   account on the login screen.
+2. That unprivileged script asks for the administrator password with
+   `kdialog --password` and sends it to the root helper on standard input. The
+   password is never in the command line or process list.
+3. `/usr/libexec/celestial-sddm-auth` is the only file with the setuid bit
+   (`4755 root root`, listed in `config/special-modes.list`). It checks that the
+   account is in the `sudo` group, verifies the password with PAM
+   (`/etc/pam.d/celestial-restart`, `pam_unix.so`), then runs
+   `/usr/libexec/celestial-restart-helper ACTION` as root.
+4. The helper runs the same action as the desktop menu. It prints any error
+   to standard error, which the QML page shows; a wrong password or a failed
+   kexec load restarts nothing.
+
+The login screen itself (normal password login, Plasma X11 and Wayland
+sessions) is unchanged apart from the extra button. `kdialog` is already in
+the image for the desktop Restart options menu; no package was added for the
+login screen.
+
+## Crash screens
+
+Both emergency crash screens offer **Restart options** with the keyboard.
+They run as root, so they call `/usr/libexec/celestial-restart-helper` directly
+and need no polkit prompt.
+
+- **Userspace crash screen** (`celestial-crash-screen`, see
+  `doc/crash-ui/README.md`): press **O** on the main or details screen to open
+  the options page. It lists **Restart userspace (Soft Reboot Low)**,
+  **Restart kernel (Soft Reboot High)** and **Full restart**. Use Up/Down (or
+  1/2/3) to select and Enter to run; Esc goes back. R still restarts at once.
+- **Kernel panic crash screen** (`doc/crash-screen.md`): press **O** on the main
+  or details screen to open its options page. The 30 s countdown keeps running
+  and still defaults to a normal reboot. It offers **Full restart (normal
+  boot)** and **Power off**. It cannot offer the userspace or kernel levels:
+  the panic crash kernel runs from the small crash initrd (only `/init`,
+  `makedumpfile`, libraries and a few modules; no systemd, no restart helper
+  and no `kexec-tools`) inside the fixed 128 MB crash reservation, so those
+  actions are not possible from that screen. The page says so.
+
 ## Limits and notes
 
 - **Restart Plasma** restarts the shell, not the window manager or apps. The
@@ -98,12 +158,14 @@ Celestial system shows the standard polkit password dialog through
   (kernel lockdown off). Secure Boot with kernel lockdown can refuse kexec; the
   error is shown and the running system is kept. kexec is tested in QEMU; real
   hardware may refuse or behave differently for some drivers.
-- **SDDM login screen**: the Breeze theme ships fixed action buttons in its
-  package QML. Celestial only overrides `theme.conf`, so adding the menu to the
-  login screen is not a simple configuration change and was skipped. Another
-  screen can call the command or helper as described above.
+- **SDDM login screen**: the login-screen menu needs an administrator account
+  in the `sudo` group; the login screen itself still works for all accounts.
+  Kexec from the login screen has the same kernel lockdown/Secure Boot limits
+  as the desktop menu. The panic crash screen cannot run the userspace or kexec
+  levels; see the crash screens section.
 
 ## See also
 
 - Build and verification notes: `doc/restart-options/README.md`
+- Login screen and crash screen verification: `doc/login-restart/README.md`
 - [Fast Startup](fast-startup.md)

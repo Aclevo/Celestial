@@ -1,0 +1,14 @@
+[SddmGreeterTheme]
+Name=Celestial
+Description=Celestial login screen (Breeze-derived) with Restart options
+Author=Celestial Linux
+Copyright=(c) 2014, David Edmundson; Celestial changes
+License=CC-BY-SA
+Type=sddm-theme
+Version=0.1
+Website=https://github.com/sddm/sddm
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=celestial
+Theme-API=2.0
+QtVersion=6
