@@ -1235,8 +1235,16 @@ class Recovery:
     # ---- power and exit ---------------------------------------------------
     def power(self, what):
         child_proc([TARGET_HELPER, 'umount'], timeout=60)
+        # A normal reboot uses the Restart options root helper when it is
+        # installed (this screen already runs as root); poweroff has no
+        # helper action and stays on systemctl.
+        helper = '/usr/libexec/celestial-restart-helper'
+        if what == 'reboot' and os.path.exists(helper) and os.geteuid() == 0:
+            argv = [helper, 'reboot']
+        else:
+            argv = ['/usr/bin/systemctl', '--no-block', what]
         try:
-            subprocess.Popen(['/usr/bin/systemctl', '--no-block', what])
+            subprocess.Popen(argv)
         except Exception:
             pass
 
