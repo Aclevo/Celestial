@@ -106,6 +106,21 @@ esac
 EOF
 say "GRUB: rootflags=subvol=@ will be in the kernel command line"
 
+# 4b. Boot the same @ subvolume explicitly (above), and reserve the crash
+#     kernel memory for the Celestial crash screen. The range syntax is the
+#     kernel's own: 128 MB on machines with 512 MB to 3 GB of RAM (including
+#     2 GB machines), 128 MB above 3 GB, none below 512 MB. oops=panic makes a
+#     kernel oops take the crash screen; panic=30 reboots after 30 s when the
+#     crash kernel is not loaded. See doc/crash-screen.md.
+cat >/etc/default/grub.d/99-celestial-crash.cfg <<'EOF'
+# Celestial crash screen: kexec crash kernel reservation (see doc/crash-screen.md).
+case " $GRUB_CMDLINE_LINUX_DEFAULT " in
+*" crashkernel="*) ;;
+*) GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30" ;;
+esac
+EOF
+say "GRUB: crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 will be in the kernel command line"
+
 # 5. Test hook: celestial.console=ttyS0,115200 on the installer cmdline keeps a
 #    serial console on the installed system, so the test harness can drive it.
 CONSOLE=$(sed -n 's/.*[ ]celestial\.console=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null || true)

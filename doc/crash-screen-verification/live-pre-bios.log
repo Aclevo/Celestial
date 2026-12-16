@@ -1,0 +1,121 @@
+
+acpi PNP0A03:00: fail to add MMCONFIG information, can't access extended configuration space under this bridge
+ACPI: IRQ 4 override to edge(!), high(!)
+[!p[   10.811737] systemd-ssh-generator[417]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+systemd-ssh-generator[417]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+[   10.826680] (sd-exec-[407]: /usr/lib/systemd/system-gs/systemd-ssh-generator failed with exit status 1.
+(sd-exec-[407]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+clocksource: Long readout interval, skipping watchdog check: cs_nsec: 2873510915 wd_nsec: 2873509721
+         Mounting proc-sys-fs-binfmt_misc.m…cutable File Formats File System...
+         Starting modprobe@efi_pstore.servi… - Load Kernel Module efi_pstore...
+[  OK  ] Finished systemd-random-seed.service - Load/Save OS Random Seed.
+[  OK  ] Finished modprobe@efi_pstore.service - Load Kernel Module efi_pstore.
+[  OK  ] Started plymouth-start.service - Show Plymouth Boot Screen.
+[[0;32m  OK  ] Started [0;1;39msystemd-ask-password-plymo…quests to Plymouth Directory Watch.
+[  OK  [0m] Finished [0;1;39msystemd-tmpfiles-setup.se…reate System Files and Directories.
+         Starting [0;1;39mldconfig.service - Rebuild Dynamic Linker Cache...
+         Starting live-config.service - liv…e boot process (late userspace)....
+         Starting systemd-journal-catalog-u…ervice - Rebuild Journal Catalog...
+[  OK  ] Mounted proc-sys-fs-binfmt_misc.mo���[0mxecutable File Formats File System.
+[  OK  ] Finished systemd-binfmt.service[0m - Set Up Additional Binary Formats.
+[  OK  ] Found device dev-ttyS0.device - /dev/ttyS0.
+         Starting modprobe@efi_pstore.servi��[0m - Load Kernel Module efi_pstore...
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@efi_pstore.service - Load Kernel Module efi_pstore.
+[  OK  ] Finished systemd-journal-catalog-u….service - Rebuild Journal Catalog.
+[  OK  ] Finished console-setup.service - Set console font and keymap.
+[  OK  ] Finished ufw.service - Uncomplicated firewall.
+[  OK  ] Reached target network-pre.target - Preparation for Network.
+         Starting networking.service - Raise network interfaces...
+[  OK  ] Finished networking.service - Raise network interfaces.
+[  OK  ] Finished ldconfig.service - Rebuild Dynamic Linker Cache.
+         Starting systemd-update-done.service - Update is Completed...
+[  OK  ] Finished systemd-update-done.service - Update is Completed.
+[  OK  [0m] Reached target [0;1;39msysinit.target[0m - System Initialization.
+[  OK  ] Started acpid.path - ACPI Events Check.
+[  OK  ] Started cups.path - CUPS Scheduler.
+[[0;32m  OK  ] Started [0;1;39mapt-daily.timer - Daily apt download activities.
+[[0;32m  OK  ] Started [0;1;39mapt-daily-upgrade.timer[0m - ���y apt upgrade and clean activities.
+[  OK  ] Started [0;1;39mapt-listchanges.timer - Tr…e apt-listchanges database for APT.
+[[0;32m  OK  [0m] Started dpkg-db-backup.timer - Daily dpkg database backup timer.
+[[0;32m  OK  ] Started e2scrub_all.timer - Period…Metadata Check for All Filesystems.
+[[0;32m  OK  ] Started fstrim.timer[0m - Discard unused filesystem blocks once a week.
+[  OK  [0m] Started [0;1;39mfwupd-refresh.timer - Refresh fwupd metadata regularly.
+[  OK  ] Started [0;1;39mlogrotate.timer - Daily rotation of log files.
+[[0;32m  OK  [0m] Started [0;1;39mman-db.timer - Daily man-db regeneration.
+[[0;32m  OK  ] Started plocate-updatedb.timer - Update the plocate database daily.
+[[0;32m  OK  ] Started snapper-boot.timer[0m - Take snapper snapshot of root on boot.
+[  OK  [0m] Started [0;1;39msnapper-cleanup.timer[0m - Daily Cleanup of Snapper Snapshots.
+[[0;32m  OK  ] Started snapper-timeline.timer - Timeline of Snapper Snapshots.
+[  OK  ] Started [0;1;39msystemd-tmpfiles-clean.tim…y Cleanup of Temporary Directories.
+[  OK  ] Reached target paths.target - Path Units.
+[  OK  ] Reached target timers.target - Timer Units.
+[  OK  ] Listening on acpid.socket - ACPID Listen Socket.
+[  OK  ] Listening on cups.socket - CUPS Scheduler.
+[  OK  ] Listening on dbus.socket - D-Bus System Message Bus Socket.
+[[0;32m  OK  [0m] Listening on sshd-unix-local.socke…temd-ssh-generator, AF_UNIX Local).
+[[0;32m  OK  ] Listening on [0;1;39msystemd-hostnamed.socket - Hostname Service Socket.
+[  OK  ] Reached target [0;1;39msockets.target[0m - Socket Units.
+[  OK  ] Finished live-config.service[0m - liv…the boot process (late userspace)..
+[[0;32m  OK  ] Reached target [0;1;39mbasic.target - Basic System.
+[  OK  ] Started acpid.service - ACPI event daemon.
+         Starting celestial-crash-preload.s…(preload the kexec crash kernel)...
+         Starting chrony.service - chrony, an NTP client/server...
+[[0;32m  OK  [0m] Started [0;1;39mcron.service - Regular background program processing daemon.
+         Starting dbus.service - D-Bus System Message Bus...
+         Starting e2scrub_reap.service - Re…ne ext4 Metadata Check Snapshots...
+         Starting lm-sensors.service - Init…lize hardware monitoring sensors...
+         Starting [0;1;39msnapperd.service - DBus interface for snapper...
+         Starting [0;1;39msystemd-logind.service - User Login Management...
+         Starting [0;1;39mzramswap.service - Linux zramswap setup...
+[  OK  ] Started chrony.service[0m - chrony, an NTP client/server.
+[  OK  ] Finished e2scrub_reap.service[0m - Re…line ext4 Metadata Check Snapshots.
+[[0;32m  OK  [0m] Started [0;1;39mdbus.service - D-Bus System Message Bus.
+         Starting NetworkManager.service[0m - Network Manager...
+         Starting wpa_supplicant.service - WPA supplicant...
+[[0;32m  OK  [0m] Started snapperd.service[0m - DBus interface for snapper.
+[[0;32m  OK  [0m] Finished [0;1;39mlm-sensors.service - Initialize hardware monitoring sensors.
+[  OK  ] Started [0;1;39msystemd-logind.service - User Login Management.
+[[0;32m  OK  ] Started wpa_supplicant.service - WPA supplicant.
+[  OK  ] Finished zramswap.service - Linux zramswap setup.
+         Starting [0;1;39msystemd-hostnamed.service - Hostname Service...
+[  OK  [0m] Started [0;1;39msystemd-hostnamed.service[0m - Hostname Service.
+         Starting [0;1;39mNetworkManager-dispatcher���[0manager Script Dispatcher Service...
+[[0;32m  OK  [0m] Started [0;1;39mNetworkManager.service - Network Manager.
+[  OK  ] Reached target network.target[0m - Network.
+         Starting [0;1;39mcups.service - CUPS Scheduler...
+         Starting [0;1;39msystemd-user-sessions.service[0m - Permit User Sessions...
+[[0;32m  OK  [0m] Started unattended-upgrades.service - Unattended Upgrades Shutdown.
+[  OK  ] Started [0;1;39mNetworkManager-dispatcher.… Manager Script Dispatcher Service.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-user-sessions.service - Permit User Sessions.
+         Starting plymouth-quit-wait.servic…d until boot process finishes up...
+         Starting plymouth-quit.service - Terminate Plymouth Boot Screen...
+[!p[6n[32766;32766H[!p]104[?7h[6n[32766;32766H[6n
+Celestial Linux 5.0.0 (Debian 13.8) 
+ ttyS0
+
+debian login: user
+Password: 
+Linux debian 6.12.118+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1 (2026-11-20) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+[?2004h(live)user@debian:~ $ grep -o 'crashkernel=[^ ]*' /proc/cmdline ; echo __RC=$?__ [C[C[K_
+[?2004l[01;31m[Kcrashkernel=512M-3G:128M,3G-:128M[m[K
+__RC=0__
+[?2004h(live)user@debian:~ [00m$ cat /sys/kernel/kexec_crash_size; cat /sys/kernel/kexec_crash_loaded; systemctl is-active celestial-crash-preload.service ; echo __RC=$?__ [C[C[C[C[C[C[C[C[C[C[C_
+[?2004l134217728
+1
+active
+__RC=0__
+(live)user@debian:~ [00m$ ls /sys/firmware/efi >/dev/null 2>&1 && echo FIRMWARE=UEFI || echo FIRMWARE=BIOS ; echo __RC=$?__
+FIRMWARE=BIOS
+__RC=0__
+(live)user@debian:~ $ (sleep 3; echo c | /usr/bin/sudo -n tee /proc/sysrq-trigger >/dev/null) & echo TRIGGERED ; echo __RC=$?__
+[1] 1662
+TRIGGERED
+__RC=0__
+(live)user@debian:~ $ 

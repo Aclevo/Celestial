@@ -30,12 +30,13 @@ def clean(text):
 
 
 class Console:
-    def __init__(self, path, log):
+    def __init__(self, path, log, step_timeout=1800):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(1.0)
         self.sock.connect(path)
         self.buf = ''
         self.log = log
+        self.step_timeout = step_timeout
 
     def read(self, timeout=1.0):
         end = time.time() + timeout
@@ -79,7 +80,7 @@ class Console:
         start = len(self.buf)
         self.line(command + ' ; echo __RC=$?__')
         m = None
-        end = time.time() + 1800
+        end = time.time() + self.step_timeout
         while time.time() < end:
             m = re.search(r'__RC=(\d+)__', self.buf[start:])
             if m:
@@ -114,7 +115,7 @@ def main():
                                      if line.strip() and not line.startswith('#')))
 
     log = open(a.log, 'w') if a.log else None
-    con = Console(a.sock, log)
+    con = Console(a.sock, log, a.step_timeout)
     # A getty prints its prompt once. If the harness connects after the boot
     # finished, that prompt is already lost, so ask for it: a newline makes
     # agetty print a fresh one.

@@ -1,0 +1,15 @@
+[Unit]
+Description=Celestial crash screen (preload the kexec crash kernel)
+Documentation=file:/usr/share/doc/celestial/crash-screen.md
+After=local-fs.target systemd-modules-load.service
+Before=display-manager.service graphical.target getty@tty1.service
+ConditionKernelCommandLine=!celestial.crashkernel=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/celestial-crash-setup preload
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

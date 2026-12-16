@@ -8,6 +8,10 @@ It is not a second image. The boot entry boots the same live image with one
 extra kernel option, `celestial.recovery=1`. That option starts the recovery
 screen and switches the Plasma session off, so the ISO keeps its size.
 
+The kernel panic crash screen (`doc/crash-screen.md`) is separate: it boots in
+a kexec crash kernel after a panic. Its kernel flags are `crashkernel=`, `oops=panic`
+and `panic=30`; they do not change the recovery entry.
+
 ## Start it
 
 1. Start the computer from the Celestial medium.

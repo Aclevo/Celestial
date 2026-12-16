@@ -49,7 +49,7 @@ lb config noauto \
 --iso-publisher "Celestial Linux 5.0.0 (Debian 13.8)" \
 --iso-volume "Celestial-5.0.0" \
 --linux-packages "linux-image" \
---bootappend-live "boot=live config splash" \
+--bootappend-live "boot=live config splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30" \
 --memtest memtest86+
 
 "${@}"

@@ -291,6 +291,80 @@ PY
 	grep -q 'menuentry "Celestial Recovery"' "$bin/boot/grub/grub.cfg" ||
 		die "boot/grub/grub.cfg has no Celestial Recovery entry"
 
+	# The crash screen. Every normal live entry gets the crashkernel= memory
+	# reservation and the panic settings on its kernel line: the kexec crash
+	# kernel is only loaded when the running kernel reserved that memory at
+	# boot, and an oops must become a panic. The installed system gets the same
+	# flags from 99-celestial-crash.cfg (celestial-target-setup.sh). The
+	# failsafe entry is left alone. This is one pass of its own, so an image
+	# built before this change gains the flags on the next build.
+	python3 - "$bin" <<'PY'
+import os
+import re
+import sys
+
+b = sys.argv[1]
+FLAGS = 'crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30'
+
+
+def read(path):
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def write(path, text):
+    tmp = path + '.new'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+live = os.path.join(b, 'isolinux/live.cfg')
+lines = read(live).splitlines(True)
+out = []
+label = ''
+is_live = False
+for line in lines:
+    m = re.match(r'\s*label\s+(\S+)', line)
+    if m:
+        label = m.group(1)
+        is_live = False
+    if re.match(r'\s*linux\s+/live/vmlinuz', line):
+        is_live = True
+    if (
+        is_live
+        and 'failsafe' not in label
+        and re.match(r'\s*append\s+', line)
+        and 'crashkernel=' not in line
+    ):
+        line = line.rstrip('\n') + ' ' + FLAGS + '\n'
+    out.append(line)
+write(live, ''.join(out))
+
+grub = os.path.join(b, 'boot/grub/grub.cfg')
+grub_lines = read(grub).splitlines(True)
+out = []
+entry = ''
+for line in grub_lines:
+    m = re.search(r'menuentry\s+"([^"]*)"', line)
+    if m:
+        entry = m.group(1)
+    if (
+        re.match(r'\s*linux\s+', line)
+        and '/live/vmlinuz' in line
+        and 'fail' not in entry.lower()
+        and 'crashkernel=' not in line
+    ):
+        line = line.rstrip('\n') + ' ' + FLAGS + '\n'
+    out.append(line)
+write(grub, ''.join(out))
+print('I: boot entries: crashkernel flags added to the live isolinux and GRUB entries')
+PY
+	grep -q 'crashkernel=' "$bin/isolinux/live.cfg" ||
+		die "isolinux/live.cfg has no crashkernel= flag"
+	grep -q 'crashkernel=' "$bin/boot/grub/grub.cfg" ||
+		die "boot/grub/grub.cfg has no crashkernel= flag"
+
 	# Release: the d-i component is gone, so its checksum lines go with it. The
 	# .deb index did not change, so its hashes stay valid.
 	if [ -f "$bin/dists/trixie/Release" ]; then

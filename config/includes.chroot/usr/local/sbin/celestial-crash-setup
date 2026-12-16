@@ -1,0 +1,259 @@
+#!/bin/sh
+# Celestial crash screen: build the crash initrd and preload the crash kernel.
+#
+# Run at boot by celestial-crash-preload.service (and again after a resume).
+# The kernel command line reserves the crash kernel memory with crashkernel=
+# (see doc/crash-screen.md). This script packs the dedicated crash initrd into
+# /run, loads the running kernel's image and that initrd with `kexec -p`, and
+# checks that /sys/kernel/kexec_crash_loaded is 1. The initrd is deleted again
+# after the load: kexec keeps it in the reserved memory, and /run is RAM.
+#
+# The initrd carries:
+#   /init                         the crash screen renderer (static UI, C)
+#   /usr/lib/celestial/crash/logo.ppm
+#   /usr/bin/makedumpfile + the shared libraries it needs
+#   the shared libraries the renderer needs (libc, libqrencode)
+#   a small set of modules from the stock trixie kernel: btrfs/ext4, the block
+#   drivers for SATA/IDE/virtio/NVMe, evdev and USB HID for the keyboard, and
+#   the bochs/virtio/cirrus DRM drivers used only when the firmware
+#   framebuffer (efifb/vesafb) is not there.
+set -eu
+
+CONF=/etc/celestial/crash-screen.conf
+ENABLED=yes
+TIMEOUT=30
+if [ -r "$CONF" ]; then
+	# shellcheck disable=SC1090
+	. "$CONF"
+fi
+
+KVER=$(uname -r)
+MODDIR=/usr/lib/modules/$KVER
+CRASH_BIN=/usr/lib/celestial/crash/crash-screen
+LOGO=/usr/lib/celestial/crash/logo.ppm
+MAKEDUMPFILE=/usr/bin/makedumpfile
+RUNDIR=/run/celestial-crash
+
+say() { echo "celestial-crash: $*"; }
+die() {
+	echo "celestial-crash: $*" >&2
+	exit 1
+}
+
+# The modules the crash kernel needs to find the disk, save the log and read
+# the keyboard. Paths are as modules.dep names them (under $MODDIR).
+MODULES_BASE="
+# libcrc32c has a soft dependency on the crc32c crypto algorithm, which the
+# kernel cannot request_module() in the crash initrd.
+kernel/crypto/crc32c_generic.ko.xz
+kernel/arch/x86/crypto/crc32c-intel.ko.xz
+kernel/fs/btrfs/btrfs.ko.xz
+kernel/fs/ext4/ext4.ko.xz
+kernel/drivers/ata/ata_piix.ko.xz
+kernel/drivers/ata/ata_generic.ko.xz
+kernel/drivers/ata/ahci.ko.xz
+kernel/drivers/scsi/sd_mod.ko.xz
+kernel/drivers/block/virtio_blk.ko.xz
+kernel/drivers/nvme/host/nvme.ko.xz
+kernel/drivers/input/evdev.ko.xz
+kernel/drivers/hid/hid-generic.ko.xz
+kernel/drivers/hid/hid.ko.xz
+kernel/drivers/hid/usbhid/usbhid.ko.xz
+kernel/drivers/usb/core/usbcore.ko.xz
+kernel/drivers/usb/host/xhci-pci.ko.xz
+kernel/drivers/usb/host/xhci-hcd.ko.xz
+kernel/drivers/usb/host/ehci-pci.ko.xz
+kernel/drivers/usb/host/ehci-hcd.ko.xz
+kernel/drivers/usb/host/uhci-hcd.ko.xz
+kernel/drivers/usb/host/ohci-pci.ko.xz
+kernel/drivers/usb/host/ohci-hcd.ko.xz
+"
+MODULES_DRM="
+kernel/drivers/gpu/drm/tiny/bochs.ko.xz
+kernel/drivers/gpu/drm/virtio/virtio-gpu.ko.xz
+kernel/drivers/gpu/drm/tiny/cirrus.ko.xz
+"
+
+copy_libs() { # copy_libs EXE STAGE
+	exe=$1
+	stage=$2
+	ldd "$exe" 2>/dev/null | while IFS= read -r line; do
+		# ldd indents entries with a tab; the dynamic loader line has no "=>".
+		while :; do
+			case "$line" in
+			[[:space:]]*) line=${line#?} ;;
+			*) break ;;
+			esac
+		done
+		case "$line" in
+		*"=> /"*)
+			lib=${line#*=> }
+			lib=${lib%% *}
+			;;
+		/*)
+			lib=${line%% *}
+			;;
+		*)
+			continue
+			;;
+		esac
+		[ -e "$lib" ] || continue
+		case "$lib" in
+		*/ld-linux-x86-64.so.2)
+			dst=/lib64/ld-linux-x86-64.so.2
+			mode=755
+			;;
+		/lib/x86_64-linux-gnu/*)
+			dst=$lib
+			mode=644
+			;;
+		*)
+			dst=/lib/x86_64-linux-gnu/$(basename "$lib")
+			mode=644
+			;;
+		esac
+		mkdir -p "$stage$(dirname "$dst")"
+		cp -L "$lib" "$stage$dst"
+		chmod "$mode" "$stage$dst"
+	done
+}
+
+write_module_list() { # write_module_list NAME WANTED...
+	name=$1
+	shift
+	python3 - "$MODDIR/modules.dep" "$name" "$MODDIR" "$@" <<'PY'
+import os
+import shutil
+import sys
+
+depfile, name, moddir = sys.argv[1:4]
+wanted = sys.argv[4:]
+deps = {}
+with open(depfile, encoding='utf-8') as f:
+    for line in f:
+        line = line.strip()
+        if not line or ':' not in line:
+            continue
+        mod, rest = line.split(':', 1)
+        deps[mod] = rest.split()
+order = []
+seen = set()
+
+
+def add(path):
+    if path in seen:
+        return
+    seen.add(path)
+    for dep in deps.get(path, []):
+        add(dep)
+    order.append(path)
+
+
+missing = []
+for w in wanted:
+    if w not in deps:
+        missing.append(w)
+        continue
+    add(w)
+kver = os.path.basename(moddir)
+stage = os.environ['STAGE']
+with open(os.path.join(stage, name), 'w', encoding='utf-8') as out:
+    for path in order:
+        out.write('lib/modules/%s/%s\n' % (kver, path))
+        src = os.path.join(moddir, path)
+        dst = os.path.join(stage, 'lib/modules', kver, path)
+        if not os.path.exists(src):
+            sys.stderr.write('celestial-crash: missing module %s\n' % src)
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+        os.chmod(dst, 0o644)
+for m in missing:
+    sys.stderr.write('celestial-crash: module not in modules.dep: %s\n' % m)
+PY
+}
+
+build_initrd() { # build_initrd OUT
+	out=$1
+	[ -x "$CRASH_BIN" ] || die "no $CRASH_BIN (was the image built with the crash screen?)"
+	[ -x "$MAKEDUMPFILE" ] || die "no $MAKEDUMPFILE (is makedumpfile installed?)"
+	[ -f "$LOGO" ] || die "no $LOGO"
+	[ -f "$MODDIR/modules.dep" ] || die "no $MODDIR/modules.dep"
+	mkdir -p "$RUNDIR"
+	stage=$(mktemp -d "$RUNDIR/stage.XXXXXX")
+	# shellcheck disable=SC2064
+	trap "rm -rf '$stage'" EXIT INT TERM
+
+	mkdir -p "$stage/usr/lib/celestial/crash" "$stage/usr/bin" \
+		"$stage/dev" "$stage/proc" "$stage/sys" "$stage/tmp" \
+		"$stage/mnt" "$stage/lib/x86_64-linux-gnu" "$stage/lib64"
+	chmod 1777 "$stage/tmp"
+	cp "$CRASH_BIN" "$stage/init"
+	chmod 755 "$stage/init"
+	cp "$LOGO" "$stage/usr/lib/celestial/crash/logo.ppm"
+	chmod 644 "$stage/usr/lib/celestial/crash/logo.ppm"
+	cp -L "$MAKEDUMPFILE" "$stage/usr/bin/makedumpfile"
+	chmod 755 "$stage/usr/bin/makedumpfile"
+	copy_libs "$CRASH_BIN" "$stage"
+	copy_libs "$MAKEDUMPFILE" "$stage"
+
+	export STAGE=$stage
+	# shellcheck disable=SC2086
+	write_module_list modules.base $MODULES_BASE
+	# shellcheck disable=SC2086
+	write_module_list modules.drm $MODULES_DRM
+	unset STAGE
+
+	mkdir -p "$(dirname "$out")"
+	(
+		cd "$stage"
+		find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort |
+			cpio -o -H newc 2>/dev/null | gzip -1 >"$out"
+	)
+	chmod 644 "$out"
+	rm -rf "$stage"
+	trap - EXIT INT TERM
+}
+
+preload() {
+	[ "$(id -u)" = 0 ] || die "must run as root"
+	case " $(cat /proc/cmdline 2>/dev/null) " in
+	*" celestial.crashkernel=0 "*) say "disabled by celestial.crashkernel=0"; return 0 ;;
+	esac
+	[ "$ENABLED" = yes ] || { say "disabled in $CONF"; return 0; }
+	size=$(cat /sys/kernel/kexec_crash_size 2>/dev/null || echo 0)
+	[ "${size:-0}" -gt 0 ] ||
+		{ say "no crashkernel= memory reserved (kexec_crash_size=0); not preloading"; return 0; }
+	kernel=/boot/vmlinuz-$KVER
+	[ -f "$kernel" ] || die "no $kernel"
+	out=$RUNDIR/initrd.img
+	build_initrd "$out"
+	initrd_size=$(stat -c %s "$out")
+	host=$(cat /proc/sys/kernel/hostname 2>/dev/null || echo localhost)
+	cmdline="rdinit=/init console=ttyS0,115200 quiet loglevel=3 nr_cpus=1 reset_devices irqpoll panic=10 celestial.crash=1 celestial.crash_timeout=$TIMEOUT celestial.hostname=$host"
+	kexec -p -u >/dev/null 2>&1 || true
+	if ! kexec -c -p "$kernel" --initrd="$out" --command-line="$cmdline"; then
+		rm -f "$out"
+		die "kexec -p failed to load the crash kernel"
+	fi
+	loaded=$(cat /sys/kernel/kexec_crash_loaded 2>/dev/null || echo 0)
+	if [ "$loaded" != 1 ]; then
+		rm -f "$out"
+		die "kexec crash kernel not loaded (kexec_crash_loaded=$loaded)"
+	fi
+	rm -f "$out"
+	say "crash kernel preloaded: initrd $initrd_size bytes, reserved $size bytes, timeout ${TIMEOUT}s"
+}
+
+case "${1:-preload}" in
+preload) preload ;;
+build-initrd)
+	[ $# -ge 2 ] || die "usage: celestial-crash-setup build-initrd OUT"
+	mkdir -p "$RUNDIR"
+	build_initrd "$2"
+	say "built $2 ($(stat -c %s "$2") bytes)"
+	;;
+*)
+	die "usage: celestial-crash-setup [preload|build-initrd OUT]"
+	;;
+esac

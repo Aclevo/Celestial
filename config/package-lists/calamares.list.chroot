@@ -44,3 +44,11 @@ gir1.2-vte-2.91
 # grub-common is about 30 kB to download and 40 MB installed, most of it the
 # /usr/share/grub fonts and themes that the live image does not need.
 grub-common
+
+# The crash screen (kernel panic -> kexec crash kernel). kexec-tools preloads
+# the crash kernel at boot, makedumpfile extracts the crashed kernel's dmesg
+# from /proc/vmcore for the stop code and the saved log. The renderer and the
+# crash initrd are in config/includes.chroot/usr/lib/celestial/crash. See
+# doc/crash-screen.md.
+kexec-tools
+makedumpfile
