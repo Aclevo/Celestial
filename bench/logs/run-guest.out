@@ -1,0 +1,132 @@
+=== squashfs-xz ===
+{
+  "name": "squashfs-xz",
+  "guest_fs": "squashfs",
+  "mount_rc": 0,
+  "random_files": 1000,
+  "random_bytes": 5534785,
+  "random_seconds": 30.671063,
+  "random_avg_ms": 30.671063,
+  "random_errors": 0,
+  "mem_mount_used_mib": 4.12,
+  "mem_dropped_used_mib": 4.12,
+  "manifest_lines": 141055,
+  "manifest_sha256": "90ddb7e24cb3844b759aebd88e66cb7168480d450a78b2ba512ab8a25b388f99",
+  "manifest_matches_source": true,
+  "type_counts": {
+    "D": "8926",
+    "F": "92549",
+    "L": "39580"
+  },
+  "mounted_line": "/dev/vda /mnt/root squashfs ro,noatime,errors=continue 0 0",
+  "bench_end": true,
+  "seq": {
+    "seq_direct": 1,
+    "seq_bytes": 1440452608,
+    "seq_seconds": 3.108243,
+    "seq_mbps": 463.43,
+    "image_bytes": 1440452608,
+    "source_sparse": false,
+    "read_dense_copy": false,
+    "stderr": ""
+  }
+}
+=== squashfs-zstd3 ===
+{
+  "name": "squashfs-zstd3",
+  "guest_fs": "squashfs",
+  "mount_rc": 0,
+  "random_files": 1000,
+  "random_bytes": 5534785,
+  "random_seconds": 10.519421,
+  "random_avg_ms": 10.519421,
+  "random_errors": 0,
+  "mem_mount_used_mib": 4.12,
+  "mem_dropped_used_mib": 4.12,
+  "manifest_lines": 141055,
+  "manifest_sha256": "90ddb7e24cb3844b759aebd88e66cb7168480d450a78b2ba512ab8a25b388f99",
+  "manifest_matches_source": true,
+  "type_counts": {
+    "D": "8926",
+    "F": "92549",
+    "L": "39580"
+  },
+  "mounted_line": "/dev/vda /mnt/root squashfs ro,noatime,errors=continue 0 0",
+  "bench_end": true,
+  "seq": {
+    "seq_direct": 1,
+    "seq_bytes": 1748881408,
+    "seq_seconds": 3.724343,
+    "seq_mbps": 469.581,
+    "image_bytes": 1748881408,
+    "source_sparse": false,
+    "read_dense_copy": false,
+    "stderr": ""
+  }
+}
+=== erofs-zstd3 ===
+{
+  "name": "erofs-zstd3",
+  "guest_fs": "erofs",
+  "mount_rc": 0,
+  "random_files": 1000,
+  "random_bytes": 5534785,
+  "random_seconds": 0.451069,
+  "random_avg_ms": 0.451069,
+  "random_errors": 0,
+  "mem_mount_used_mib": 0.5,
+  "mem_dropped_used_mib": 0.5,
+  "manifest_lines": 141055,
+  "manifest_sha256": "90ddb7e24cb3844b759aebd88e66cb7168480d450a78b2ba512ab8a25b388f99",
+  "manifest_matches_source": true,
+  "type_counts": {
+    "D": "8926",
+    "F": "92549",
+    "L": "39580"
+  },
+  "mounted_line": "/dev/vda /mnt/root erofs ro,noatime,user_xattr,acl,cache_strategy=readaround 0 0",
+  "bench_end": true,
+  "seq": {
+    "seq_direct": 1,
+    "seq_bytes": 2095349760,
+    "seq_seconds": 4.521815,
+    "seq_mbps": 463.387,
+    "image_bytes": 2095349760,
+    "source_sparse": false,
+    "read_dense_copy": false,
+    "stderr": ""
+  }
+}
+=== btrfs-zstd3 ===
+{
+  "name": "btrfs-zstd3",
+  "guest_fs": "btrfs",
+  "mount_rc": 0,
+  "random_files": 1000,
+  "random_bytes": 5534785,
+  "random_seconds": 1.585338,
+  "random_avg_ms": 1.585338,
+  "random_errors": 0,
+  "mem_mount_used_mib": 0.03,
+  "mem_dropped_used_mib": 0.03,
+  "manifest_lines": 141055,
+  "manifest_sha256": "90ddb7e24cb3844b759aebd88e66cb7168480d450a78b2ba512ab8a25b388f99",
+  "manifest_matches_source": true,
+  "type_counts": {
+    "D": "8926",
+    "F": "92549",
+    "L": "39580"
+  },
+  "mounted_line": "/dev/vda /mnt/root btrfs ro,noatime,discard=async,space_cache=v2,subvolid=256,subvol=/rootfs 0 0",
+  "bench_end": true,
+  "seq": {
+    "seq_direct": 1,
+    "seq_bytes": 3402629120,
+    "seq_seconds": 7.312945,
+    "seq_mbps": 465.288,
+    "image_bytes": 3402629120,
+    "source_sparse": true,
+    "read_dense_copy": true,
+    "stderr": ""
+  }
+}

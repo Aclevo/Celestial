@@ -1,0 +1,151 @@
+2026-12-14T21:21:23-05:00 === pack-all start ===
+find: ‘/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atjobs’: Permission denied
+find: ‘/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atspool’: Permission denied
+du: cannot read directory '/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atjobs': Permission denied
+du: cannot read directory '/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atspool': Permission denied
+2026-12-14T21:21:24-05:00 source tree: /var/tmp/celestial-bench/stage/rootfs  paths=141054  du=4248044870
+2026-12-14T21:21:24-05:00 start pack-squashfs-zstd3
+2026-12-14T21:21:54-05:00 === pack-all start ===
+find: ‘/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atjobs’: Permission denied
+find: ‘/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atspool’: Permission denied
+du: cannot read directory '/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atjobs': Permission denied
+du: cannot read directory '/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atspool': Permission denied
+2026-12-14T21:21:55-05:00 source tree: /var/tmp/celestial-bench/stage/rootfs  paths=141054  du=4248044870
+2026-12-14T21:21:55-05:00 start pack-squashfs-zstd3
+{
+  "name": "pack-squashfs-zstd3",
+  "command": [
+    "podman",
+    "unshare",
+    "mksquashfs",
+    "/var/tmp/celestial-bench/stage/rootfs",
+    "/var/tmp/celestial-bench/images/filesystem.squashfs.zstd3",
+    "-comp",
+    "zstd",
+    "-Xcompression-level",
+    "3",
+    "-b",
+    "1M",
+    "-processors",
+    "4",
+    "-no-duplicates",
+    "-wildcards",
+    "-ef",
+    "/home/ob/Projects/Celestial-bench/config/rootfs/excludes",
+    "-noappend",
+    "-no-progress"
+  ],
+  "exit": 0,
+  "wall_seconds": 34.618,
+  "cpu_busy_all_seconds": 132.72,
+  "avg_cores_busy_all": 3.834,
+  "child_user_seconds": 100.953,
+  "child_sys_seconds": 9.582,
+  "child_cpu_seconds": 110.535,
+  "start_epoch": 1797301315.6096067,
+  "end_epoch": 1797301350.2280428
+}
+2026-12-14T21:22:30-05:00 end pack-squashfs-zstd3 rc=0
+2026-12-14T21:22:30-05:00 squashfs-zstd3 size=1748881408
+2026-12-14T21:22:30-05:00 start pack-erofs-zstd3
+{
+  "name": "pack-erofs-zstd3",
+  "command": [
+    "podman",
+    "unshare",
+    "mkfs.erofs",
+    "-z",
+    "zstd,level=3",
+    "--workers=4",
+    "--preserve-mtime",
+    "-L",
+    "Celestial-5.0.0",
+    "/var/tmp/celestial-bench/images/filesystem.erofs",
+    "/var/tmp/celestial-bench/stage/rootfs"
+  ],
+  "exit": 0,
+  "wall_seconds": 143.719,
+  "cpu_busy_all_seconds": 551.5,
+  "avg_cores_busy_all": 3.837,
+  "child_user_seconds": 499.992,
+  "child_sys_seconds": 13.9,
+  "child_cpu_seconds": 513.891,
+  "start_epoch": 1797301350.486715,
+  "end_epoch": 1797301494.2058904
+}
+2026-12-14T21:24:54-05:00 end pack-erofs-zstd3 rc=0
+2026-12-14T21:24:54-05:00 erofs-zstd3 size=2095349760
+2026-12-14T21:24:54-05:00 pre-creating btrfs image file
+2026-12-14T21:24:54-05:00 start pack-btrfs-zstd3
+{
+  "name": "pack-btrfs-zstd3",
+  "command": [
+    "podman",
+    "unshare",
+    "mkfs.btrfs",
+    "-f",
+    "-r",
+    "/var/tmp/celestial-bench/stage",
+    "--subvol",
+    "default:rootfs",
+    "--compress",
+    "zstd:3",
+    "--shrink",
+    "-L",
+    "Celestial-5.0.0",
+    "/var/tmp/celestial-bench/images/filesystem.btrfs"
+  ],
+  "exit": 0,
+  "wall_seconds": 69.006,
+  "cpu_busy_all_seconds": 67.81,
+  "avg_cores_busy_all": 0.983,
+  "child_user_seconds": 40.701,
+  "child_sys_seconds": 10.192,
+  "child_cpu_seconds": 50.893,
+  "start_epoch": 1797301494.5176523,
+  "end_epoch": 1797301563.5234735
+}
+2026-12-14T21:26:03-05:00 end pack-btrfs-zstd3 rc=0
+2026-12-14T21:26:03-05:00 btrfs-zstd3 size=3402629120
+2026-12-14T21:26:03-05:00 start pack-squashfs-xz
+{
+  "name": "pack-squashfs-xz",
+  "command": [
+    "podman",
+    "unshare",
+    "mksquashfs",
+    "/var/tmp/celestial-bench/stage/rootfs",
+    "/var/tmp/celestial-bench/images/filesystem.squashfs.xz",
+    "-comp",
+    "xz",
+    "-b",
+    "1M",
+    "-Xbcj",
+    "x86",
+    "-processors",
+    "4",
+    "-no-duplicates",
+    "-wildcards",
+    "-ef",
+    "/home/ob/Projects/Celestial-bench/config/rootfs/excludes",
+    "-noappend",
+    "-no-progress"
+  ],
+  "exit": 0,
+  "wall_seconds": 1199.505,
+  "cpu_busy_all_seconds": 4791.45,
+  "avg_cores_busy_all": 3.995,
+  "child_user_seconds": 4555.813,
+  "child_sys_seconds": 31.991,
+  "child_cpu_seconds": 4587.804,
+  "start_epoch": 1797301563.7489433,
+  "end_epoch": 1797302763.253729
+}
+2026-12-14T21:46:03-05:00 end pack-squashfs-xz rc=0
+2026-12-14T21:46:03-05:00 squashfs-xz size=1440452608
+2026-12-14T21:46:03-05:00 === pack-all done ===
+total 7372164
+-rw-r--r-- 1 ob ob 3402629120 Dec 14 21:26 filesystem.btrfs
+-rw-r--r-- 1 ob ob 2095349760 Dec 14 21:24 filesystem.erofs
+-rw-r--r-- 1 ob ob 1440452608 Dec 14 21:46 filesystem.squashfs.xz
+-rw-r--r-- 1 ob ob 1748881408 Dec 14 21:22 filesystem.squashfs.zstd3

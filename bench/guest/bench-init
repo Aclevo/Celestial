@@ -1,0 +1,85 @@
+#!/bin/busybox sh
+# Minimal init for the format read tests. Runs from the Celestial initrd with
+# rdinit=/bench-init. The image is attached as /dev/vda (read-only virtio).
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+/bin/busybox mkdir -p /proc /sys /dev /tmp /mnt/root
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sys /sys
+/bin/busybox mount -t devtmpfs dev /dev
+/bin/busybox mount -t tmpfs tmpfs /tmp
+
+BENCHFS=unknown
+for x in $(cat /proc/cmdline); do
+    case "$x" in
+        benchfs=*) BENCHFS=${x#benchfs=} ;;
+    esac
+done
+
+echo "BENCH_INIT fs=$BENCHFS"
+# Load block and filesystem modules. virtio_pci is built into the Celestial kernel.
+/sbin/modprobe virtio_blk 2>/dev/null || echo "modprobe virtio_blk failed"
+/sbin/modprobe squashfs 2>/dev/null || echo "modprobe squashfs failed"
+/sbin/modprobe btrfs 2>/dev/null || echo "modprobe btrfs failed"
+/sbin/modprobe libcrc32c 2>/dev/null || true
+/sbin/insmod /benchmods/erofs.ko 2>/dev/null || echo "insmod erofs failed"
+
+# Wait for /dev/vda.
+i=0
+while [ ! -b /dev/vda ] && [ $i -lt 50 ]; do
+    /bin/busybox sleep 0.1
+    i=$((i + 1))
+done
+[ -b /dev/vda ] || { echo "NO_VDA"; /bin/busybox poweroff -f; }
+
+/bin/busybox sync
+echo 3 > /proc/sys/vm/drop_caches
+echo "=== MEMINFO_BASELINE ==="
+cat /proc/meminfo
+
+case "$BENCHFS" in
+    squashfs)
+        /bin/busybox mount -t squashfs -o ro,noatime /dev/vda /mnt/root
+        ;;
+    erofs)
+        /bin/busybox mount -t erofs -o ro,noatime /dev/vda /mnt/root
+        ;;
+    btrfs)
+        /bin/busybox mount -t btrfs -o ro,noatime,subvol=rootfs /dev/vda /mnt/root
+        ;;
+    *)
+        echo "BAD_FS $BENCHFS"
+        /bin/busybox poweroff -f
+        ;;
+esac
+MNT_RC=$?
+echo "MOUNT_RC=$MNT_RC"
+if [ $MNT_RC -ne 0 ]; then
+    echo "=== DMESG ==="
+    /bin/busybox dmesg | /bin/busybox tail -30
+    /bin/busybox poweroff -f
+fi
+/bin/busybox ls /mnt/root >/dev/null
+echo "=== MEMINFO_MOUNTED ==="
+cat /proc/meminfo
+
+/bin/busybox sync
+echo 3 > /proc/sys/vm/drop_caches
+echo "=== MEMINFO_MOUNTED_DROPPED ==="
+cat /proc/meminfo
+
+echo "=== RANDOM_READ ==="
+/bench-reader /mnt/root /bench/random-files.txt
+
+echo "=== MANIFEST ==="
+/bench-manifest /mnt/root | /bin/busybox sort > /tmp/manifest.tsv
+/bin/busybox wc -l < /tmp/manifest.tsv
+/bin/busybox sha256sum /tmp/manifest.tsv
+/bin/busybox awk -F'\t' '{c[$1]++} END {for (k in c) print "TYPE_COUNT", k, c[k]}' /tmp/manifest.tsv | /bin/busybox sort
+
+echo "=== MOUNT ==="
+/bin/busybox grep ' /mnt/root ' /proc/mounts
+/bin/busybox umount /mnt/root
+echo "BENCH_END"
+/bin/busybox poweroff -f

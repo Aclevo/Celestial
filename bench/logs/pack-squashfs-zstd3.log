@@ -1,0 +1,44 @@
+COMMAND: ['podman', 'unshare', 'mksquashfs', '/var/tmp/celestial-bench/stage/rootfs', '/var/tmp/celestial-bench/images/filesystem.squashfs.zstd3', '-comp', 'zstd', '-Xcompression-level', '3', '-b', '1M', '-processors', '4', '-no-duplicates', '-wildcards', '-ef', '/home/ob/Projects/Celestial-bench/config/rootfs/excludes', '-noappend', '-no-progress']
+START: 2026-12-14T21:21:24.531674
+Parallel mksquashfs: Using 4 processors
+Creating 4.0 filesystem on /var/tmp/celestial-bench/images/filesystem.squashfs.zstd3, block size 1048576.
+COMMAND: ['podman', 'unshare', 'mksquashfs', '/var/tmp/celestial-bench/stage/rootfs', '/var/tmp/celestial-bench/images/filesystem.squashfs.zstd3', '-comp', 'zstd', '-Xcompression-level', '3', '-b', '1M', '-processors', '4', '-no-duplicates', '-wildcards', '-ef', '/home/ob/Projects/Celestial-bench/config/rootfs/excludes', '-noappend', '-no-progress']
+START: 2026-12-14T21:21:55.609654
+Parallel mksquashfs: Using 4 processors
+Creating 4.0 filesystem on /var/tmp/celestial-bench/images/filesystem.squashfs.zstd3, block size 1048576.
+
+Exportable Squashfs 4.0 filesystem, zstd compressed, data block size 1048576
+	compressed data, compressed metadata, compressed fragments,
+	compressed xattrs, compressed ids
+	duplicates are not removed
+Filesystem size 1707888.49 Kbytes (1667.86 Mbytes)
+	41.08% of uncompressed filesystem size (4157455.66 Kbytes)
+Inode table size 1298759 bytes (1268.32 Kbytes)
+	25.95% of uncompressed inode table size (5004798 bytes)
+Directory table size 1495242 bytes (1460.20 Kbytes)
+	38.02% of uncompressed directory table size (3933099 bytes)
+No duplicate files removed
+Number of inodes 136674
+Number of files 88168
+Number of fragments 1871
+Number of symbolic links 39580
+Number of device nodes 0
+Number of fifo nodes 0
+Number of socket nodes 0
+Number of directories 8926
+Number of hard-links 4381
+Number of ids (unique uids + gids) 8
+Number of uids 3
+	root (0)
+	bin (1)
+	unknown (6)
+Number of gids 7
+	root (0)
+	bin (1)
+	unknown (42)
+	empower (997)
+	unknown (106)
+	kmem (991)
+	mail (12)
+EXIT: 0
+END: 2026-12-14T21:22:30.227912

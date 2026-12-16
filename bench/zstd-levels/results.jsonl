@@ -1,0 +1,7 @@
+{"level": 3, "name": "pack-squashfs-zstd3", "exit": 0, "image_bytes": 1748881408, "load_before_1_5_15": [0.42, 0.52, 1.15], "load_after_1_5_15": [4.61, 1.65, 1.51], "time": "2026-12-14T22:17:53"}
+{"level": 6, "name": "pack-squashfs-zstd6", "exit": 0, "image_bytes": 1684553728, "load_before_1_5_15": [4.61, 1.65, 1.51], "load_after_1_5_15": [6.95, 2.67, 1.86], "time": "2026-12-14T22:18:42"}
+{"level": 9, "name": "pack-squashfs-zstd9", "exit": 0, "image_bytes": 1672298496, "load_before_1_5_15": [6.95, 2.67, 1.86], "load_after_1_5_15": [7.36, 3.59, 2.23], "time": "2026-12-14T22:19:45"}
+{"level": 12, "name": "pack-squashfs-zstd12", "exit": 0, "image_bytes": 1667305472, "load_before_1_5_15": [7.36, 3.59, 2.23], "load_after_1_5_15": [10.73, 6.28, 3.43], "time": "2026-12-14T22:22:09"}
+{"level": 15, "name": "pack-squashfs-zstd15", "exit": 0, "image_bytes": 1661779968, "load_before_1_5_15": [10.73, 6.28, 3.43], "load_after_1_5_15": [7.76, 7.15, 4.41], "time": "2026-12-14T22:26:04"}
+{"level": 19, "name": "pack-squashfs-zstd19", "exit": 0, "image_bytes": 1557827584, "load_before_1_5_15": [7.76, 7.15, 4.41], "load_after_1_5_15": [5.95, 7.33, 6.22], "time": "2026-12-14T22:39:44"}
+{"level": 22, "name": "pack-squashfs-zstd22", "exit": 0, "image_bytes": 1557598208, "load_before_1_5_15": [5.95, 7.33, 6.22], "load_after_1_5_15": [9.13, 8.7, 7.41], "time": "2026-12-14T22:56:14"}

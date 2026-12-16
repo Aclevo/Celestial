@@ -1,0 +1,6 @@
+/var/tmp/celestial-bench/guest/bench-reader:   ELF 64-bit LSB executable, x86-64, version 1 (GNU/Linux), statically linked, BuildID[sha1]=cef7a2aea7325b620460a8e9caa7c05ef7deeb73, for GNU/Linux 4.4.0, not stripped
+/var/tmp/celestial-bench/guest/bench-manifest: ELF 64-bit LSB executable, x86-64, version 1 (GNU/Linux), statically linked, BuildID[sha1]=f4c2c9458e312c66ba8599f8b37d927f19702d3a, for GNU/Linux 4.4.0, not stripped
+{"seed": 20261215, "count": 1000, "total_bytes": 5534785, "min_size": 4, "max_size": 63928, "candidate_count": 86668}
+-rw-r--r-- 1 ob ob 93584984 Dec 14 21:19 /var/tmp/celestial-bench/bench-initrd.img
+-rw-r--r-- 1 ob ob  2184704 Dec 14 21:19 /var/tmp/celestial-bench/guest/extra.cpio
+guest build complete

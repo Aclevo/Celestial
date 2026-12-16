@@ -1,0 +1,14 @@
+2026-12-14T22:19:56-05:00 7.41 3.72 2.29 9/564 427862 top= 337 mksquashfs;50.0 ps; 8.3 freebuff; 3.9 bun; 3.3 kworker/u16:9-btrfs-endio;
+2026-12-14T22:20:06-05:00 6.88 3.73 2.31 14/563 427890 top= 353 mksquashfs; 8.3 freebuff; 3.8 bun; 3.1 kworker/u16:9-btrfs-endio; 1.4 kworker/u16:2-btrfs-endio;
+2026-12-14T22:20:16-05:00 7.15 3.89 2.37 7/568 428128 top= 342 mksquashfs;23.2 bsdtar; 8.3 freebuff; 3.8 bun; 3.2 kworker/u16:9-btrfs-endio;
+2026-12-14T22:20:26-05:00 7.49 4.07 2.45 10/575 428157 top= 335 mksquashfs; 117 unsquashfs; 8.3 freebuff; 3.7 bun; 3.4 kworker/u16:9-btrfs-endio;
+2026-12-14T22:20:36-05:00 8.19 4.33 2.55 9/577 428181 top= 300 mksquashfs; 140 unsquashfs; 8.3 freebuff; 6.0 kworker/u16:10-btrfs-endio; 3.7 kworker/u16:9-btrfs-endio-write;
+2026-12-14T22:20:46-05:00 8.63 4.55 2.65 10/576 428200 top= 279 mksquashfs; 150 unsquashfs; 8.3 freebuff; 4.7 kworker/u16:10-btrfs-endio; 3.6 kworker/u16:9-btrfs-endio-write;
+2026-12-14T22:20:56-05:00 9.15 4.80 2.75 9/582 428220 top= 261 mksquashfs; 144 unsquashfs;50.0 ps; 8.3 freebuff; 7.8 kworker/u16:12-btrfs-endio-write;
+2026-12-14T22:21:06-05:00 9.44 5.00 2.83 11/582 428234 top= 247 mksquashfs; 147 unsquashfs; 8.3 freebuff; 5.2 kworker/u16:11-btrfs-endio-write; 4.8 kworker/u16:10-btrfs-endio;
+2026-12-14T22:21:17-05:00 10.52 5.38 2.98 12/582 428247 top= 236 mksquashfs; 146 unsquashfs; 8.3 freebuff; 5.6 kworker/u16:11-btrfs-endio-write; 5.1 kworker/u16:10-btrfs-endio;
+2026-12-14T22:21:27-05:00 10.21 5.49 3.04 9/582 428263 top= 229 mksquashfs; 143 unsquashfs;20.0 ps; 8.3 freebuff; 5.8 kworker/u16:11-btrfs-endio-write;
+2026-12-14T22:21:37-05:00 9.79 5.55 3.09 13/583 428277 top= 229 mksquashfs; 136 unsquashfs;25.0 ps; 8.3 freebuff; 5.2 kworker/u16:11-btrfs-endio-write;
+2026-12-14T22:21:47-05:00 10.17 5.77 3.19 9/583 428292 top= 226 mksquashfs; 134 unsquashfs; 8.3 freebuff; 5.6 kworker/u16:11-btrfs-endio; 5.1 kworker/u16:10-btrfs-endio-write;
+2026-12-14T22:21:57-05:00 10.97 6.09 3.32 15/588 428567 top= 232 mksquashfs;25.0 ps;18.0 http; 8.3 freebuff; 8.2 podman;
+2026-12-14T22:22:07-05:00 11.14 6.28 3.41 7/588 428595 top= 234 mksquashfs;71.9 store;11.8 http; 8.3 freebuff; 4.8 kworker/u16:11-btrfs-endio-write;

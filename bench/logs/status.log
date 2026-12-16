@@ -1,0 +1,19 @@
+2026-12-14T21:21:23-05:00 === pack-all start ===
+2026-12-14T21:21:24-05:00 source tree: /var/tmp/celestial-bench/stage/rootfs  paths=141054  du=4248044870
+2026-12-14T21:21:24-05:00 start pack-squashfs-zstd3
+2026-12-14T21:21:54-05:00 === pack-all start ===
+2026-12-14T21:21:55-05:00 source tree: /var/tmp/celestial-bench/stage/rootfs  paths=141054  du=4248044870
+2026-12-14T21:21:55-05:00 start pack-squashfs-zstd3
+2026-12-14T21:22:30-05:00 end pack-squashfs-zstd3 rc=0
+2026-12-14T21:22:30-05:00 squashfs-zstd3 size=1748881408
+2026-12-14T21:22:30-05:00 start pack-erofs-zstd3
+2026-12-14T21:24:54-05:00 end pack-erofs-zstd3 rc=0
+2026-12-14T21:24:54-05:00 erofs-zstd3 size=2095349760
+2026-12-14T21:24:54-05:00 pre-creating btrfs image file
+2026-12-14T21:24:54-05:00 start pack-btrfs-zstd3
+2026-12-14T21:26:03-05:00 end pack-btrfs-zstd3 rc=0
+2026-12-14T21:26:03-05:00 btrfs-zstd3 size=3402629120
+2026-12-14T21:26:03-05:00 start pack-squashfs-xz
+2026-12-14T21:46:03-05:00 end pack-squashfs-xz rc=0
+2026-12-14T21:46:03-05:00 squashfs-xz size=1440452608
+2026-12-14T21:46:03-05:00 === pack-all done ===

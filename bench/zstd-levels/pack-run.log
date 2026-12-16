@@ -1,0 +1,15 @@
+2026-12-14T22:17:14-05:00 pack-squashfs-zstd3 START load=0.42 0.52 1.15 3/523 427294 top=86.5 sha256sum; 8.3 freebuff; 5.1 bun; 1.1 freebuff;
+2026-12-14T22:17:53-05:00 pack-squashfs-zstd3 END rc=0 size=1748881408 load=4.61 1.65 1.51 2/524 427383 top= 100 ps; 8.3 freebuff; 5.0 kworker/u16:2-btrfs-endio; 4.6 bun;
+2026-12-14T22:17:53-05:00 pack-squashfs-zstd6 START load=4.61 1.65 1.51 2/524 427395 top= 100 ps; 8.3 freebuff; 5.0 kworker/u16:2-btrfs-endio; 4.5 bun;
+2026-12-14T22:18:42-05:00 pack-squashfs-zstd6 END rc=0 size=1684553728 load=6.95 2.67 1.86 2/531 427616 top= 8.3 freebuff; 4.3 bun; 3.2 kworker/u16:9-btrfs-endio; 2.8 kworker/u16:2-btrfs-endio;
+2026-12-14T22:18:42-05:00 pack-squashfs-zstd9 START load=6.95 2.67 1.86 2/531 427628 top= 8.3 freebuff; 4.3 bun; 3.1 kworker/u16:9-btrfs-endio; 2.8 kworker/u16:2-btrfs-endio;
+2026-12-14T22:19:45-05:00 pack-squashfs-zstd9 END rc=0 size=1672298496 load=7.36 3.59 2.23 2/528 427781 top= 8.3 freebuff; 3.9 bun; 3.4 kworker/u16:9-btrfs-endio-meta; 1.6 kworker/u16:2-btrfs-endio;
+2026-12-14T22:19:46-05:00 pack-squashfs-zstd12 START load=7.36 3.59 2.23 2/528 427793 top= 100 ps; 8.3 freebuff; 3.9 bun; 3.4 kworker/u16:9-btrfs-endio;
+2026-12-14T22:22:09-05:00 pack-squashfs-zstd12 END rc=0 size=1667305472 load=10.73 6.28 3.43 3/560 428602 top=74.1 store;10.2 http; 8.3 freebuff; 4.7 kworker/u16:11-btrfs-endio-write;
+2026-12-14T22:22:09-05:00 pack-squashfs-zstd15 START load=10.73 6.28 3.43 3/560 428615 top=74.3 store;10.1 http; 8.3 freebuff; 4.7 kworker/u16:11-btrfs-endio-write;
+2026-12-14T22:26:04-05:00 pack-squashfs-zstd15 END rc=0 size=1661779968 load=7.76 7.15 4.41 4/558 430357 top=93.1 apt-get; 8.3 freebuff; 3.0 kworker/u16:9-btrfs-endio-write; 2.8 kworker/u16:10-btrfs-endio-meta;
+2026-12-14T22:26:04-05:00 pack-squashfs-zstd19 START load=7.76 7.15 4.41 3/558 430369 top=93.9 apt-get; 8.3 freebuff; 3.0 kworker/u16:9-btrfs-endio-write; 2.8 kworker/u16:10-btrfs-endio-meta;
+2026-12-14T22:39:44-05:00 pack-squashfs-zstd19 END rc=0 size=1557827584 load=5.95 7.33 6.22 2/563 446184 top=92.8 apt-extracttemp;67.8 apt-get;38.4 dpkg-preconfigu; 8.2 freebuff;
+2026-12-14T22:39:44-05:00 pack-squashfs-zstd22 START load=5.95 7.33 6.22 3/563 446196 top=95.4 apt-extracttemp;66.4 apt-get;29.4 dpkg-preconfigu; 8.2 freebuff;
+2026-12-14T22:56:14-05:00 pack-squashfs-zstd22 END rc=0 size=1557598208 load=9.13 8.70 7.41 3/545 453272 top=52.0 python3;42.4 qemu-system-x86; 8.2 freebuff; 1.7 bun;
+2026-12-14T22:56:14-05:00 === pack-levels done ===
