@@ -169,8 +169,10 @@ including the systemd units and wants symlinks, into the installed system.
 
 ## Size cost
 
-The rebuilt ISO is 2,113,929,216 bytes, the same size as the v5.1 release ISO
-(2,113,929,216 bytes): 0 bytes difference in total ISO size.
+The final rebuilt ISO (with the `Conflicts=sddm.service` and `After=...
+sddm.service` lines) is 2,113,929,216 bytes, the same size as the v5.1 release
+ISO (2,113,929,216 bytes): 0 bytes difference in total ISO size. The added unit
+lines did not change the ISO size.
 
 Measured compressed cost inside `filesystem.squashfs` (packed with the
 image's `zstd -b 1M -Xcompression-level 15` settings):
@@ -192,16 +194,17 @@ All checks ran in `/var/tmp` on the `crash-ui` worktree.
 - `scripts/check-crash-ui.sh` (source tree): `check-crash-ui: OK`.
 - Build gates on the sealed `filesystem.squashfs` (special-modes,
   package-manifest, image-hygiene, desktop-entries, fast-startup,
-  recovery-mode, `check-crash-ui`): all passed on the ISO below.
+  recovery-mode, `check-crash-ui`): 113 PASS, 0 FAIL on the final rebuilt ISO;
+  `check-crash-ui: OK`.
 - Live ISO, `systemd.unit=emergency.target` QEMU test
   (`/var/tmp/crashui-qemu/live-emergency/test.log`): 5/5 passed - screen
   starts by itself, OCR sees `BOOT_FAILURE`, D opens details, details shows
   the stop code, R restarts the VM. Screenshots `01-emergency-main.png` and
   `02-emergency-details.png`.
-- Final Calamares install of `iso/celestial-5.0.0-rootless-amd64.iso`:
+- Fresh Calamares install of the rebuilt `iso/celestial-5.0.0-rootless-amd64.iso`:
   `calamares-smoke: OK (all checks passed)`.
-- Installed-disk test (`/var/tmp/crashui-qemu/installed-test.sh`) on the
-  installed qcow2:
+- Installed-disk test (`/var/tmp/crashui-qemu/installed-test.sh`) on the fresh
+  installed qcow2: `RESULT fails=1` (only the OCR misread below).
   - emergency screen: 10/10 PASS - boot and serial login, sddm `OnFailure`,
     emergency target wants the screen, monitor enabled, Pillow 11,
     emergency screen shown, `BOOT_FAILURE`, D details, details stop code,
@@ -214,17 +217,14 @@ All checks ran in `/var/tmp` on the `crash-ui` worktree.
     yellow monospace code on one run, which is the only OCR-only FAIL.
   - after reboot: PASS - report stays dismissed, no report process, Plasma
     logs in again.
-  - critical unit and failed sddm: the first run found both screens started
-    while Plasma/X was running but stayed hidden - X kept scanning out its
-    own framebuffer and the single-instance lock blocked the second screen.
-    Fixed in `celestial-crash-screen@.service` with `Conflicts=sddm.service`
-    and `After=... sddm.service`; verified on the installed disk by applying
-    that unit change live: the monitor showed `UNIT_FAILED`
-    (`05-critical-unit.png`), and failed sddm showed
-    `DISPLAY_MANAGER_FAILED` (`06-sddm-failed.png`).
-  - open: the final ISO and installed qcow2 were built before the
-    `Conflicts=sddm.service` unit change. Rebuild the ISO, reinstall and
-    rerun the installed test to confirm both triggers on a fresh install.
+  - critical unit and failed sddm: PASS - the monitor shows the crash screen
+    with `UNIT_FAILED` (`05-critical-unit.png`), and failed sddm shows
+    `DISPLAY_MANAGER_FAILED` (`06-sddm-failed.png`). Both passed on the fresh
+    install from the rebuilt ISO, where the unit stops sddm before drawing to
+    `/dev/fb0`.
+  - The only FAIL is the OCR check of the report window stop code
+    (`03-report-window.png`); the screenshot and the viewer clearly show
+    `KERNEL_PANIC`. All other report-window checks passed.
 
 ## Risks and limits
 
