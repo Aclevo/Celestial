@@ -1,0 +1,27 @@
+[Unit]
+Description=Celestial Recovery
+# The recovery screen boots from the same live image as the desktop. Only the
+# boot entry "Celestial Recovery" puts this flag on the kernel command line, and
+# only that entry starts this service (see the sddm drop-in, which switches the
+# display manager off for the same flag).
+ConditionKernelCommandLine=celestial.recovery=1
+# Wait for plymouth to release the console and for user sessions, then take
+# tty1 before a getty does.
+After=plymouth-quit-wait.service systemd-user-sessions.service local-fs.target
+Conflicts=getty@tty1.service
+Before=celestial-default-session.service
+
+[Service]
+Type=simple
+# Root: every task on this screen needs it, and no polkit agent runs here.
+Environment=HOME=/root
+Environment=TERM=linux
+# One X server and one client. There is no window manager: the screen is a
+# single window that sets its own size, so no session manager is needed.
+ExecStart=/usr/bin/xinit /usr/local/bin/celestial-recovery -- :0 vt1 -nolisten tcp
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

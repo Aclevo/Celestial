@@ -26,6 +26,15 @@ label installcalamares
 	initrd @INITRD@
 	append @APPEND_LIVE@ celestial.installer=1
 
+# The recovery screen: the same live image with celestial.recovery=1. That flag
+# starts celestial-recovery.service instead of the display manager, so the ISO
+# needs no second image. The hotkey is R.
+label recovery
+	menu label ^Celestial Recovery
+	linux @LINUX@
+	initrd @INITRD@
+	append @APPEND_LIVE@ celestial.recovery=1
+
 menu begin advanced
 	menu title Advanced options
 	include stdmenu.cfg

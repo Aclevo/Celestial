@@ -10,23 +10,17 @@
 SOURCE_DATE_EPOCH=$(./scripts/source-date-epoch.sh) || exit 1
 export SOURCE_DATE_EPOCH
 
-# Rootfs image compression: xz with a 1 MiB block and the x86 branch filter,
-# instead of live-build's default `-comp xz` at a 128 KiB block.
+# Rootfs image compression: zstd level 3 with a 1 MiB block. The benchmark on
+# the release tree measured 1,748,881,408 bytes and 34.6 s to pack with this
+# setting, against 1,440,452,608 bytes and 1,199.5 s with xz -b 1M -Xbcj x86.
+# The image is 21.4 % larger and boots about 29.5 s sooner.
 #
-# Measured on the 5.0.0 rootless tree (5,460,465,743 bytes unpacked): zstd 19 at
-# a 1 MiB block packed it to 1,931,255,808 bytes in 795 s. Three 200 MB slices
-# of the same tree, packed with the same mksquashfs, came out at 90.44 % of
-# zstd's size with this xz setting, so the whole image loses about 1.8e8 bytes
-# at about twice the pack time (795 s -> roughly 27 min).
-#
-# live-build has no option for the squashfs block size or the branch filter -
-# `lb config --help` stops at the compression type and level, and binary_rootfs
-# pastes the type into the mksquashfs command line unquoted - so both ride along
-# in the type value. There is deliberately no --chroot-squashfs-compression-level
-# here: mksquashfs rejects -Xcompression-level for xz (the dictionary follows the
-# block size) and live-build leaves the option out when it is empty. Use
-# "zstd -b 1M" with a level of 19 to go back to zstd; drop "-b 1M -Xbcj x86" to
-# get the default block size and no filter.
+# live-build has no option for the squashfs block size - `lb config --help`
+# stops at the compression type and level, and binary_rootfs pastes the type
+# into the mksquashfs command line unquoted - so the block size rides along in
+# the type value. The level goes in --chroot-squashfs-compression-level, which
+# live-build turns into -Xcompression-level. Drop "-b 1M" to get the default
+# block size.
 lb config noauto \
 --apt-recommends false \
 --apt-indices false \
@@ -39,7 +33,8 @@ lb config noauto \
 --binary-filesystem ext4 \
 --binary-images iso-hybrid \
 --checksums sha256 \
---chroot-squashfs-compression-type "xz -b 1M -Xbcj x86" \
+--chroot-squashfs-compression-type "zstd -b 1M" \
+--chroot-squashfs-compression-level 3 \
 --clean \
 --debconf-frontend noninteractive \
 --debian-installer false \

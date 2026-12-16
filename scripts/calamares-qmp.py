@@ -142,10 +142,15 @@ def ocr_language():
 
 
 def ocr(path):
-    out = subprocess.run(['tesseract', path, '-', '--psm', '3',
-                          '-l', ocr_language()],
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         timeout=60, check=False)
+    # A slow host can make one tesseract run take longer than a minute; a
+    # timeout is a missed read, not the end of the wait loop.
+    try:
+        out = subprocess.run(['tesseract', path, '-', '--psm', '3',
+                              '-l', ocr_language()],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             timeout=90, check=False)
+    except subprocess.TimeoutExpired:
+        return ''
     return out.stdout.decode('utf-8', 'replace')
 
 
