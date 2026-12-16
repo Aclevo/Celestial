@@ -1,0 +1,1038 @@
+#!/usr/bin/python3
+"""Celestial crash screen: a full-screen Celestial look when Celestial fails.
+
+It draws directly to the kernel framebuffer (/dev/fb0) on a free VT, so it
+works in emergency.target and with no desktop or X server. When a display is
+available (manual run from Plasma) or DRM has no fbdev, the same picture is
+shown in a full-screen GTK window instead.
+
+Content: Celestial logo and sad face, a short message, the stop code and
+reason, a QR code with the help link, D for details, R to restart and Esc to
+return to the console. It is also the manual test command:
+
+    celestial-crash-screen [--stop-code CODE] [--reason TEXT] [--unit UNIT]
+                           [--vt N] [--save-report] [--fb | --x11]
+                           [--render-to FILE] [--details-view]
+"""
+import argparse
+import ctypes
+import fcntl
+import glob
+import mmap
+import os
+import platform
+import re
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+import urllib.parse
+from datetime import datetime
+
+sys.path.insert(0, "/usr/local/lib/celestial")
+import crash_reports as cr  # noqa: E402
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:  # reported with a plain message in main()
+    Image = ImageDraw = ImageFont = None
+
+LOGO = "/usr/share/celestial/crash/Celestial.png"
+FONT_PATHS = {
+    "regular": ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    "bold": ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    "mono": ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+             "/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf"),
+    "mono_bold": ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+                  "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"),
+}
+
+# Celestial palette: the dark surface of the recovery screen plus the logo's
+# blue and gold.
+BG = (20, 24, 29)
+PANEL = (35, 42, 51)
+BORDER = (51, 64, 78)
+WHITE = (255, 255, 255)
+BODY = (207, 216, 227)
+MUTED = (147, 160, 174)
+YELLOW = (242, 212, 76)
+BLUE = (64, 64, 217)
+BLUE_LIGHT = (92, 92, 238)
+
+KEY_D = 32
+KEY_R = 19
+KEY_ESC = 1
+KEY_Q = 16
+KEY_ENTER = 28
+KEY_KPENTER = 96
+KEY_UP = 103
+KEY_DOWN = 108
+KEY_PGUP = 104
+KEY_PGDN = 109
+KEY_F1 = 59
+
+MESSAGES = {
+    "BOOT_FAILURE": "Celestial could not finish starting.",
+    "DISPLAY_MANAGER_FAILED": "The Celestial login screen stopped working.",
+    "UNIT_FAILED": "A critical Celestial service failed.",
+    "EMERGENCY": "Celestial entered emergency mode.",
+    "KERNEL_PANIC": "The kernel stopped with a panic.",
+}
+
+
+# ------------------------------------------------------------------ system info
+
+def run_cmd(argv, timeout=6):
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=timeout)
+        return done.returncode, (done.stdout or "") + (done.stderr or "")
+    except Exception as exc:
+        return 127, str(exc)
+
+
+def system_state():
+    _, out = run_cmd(["/usr/bin/systemctl", "is-system-running"], timeout=5)
+    for word in ("emergency", "rescue", "running", "degraded", "starting",
+                 "initializing", "maintenance", "stopping", "offline"):
+        if word in out:
+            return word
+    return "unknown"
+
+
+def failed_units():
+    _, out = run_cmd(["/usr/bin/systemctl", "--failed", "--no-legend",
+                      "--plain"], timeout=5)
+    units = []
+    for line in out.splitlines():
+        line = line.strip().lstrip("●").strip()
+        if not line or line.startswith("UNIT "):
+            continue
+        name = line.split()[0]
+        if "." in name and not name.startswith("celestial-crash-screen@"):
+            units.append(name)
+    return units
+
+
+def journal_tail(lines=40):
+    _, out = run_cmd(["/usr/bin/journalctl", "-b", "-n", str(lines),
+                      "--no-pager"], timeout=7)
+    text = [line.rstrip() for line in out.splitlines() if line.strip()]
+    return text[-lines:]
+
+
+def resolve_failure(args, failed):
+    """Pick stop code, reason and unit for this invocation."""
+    instance = (args.unit or "").strip()
+    stop_code = (args.stop_code or "").strip()
+    reason = (args.reason or "").strip()
+    unit = ""
+
+    def set_reason(text):
+        nonlocal reason
+        if not reason:
+            reason = text
+
+    if instance in ("emergency", "rescue"):
+        unit = instance + ".target"
+        if not stop_code:
+            stop_code = "BOOT_FAILURE"
+        set_reason("The system entered %s mode." % instance)
+    elif instance in ("sddm", "display-manager"):
+        unit = "sddm.service"
+        if not stop_code:
+            stop_code = "DISPLAY_MANAGER_FAILED"
+        set_reason("The display manager (sddm.service) failed to start.")
+    elif instance in ("critical", ""):
+        if "sddm.service" in failed or "display-manager.service" in failed:
+            unit = "sddm.service"
+            if not stop_code:
+                stop_code = "DISPLAY_MANAGER_FAILED"
+            set_reason("The display manager (sddm.service) failed to start.")
+        elif failed:
+            unit = failed[0]
+            if not stop_code:
+                stop_code = "UNIT_FAILED"
+            set_reason("Critical service failed: %s" % unit)
+        else:
+            state = system_state()
+            if state in ("emergency", "rescue"):
+                unit = state + ".target"
+                if not stop_code:
+                    stop_code = "BOOT_FAILURE"
+                set_reason("The system entered %s mode." % state)
+            elif not stop_code and not reason and not instance:
+                stop_code = "MANUAL"
+                set_reason("Crash screen requested manually.")
+            else:
+                if not stop_code:
+                    stop_code = "UNKNOWN_ERROR"
+                set_reason("Celestial stopped because of a problem.")
+    else:
+        short = instance.split(".")[0]
+        match = next((u for u in failed
+                      if u == instance or u.split(".")[0] == short), instance)
+        unit = match
+        if not stop_code:
+            stop_code = "UNIT_FAILED"
+        set_reason("Service failed: %s" % unit)
+
+    if not stop_code:
+        stop_code = "UNKNOWN_ERROR"
+    if not reason:
+        reason = "Celestial stopped because of a problem."
+    return stop_code, reason, unit
+
+
+def build_state(args):
+    kernel = platform.release()
+    hostname = socket.gethostname()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    failed = failed_units()
+    stop_code, reason, unit = resolve_failure(args, failed)
+    message = args.message or MESSAGES.get(
+        stop_code, "Celestial ran into a problem.")
+    url = cr.help_url(stop_code, args.help_url)
+    journal = journal_tail(40) if not args.no_journal else []
+
+    lines = []
+    if args.details:
+        lines.extend(args.details.splitlines())
+        lines.append("")
+    lines.extend([
+        "Celestial Linux crash details",
+        "Stop code: %s" % stop_code,
+        "Reason: %s" % reason,
+        "Unit: %s" % (unit or "(none)"),
+        "Time: %s" % now,
+        "Kernel: %s" % kernel,
+        "Hostname: %s" % hostname,
+        "Help: %s" % url,
+        "",
+        "Failed units:",
+    ])
+    lines.extend(failed or ["(none)"])
+    lines.append("")
+    lines.append("Recent journal (last 40 lines):")
+    lines.extend(journal or ["(journal unavailable)"])
+    lines.extend([
+        "",
+        "What to try:",
+        "1. Note the stop code above.",
+        "2. Scan the QR code for help, or read the full report on this computer.",
+        "3. Press R to restart. If the problem comes back, start Celestial",
+        "   from a live medium and repair the system.",
+    ])
+
+    state = {
+        "stop_code": stop_code,
+        "reason": reason,
+        "unit": unit,
+        "message": message,
+        "help_url": url,
+        "qr_url": url,
+        "qr_matrix": make_qr(url),
+        "timestamp": now,
+        "kernel": kernel,
+        "hostname": hostname,
+        "details_lines": lines,
+        "details_text": "\n".join(lines),
+        "scroll": 0,
+    }
+    if args.save_report:
+        saved = cr.save_report(stop_code, reason, state["details_text"],
+                               kernel=kernel, unit=unit)
+        if saved:
+            print("celestial-crash-screen: report saved to %s" % saved,
+                  flush=True)
+    return state
+
+
+# ------------------------------------------------------------------ QR encoder
+
+def make_qr(text):
+    """Encode text with libqrencode (already in the image for systemd-bsod)."""
+    lib = None
+    for name in ("libqrencode.so.4", "libqrencode.so.4.1.1"):
+        try:
+            lib = ctypes.CDLL(name)
+            break
+        except OSError:
+            continue
+    if lib is None:
+        return None
+
+    class QRcode(ctypes.Structure):
+        _fields_ = [
+            ("version", ctypes.c_int),
+            ("width", ctypes.c_int),
+            ("data", ctypes.POINTER(ctypes.c_ubyte)),
+        ]
+
+    try:
+        lib.QRcode_encodeString.argtypes = [ctypes.c_char_p, ctypes.c_int,
+                                            ctypes.c_int, ctypes.c_int,
+                                            ctypes.c_int]
+        lib.QRcode_encodeString.restype = ctypes.POINTER(QRcode)
+        lib.QRcode_free.argtypes = [ctypes.POINTER(QRcode)]
+        # version 0 (auto), EC level M = 1, 8-bit mode = 2, case sensitive.
+        code = lib.QRcode_encodeString(text.encode("utf-8"), 0, 1, 2, 1)
+        if not code:
+            return None
+        width = code.contents.width
+        data = ctypes.string_at(code.contents.data, width * width)
+        matrix = [[bool(data[y * width + x] & 1) for x in range(width)]
+                  for y in range(width)]
+        lib.QRcode_free(code)
+        return matrix
+    except Exception:
+        return None
+
+
+# ------------------------------------------------------------------ drawing
+
+def load_font(kind, size):
+    size = max(1, int(round(size)))
+    for path in FONT_PATHS[kind]:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+class Painter:
+    def __init__(self, width, height):
+        self.width = width
+        self.height = height
+        self.s = min(width / 1280.0, height / 800.0)
+        self.dw = int(round(1280 * self.s))
+        self.dh = int(round(800 * self.s))
+        self.ox = (width - self.dw) // 2
+        self.oy = (height - self.dh) // 2
+        self.img = Image.new("RGB", (width, height), BG)
+        self.d = ImageDraw.Draw(self.img)
+        self._fonts = {}
+
+    def x(self, value):
+        return self.ox + int(round(value * self.s))
+
+    def y(self, value):
+        return self.oy + int(round(value * self.s))
+
+    def S(self, value):
+        return max(1, int(round(value * self.s)))
+
+    def font(self, kind, size):
+        key = (kind, size)
+        if key not in self._fonts:
+            self._fonts[key] = load_font(kind, self.S(size))
+        return self._fonts[key]
+
+
+def wrap_lines(text, font, max_width):
+    lines = []
+    for paragraph in str(text).splitlines():
+        if paragraph == "":
+            lines.append("")
+            continue
+        words = paragraph.split()
+        current = ""
+        for word in words:
+            candidate = word if not current else current + " " + word
+            if font.getlength(candidate) <= max_width or not current:
+                if font.getlength(candidate) <= max_width:
+                    current = candidate
+                    continue
+            if current:
+                lines.append(current)
+                current = ""
+            # A word longer than the line: split it by characters.
+            while font.getlength(word) > max_width and len(word) > 1:
+                cut = len(word)
+                while cut > 1 and font.getlength(word[:cut]) > max_width:
+                    cut -= 1
+                lines.append(word[:cut])
+                word = word[cut:]
+            current = word
+        if current:
+            lines.append(current)
+    return lines or [""]
+
+
+def load_logo(size):
+    try:
+        logo = Image.open(LOGO).convert("RGBA")
+        logo.thumbnail((size, size), Image.LANCZOS)
+        return logo
+    except OSError:
+        return None
+
+
+def draw_sad_face(img, draw, p, cx, cy, radius):
+    # Celestial blue face with white eyes and a frown.
+    draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius),
+                 fill=BLUE, outline=BLUE_LIGHT, width=max(1, p.S(3)))
+    eye_y = cy - int(radius * 0.24)
+    eye_dx = int(radius * 0.38)
+    eye_r = max(2, int(radius * 0.11))
+    for sign in (-1, 1):
+        ex = cx + sign * eye_dx
+        draw.ellipse((ex - eye_r, eye_y - eye_r,
+                      ex + eye_r, eye_y + eye_r), fill=WHITE)
+        # Small worried eyebrow.
+        draw.line((ex - sign * int(radius * 0.12), eye_y - int(radius * 0.24),
+                   ex + sign * int(radius * 0.16), eye_y - int(radius * 0.18)),
+                  fill=WHITE, width=max(2, p.S(4)))
+    mouth_w = int(radius * 0.46)
+    draw.arc((cx - mouth_w, cy - int(radius * 0.02),
+              cx + mouth_w, cy + int(radius * 0.72)),
+             start=200, end=340, fill=WHITE, width=max(2, p.S(7)))
+
+
+def draw_qr(draw, matrix, p, x, y, size):
+    n = len(matrix)
+    total_modules = n + 8  # 4 module quiet zone on every side
+    module = max(1, int(size / total_modules))
+    span = module * total_modules
+    start_x = x + max(0, (size - span) // 2) + module * 4
+    start_y = y + max(0, (size - span) // 2) + module * 4
+    for row, line in enumerate(matrix):
+        for col, bit in enumerate(line):
+            if bit:
+                px = start_x + col * module
+                py = start_y + row * module
+                draw.rectangle((px, py, px + module - 1, py + module - 1),
+                               fill=(0, 0, 0))
+
+
+def draw_key_button(draw, p, x, y, w, h, key, label, fill, outline,
+                    text_color):
+    draw.rounded_rectangle((x, y, x + w, y + h), radius=p.S(8), fill=fill,
+                           outline=outline, width=max(1, p.S(1)))
+    cap_w = p.S(44)
+    pad = p.S(12)
+    cap_fill = (48, 48, 160) if fill == BLUE else BG
+    draw.rounded_rectangle((x + pad, y + pad, x + pad + cap_w, y + h - pad),
+                           radius=p.S(5), fill=cap_fill, outline=outline,
+                           width=max(1, p.S(1)))
+    key_color = WHITE if fill == BLUE else YELLOW
+    draw.text((x + pad + cap_w / 2, y + h / 2), key,
+              font=p.font("mono_bold", 15), fill=key_color, anchor="mm")
+    draw.text((x + pad + cap_w + p.S(12), y + h / 2), label,
+              font=p.font("bold", 16), fill=text_color, anchor="lm")
+
+
+def render_main(state, width, height):
+    p = Painter(width, height)
+    img, d = p.img, p.d
+
+    # Top accent line in Celestial blue.
+    d.rectangle((p.x(0), p.y(0), p.x(1280), p.y(6)), fill=BLUE)
+
+    logo = load_logo(p.S(72))
+    if logo is not None:
+        img.paste(logo, (p.x(72), p.y(44)), logo)
+    d.text((p.x(160), p.y(46)), "Celestial Linux",
+           font=p.font("bold", 24), fill=WHITE)
+    d.text((p.x(160), p.y(78)), "Crash screen",
+           font=p.font("regular", 13), fill=MUTED)
+
+    meta = "%s  ·  kernel %s" % (state["hostname"], state["kernel"])
+    d.text((p.x(1208), p.y(56)), meta, font=p.font("regular", 12),
+           fill=MUTED, anchor="ra")
+
+    draw_sad_face(img, d, p, p.x(176), p.y(278), p.S(76))
+
+    d.text((p.x(292), p.y(196)), "Celestial ran into a problem",
+           font=p.font("bold", 38), fill=WHITE)
+    message_font = p.font("regular", 20)
+    my = p.y(268)
+    for line in wrap_lines(state["message"], message_font, p.S(540))[:3]:
+        d.text((p.x(292), my), line, font=message_font, fill=BODY)
+        my += p.S(29)
+
+    # Stop code card.
+    card = (p.x(292), p.y(360), p.x(860), p.y(548))
+    d.rounded_rectangle(card, radius=p.S(10), fill=PANEL, outline=BORDER,
+                        width=max(1, p.S(1)))
+    d.text((p.x(316), p.y(378)), "STOP CODE",
+           font=p.font("bold", 12), fill=MUTED)
+    d.text((p.x(316), p.y(400)), state["stop_code"],
+           font=p.font("mono_bold", 28), fill=YELLOW)
+    reason_font = p.font("regular", 16)
+    ry = p.y(454)
+    for line in wrap_lines(state["reason"], reason_font, p.S(512))[:3]:
+        d.text((p.x(316), ry), line, font=reason_font, fill=BODY)
+        ry += p.S(23)
+
+    # QR code card.
+    qr_size = p.S(256)
+    qx, qy = p.x(920), p.y(190)
+    d.rounded_rectangle((qx, qy, qx + qr_size, qy + qr_size),
+                        radius=p.S(12), fill=(255, 255, 255))
+    if state.get("qr_matrix"):
+        draw_qr(d, state["qr_matrix"], p, qx + p.S(10), qy + p.S(10),
+                qr_size - p.S(20))
+    else:
+        d.text((qx + qr_size / 2, qy + qr_size / 2), "QR",
+               font=p.font("bold", 24), fill=(0, 0, 0), anchor="mm")
+    d.text((p.x(920), p.y(466)), "Scan for help",
+           font=p.font("bold", 18), fill=WHITE)
+    url_font = p.font("regular", 12)
+    uy = p.y(496)
+    for line in wrap_lines(state["qr_url"], url_font, p.S(256))[:3]:
+        d.text((p.x(920), uy), line, font=url_font, fill=MUTED)
+        uy += p.S(17)
+
+    # Keys and the reboot option.
+    draw_key_button(d, p, p.x(72), p.y(660), p.S(272), p.S(64),
+                    "D", "Show details", PANEL, BORDER, WHITE)
+    draw_key_button(d, p, p.x(362), p.y(660), p.S(272), p.S(64),
+                    "R", "Restart now", BLUE, BLUE_LIGHT, WHITE)
+    draw_key_button(d, p, p.x(652), p.y(660), p.S(252), p.S(64),
+                    "Esc", "Close screen", PANEL, BORDER, BODY)
+    d.text((p.x(930), p.y(672)), "Saved locally.",
+           font=p.font("regular", 13), fill=MUTED)
+    d.text((p.x(930), p.y(694)), "Nothing is uploaded.",
+           font=p.font("regular", 13), fill=MUTED)
+    return img
+
+
+def render_details(state, width, height):
+    p = Painter(width, height)
+    img, d = p.img, p.d
+    d.rectangle((p.x(0), p.y(0), p.x(1280), p.y(6)), fill=BLUE)
+
+    d.text((p.x(56), p.y(40)), "Crash details",
+           font=p.font("bold", 34), fill=WHITE)
+    d.text((p.x(56), p.y(94)), state["stop_code"],
+           font=p.font("mono_bold", 20), fill=YELLOW)
+    reason_font = p.font("regular", 15)
+    ry = p.y(128)
+    for line in wrap_lines(state["reason"], reason_font, p.S(1130))[:2]:
+        d.text((p.x(56), ry), line, font=reason_font, fill=BODY)
+        ry += p.S(21)
+    meta = "Time %s   ·   Kernel %s   ·   %s" % (
+        state["timestamp"], state["kernel"], state["hostname"])
+    d.text((p.x(56), p.y(180)), meta, font=p.font("regular", 12),
+           fill=MUTED)
+
+    panel = (p.x(48), p.y(212), p.x(1232), p.y(688))
+    d.rounded_rectangle(panel, radius=p.S(8), fill=(15, 19, 23),
+                        outline=BORDER, width=max(1, p.S(1)))
+
+    text_font = p.font("mono", 13)
+    wrapped = []
+    for raw in state["details_lines"]:
+        wrapped.extend(wrap_lines(raw, text_font, p.S(1120)))
+    line_height = p.S(19)
+    max_lines = max(1, int((p.y(688) - p.y(228)) / line_height))
+    scroll = max(0, min(state.get("scroll", 0),
+                        max(0, len(wrapped) - max_lines)))
+    state["scroll"] = scroll
+    ty = p.y(228)
+    for line in wrapped[scroll:scroll + max_lines]:
+        d.text((p.x(66), ty), line, font=text_font, fill=(215, 224, 234))
+        ty += line_height
+
+    if len(wrapped) > max_lines:
+        info = "lines %d-%d of %d  ·  Up/Down to scroll" % (
+            scroll + 1, min(len(wrapped), scroll + max_lines), len(wrapped))
+        d.text((p.x(1232), p.y(186)), info, font=p.font("regular", 12),
+               fill=MUTED, anchor="ra")
+
+    draw_key_button(d, p, p.x(72), p.y(712), p.S(230), p.S(56),
+                    "D", "Back", PANEL, BORDER, WHITE)
+    draw_key_button(d, p, p.x(322), p.y(712), p.S(250), p.S(56),
+                    "R", "Restart now", BLUE, BLUE_LIGHT, WHITE)
+    draw_key_button(d, p, p.x(592), p.y(712), p.S(230), p.S(56),
+                    "Esc", "Close screen", PANEL, BORDER, BODY)
+    d.text((p.x(1210), p.y(740)), "Up/Down scroll",
+           font=p.font("regular", 13), fill=MUTED, anchor="rm")
+    return img
+
+
+# ------------------------------------------------------------------ framebuffer
+
+FBIOGET_VSCREENINFO = 0x4600
+VT_ACTIVATE = 0x5606
+VT_WAITACTIVE = 0x5607
+VT_GETSTATE = 0x5603
+KDSETMODE = 0x4B3A
+KD_TEXT = 0
+KD_GRAPHICS = 1
+
+
+def fb_info(fd, device="/dev/fb0"):
+    buf = bytearray(256)
+    fcntl.ioctl(fd, FBIOGET_VSCREENINFO, buf, True)
+    (xres, yres, xres_v, yres_v, _xoff, _yoff, bpp,
+     _gray) = struct.unpack_from("<8I", buf, 0)
+    # struct fb_var_screeninfo: red, green, blue and transp are each three
+    # __u32 fields (offset, length, msb_right), starting at byte 32.
+    fields = struct.unpack_from("<12I", buf, 32)
+    r_off, r_len = fields[0], fields[1]
+    g_off, g_len = fields[3], fields[4]
+    b_off, b_len = fields[6], fields[7]
+    stride = None
+    name = os.path.basename(os.path.realpath(device))
+    try:
+        with open("/sys/class/graphics/%s/stride" % name,
+                  encoding="utf-8") as handle:
+            stride = int(handle.read().strip())
+    except (OSError, ValueError):
+        stride = None
+    if not stride or stride <= 0:
+        stride = xres_v * ((bpp + 7) // 8) or xres * ((bpp + 7) // 8)
+    return {"width": xres, "height": yres, "bpp": bpp, "stride": stride,
+            "r": (r_off, r_len), "g": (g_off, g_len), "b": (b_off, b_len)}
+
+
+def _channel(value, bits):
+    if bits <= 0:
+        return 0
+    maxv = (1 << bits) - 1
+    return int(round(value * maxv / 255.0)) & maxv
+
+
+def image_to_fb(img, info):
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    width, height = img.size
+    bpp = info["bpp"]
+    stride = info["stride"]
+    ro, rl = info["r"]
+    go, gl = info["g"]
+    bo, bl = info["b"]
+
+    if bpp == 32 and rl == gl == bl == 8:
+        mode = None
+        if (ro, go, bo) == (16, 8, 0):
+            mode = "BGRX"
+        elif (ro, go, bo) == (0, 8, 16):
+            mode = "RGBX"
+        if mode:
+            try:
+                raw = img.tobytes("raw", mode)
+                row = width * 4
+                if stride == row:
+                    return raw
+                out = bytearray(stride * height)
+                for y in range(height):
+                    out[y * stride:y * stride + row] = \
+                        raw[y * row:(y + 1) * row]
+                return bytes(out)
+            except (ValueError, KeyError):
+                pass
+
+    # Generic path for other pixel formats (16/24/32 bit, unusual offsets).
+    bytes_per_pixel = (bpp + 7) // 8
+    px = img.load()
+    out = bytearray(stride * height)
+    for y in range(height):
+        line = bytearray(stride)
+        offset = 0
+        for x in range(width):
+            r, g, b = px[x, y]
+            value = ((_channel(r, rl) << ro) |
+                     (_channel(g, gl) << go) |
+                     (_channel(b, bl) << bo))
+            line[offset:offset + bytes_per_pixel] = \
+                value.to_bytes(bytes_per_pixel, "little")
+            offset += bytes_per_pixel
+        out[y * stride:y * stride + stride] = line
+    return bytes(out)
+
+
+def draw_fb(img, info):
+    fd = os.open("/dev/fb0", os.O_RDWR)
+    try:
+        data = image_to_fb(img, info)
+        size = info["stride"] * info["height"]
+        mm = mmap.mmap(fd, size, mmap.MAP_SHARED,
+                       mmap.PROT_READ | mmap.PROT_WRITE)
+        try:
+            mm[:len(data[:size])] = data[:size]
+            try:
+                mm.flush()
+            except (OSError, ValueError):
+                pass
+        finally:
+            mm.close()
+    finally:
+        os.close(fd)
+
+
+def vt_current():
+    try:
+        fd = os.open("/dev/tty0", os.O_RDONLY)
+        try:
+            buf = bytearray(8)
+            fcntl.ioctl(fd, VT_GETSTATE, buf, True)
+            return struct.unpack_from("<H", buf, 0)[0]
+        finally:
+            os.close(fd)
+    except OSError:
+        return 0
+
+
+def vt_activate(number):
+    if not number or number < 1:
+        return False
+    try:
+        fd = os.open("/dev/tty0", os.O_RDWR)
+        try:
+            fcntl.ioctl(fd, VT_ACTIVATE, number)
+            fcntl.ioctl(fd, VT_WAITACTIVE, number)
+            return True
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+
+
+def set_vt_mode(number, mode):
+    if not number or number < 1:
+        return False
+    try:
+        fd = os.open("/dev/tty%d" % number, os.O_RDWR | os.O_NOCTTY)
+        try:
+            fcntl.ioctl(fd, KDSETMODE, mode)
+            return True
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+
+
+# ------------------------------------------------------------------ input
+
+INPUT_EVENT = struct.Struct("llHHi")
+
+
+def open_inputs():
+    fds = []
+    for path in sorted(glob.glob("/dev/input/event*")):
+        try:
+            fds.append(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+        except OSError:
+            continue
+    return fds
+
+
+def read_keys(fds, timeout=0.5):
+    if not fds:
+        time.sleep(timeout)
+        return []
+    try:
+        ready, _, _ = select.select(fds, [], [], timeout)
+    except (OSError, ValueError):
+        time.sleep(timeout)
+        return []
+    keys = []
+    for fd in ready:
+        try:
+            data = os.read(fd, INPUT_EVENT.size * 64)
+        except OSError:
+            continue
+        for offset in range(0, len(data) - INPUT_EVENT.size + 1,
+                            INPUT_EVENT.size):
+            _sec, _usec, etype, code, value = INPUT_EVENT.unpack_from(
+                data, offset)
+            if etype == 1 and value == 1:
+                keys.append(code)
+    return keys
+
+
+def do_reboot():
+    print("celestial-crash-screen: restarting", flush=True)
+    for argv in (["/usr/bin/systemctl", "reboot"], ["/sbin/reboot"]):
+        if not os.path.exists(argv[0]):
+            continue
+        try:
+            if subprocess.run(argv, timeout=15).returncode == 0:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+# ------------------------------------------------------------------ modes
+
+def acquire_lock():
+    """One screen at a time. Returns the open fd, or None when locked."""
+    try:
+        fd = os.open("/run/celestial-crash-screen.lock",
+                     os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        return fd
+    except OSError:
+        return -1
+
+
+def run_fb(state, args):
+    restore_vt = 0
+    target_vt = args.vt or vt_current() or 0
+    try:
+        fd = os.open("/dev/fb0", os.O_RDWR)
+        try:
+            info = fb_info(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        print("celestial-crash-screen: no framebuffer: %s" % exc,
+              file=sys.stderr)
+        return 1
+    if args.vt:
+        previous = vt_current()
+        if previous and previous != args.vt:
+            restore_vt = previous
+        elif previous == args.vt:
+            restore_vt = 1 if args.vt != 1 else 0
+        vt_activate(args.vt)
+        if restore_vt == 0 and args.vt != 1:
+            restore_vt = 1
+    else:
+        if target_vt:
+            restore_vt = 0
+    if target_vt:
+        set_vt_mode(target_vt, KD_GRAPHICS)
+    if args.vt:
+        time.sleep(0.25)
+    view = "main"
+    inputs = open_inputs()
+    width, height = info["width"], info["height"]
+    redraw = True
+    try:
+        while True:
+            if redraw:
+                img = (render_details(state, width, height)
+                       if view == "details"
+                       else render_main(state, width, height))
+                try:
+                    draw_fb(img, info)
+                except OSError as exc:
+                    print("celestial-crash-screen: framebuffer write failed: %s"
+                          % exc, file=sys.stderr)
+                    return 1
+                redraw = False
+            for code in read_keys(inputs):
+                if view == "main":
+                    if code in (KEY_D, KEY_ENTER, KEY_KPENTER, KEY_F1):
+                        view = "details"
+                        state["scroll"] = 0
+                        redraw = True
+                    elif code == KEY_R:
+                        if do_reboot():
+                            return 0
+                    elif code in (KEY_ESC, KEY_Q):
+                        return 0
+                else:
+                    if code in (KEY_D, KEY_ESC, KEY_ENTER, KEY_KPENTER):
+                        view = "main"
+                        redraw = True
+                    elif code == KEY_R:
+                        if do_reboot():
+                            return 0
+                    elif code == KEY_Q:
+                        return 0
+                    elif code == KEY_UP:
+                        state["scroll"] = max(0, state["scroll"] - 1)
+                        redraw = True
+                    elif code == KEY_DOWN:
+                        state["scroll"] += 1
+                        redraw = True
+                    elif code == KEY_PGUP:
+                        state["scroll"] = max(0, state["scroll"] - 12)
+                        redraw = True
+                    elif code == KEY_PGDN:
+                        state["scroll"] += 12
+                        redraw = True
+    finally:
+        for fd in inputs:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if target_vt:
+            set_vt_mode(target_vt, KD_TEXT)
+        if restore_vt and restore_vt != args.vt:
+            vt_activate(restore_vt)
+
+
+def run_gtk(state, args):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gtk
+
+    css = b"""
+    window { background-color: #14181d; }
+    """
+    provider = Gtk.CssProvider()
+    provider.load_from_data(css)
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider,
+        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    screen = Gdk.Screen.get_default()
+    width, height = screen.get_width(), screen.get_height()
+    tmp = "/run/celestial-crash-screen-%d.png" % os.getpid()
+    if not os.access("/run", os.W_OK):
+        import tempfile
+        fd, tmp = tempfile.mkstemp(prefix="celestial-crash-", suffix=".png")
+        os.close(fd)
+    if os.environ.get("DISPLAY"):
+        screen = Gdk.Screen.get_default()
+    win = Gtk.Window(title="Celestial Crash Screen")
+    win.set_decorated(False)
+    win.set_resizable(False)
+    win.set_default_size(width, height)
+    win.move(0, 0)
+    win.set_keep_above(True)
+    image = Gtk.Image()
+    win.add(image)
+    view = {"name": "main"}
+
+    def show():
+        img = (render_details(state, width, height)
+               if view["name"] == "details"
+               else render_main(state, width, height))
+        img.save(tmp, "PNG")
+        image.set_from_file(tmp)
+        image.show()
+
+    def on_key(_widget, event):
+        name = Gdk.keyval_name(event.keyval) or ""
+        if view["name"] == "main":
+            if name in ("d", "D", "Return", "KP_Enter", "F1"):
+                view["name"] = "details"
+                state["scroll"] = 0
+                show()
+                return True
+            if name in ("r", "R"):
+                if do_reboot():
+                    Gtk.main_quit()
+                return True
+            if name in ("Escape", "q", "Q"):
+                Gtk.main_quit()
+                return True
+        else:
+            if name in ("d", "D", "Escape", "Return", "KP_Enter"):
+                view["name"] = "main"
+                show()
+                return True
+            if name in ("r", "R"):
+                if do_reboot():
+                    Gtk.main_quit()
+                return True
+            if name in ("q", "Q"):
+                Gtk.main_quit()
+                return True
+            if name == "Up":
+                state["scroll"] = max(0, state["scroll"] - 1)
+                show()
+                return True
+            if name == "Down":
+                state["scroll"] += 1
+                show()
+                return True
+            if name == "Page_Up":
+                state["scroll"] = max(0, state["scroll"] - 12)
+                show()
+                return True
+            if name == "Page_Down":
+                state["scroll"] += 12
+                show()
+                return True
+        return False
+
+    win.connect("key-press-event", on_key)
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    win.move(0, 0)
+    show()
+    win.show_all()
+    win.fullscreen()
+    win.present()
+    try:
+        Gtk.main()
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Show the Celestial crash screen.")
+    parser.add_argument("--stop-code", default="",
+                        help="stop code shown on the screen")
+    parser.add_argument("--reason", default="",
+                        help="one-line reason shown under the stop code")
+    parser.add_argument("--message", default="",
+                        help="short message under the title")
+    parser.add_argument("--unit", default="",
+                        help="systemd unit or instance (emergency, sddm, critical, ...)")
+    parser.add_argument("--details", default="",
+                        help="extra text for the details page and log")
+    parser.add_argument("--help-url", default="",
+                        help="override HELP_URL from the config")
+    parser.add_argument("--vt", type=int, default=0,
+                        help="switch to this VT before drawing (service uses 2)")
+    parser.add_argument("--save-report", action="store_true",
+                        help="write a report to /var/log/celestial-crash")
+    parser.add_argument("--fb", action="store_true",
+                        help="force the framebuffer renderer")
+    parser.add_argument("--x11", action="store_true",
+                        help="force the full-screen GTK window")
+    parser.add_argument("--render-to", default="",
+                        help="render a PNG and exit (test helper)")
+    parser.add_argument("--details-view", action="store_true",
+                        help="render the details page with --render-to")
+    parser.add_argument("--no-journal", action="store_true",
+                        help="do not collect the journal tail")
+    args = parser.parse_args()
+
+    if Image is None:
+        print("celestial-crash-screen: python3-pil (PIL) is missing",
+              file=sys.stderr)
+        return 1
+
+    lock_fd = None
+    if not args.render_to:
+        lock_fd = acquire_lock()
+        if lock_fd is None:
+            print("celestial-crash-screen: another crash screen is shown",
+                  file=sys.stderr)
+            return 0
+    state = build_state(args)
+    if args.render_to:
+        img = (render_details(state, 1280, 800) if args.details_view
+               else render_main(state, 1280, 800))
+        img.save(args.render_to)
+        return 0
+
+    use_gtk = args.x11 or (not args.fb and
+                           bool(os.environ.get("DISPLAY") or
+                                os.environ.get("WAYLAND_DISPLAY")))
+    if use_gtk:
+        return run_gtk(state, args)
+    return run_fb(state, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

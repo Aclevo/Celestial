@@ -463,13 +463,14 @@ cmd_release() {
 		rm -f "$RELBIN/live/00-base.squashfs"
 		cp -f "$MERGESQ" "$RELBIN/live/filesystem.squashfs"
 		pack_iso "$RELBIN" "$RELEASE_ISO"
-		STEP "running the six gates"
+		STEP "running the seven gates"
 		./scripts/check-special-modes.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-package-manifest.sh "$RELBIN/live/filesystem.squashfs" "$RELBIN/live/filesystem.packages"
 		./scripts/check-image-hygiene.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-desktop-entries.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-fast-startup.sh "$RELBIN/live/filesystem.squashfs" || true
 		./scripts/check-recovery-mode.sh "$RELBIN/live/filesystem.squashfs"
+		./scripts/check-crash-ui.sh "$RELBIN/live/filesystem.squashfs"
 		STEP "release build ready in $(($(now) - total))s: $RELEASE_ISO"
 		return 0
 	fi
@@ -488,8 +489,13 @@ count = 0
 with open(modes, encoding="utf-8") as handle:
     for line in handle:
         mode, _, path = line.rstrip("\n").partition(" ")
+        full = os.path.join(root, path)
+        # Linux cannot chmod a symlink; its mode is always 0777. Python 3.14
+        # also raises NotImplementedError for follow_symlinks=False here.
+        if os.path.islink(full):
+            continue
         try:
-            os.chmod(os.path.join(root, path), int(mode, 8), follow_symlinks=False)
+            os.chmod(full, int(mode, 8))
         except OSError:
             continue
         count += 1
@@ -497,7 +503,7 @@ print("I: modes restored for %d paths" % count)
 PYMODES
 	rsync -aH --numeric-ids "$LAYER"/ "$MERGE"/
 	(cd "$MERGE" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort) >"$WORK/merge.paths"
-	missing=$(comm -23 "$BASEPATHS" "$WORK/merge.paths" | head -5)
+	missing=$(LC_ALL=C comm -23 "$BASEPATHS" "$WORK/merge.paths" | head -5)
 	[ -z "$missing" ] ||
 		die "the layer cannot delete a base path; a full build is needed for: $missing"
 	STEP "merged in $(($(now) - start))s: $(wc -l <"$WORK/merge.paths") paths"
@@ -511,13 +517,14 @@ PYMODES
 
 	pack_iso "$RELBIN" "$RELEASE_ISO"
 
-	STEP "running the six gates"
+	STEP "running the seven gates"
 	./scripts/check-special-modes.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-package-manifest.sh "$RELBIN/live/filesystem.squashfs" "$RELBIN/live/filesystem.packages"
 	./scripts/check-image-hygiene.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-desktop-entries.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-fast-startup.sh "$RELBIN/live/filesystem.squashfs" || true
 	./scripts/check-recovery-mode.sh "$RELBIN/live/filesystem.squashfs"
+	./scripts/check-crash-ui.sh "$RELBIN/live/filesystem.squashfs"
 
 	STEP "release build ready in $(($(now) - total))s: $RELEASE_ISO"
 }

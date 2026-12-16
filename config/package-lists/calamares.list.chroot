@@ -38,6 +38,13 @@ util-linux-extra
 # download, 80 kB installed, and it is the only package this screen adds.
 gir1.2-vte-2.91
 
+# The userspace crash screen (celestial-crash-screen) draws to /dev/fb0 with
+# Pillow: about 513 kB to download and 1.9 MB installed. The QR code comes from
+# libqrencode4, which is already installed for systemd-bsod. This list is the
+# one both builds install, so the package is the same in the root and rootless
+# images.
+python3-pil
+
 # grub-editenv, used by the recovery screen after a rollback: a one-shot entry
 # from "grub-reboot" must not send the next boot back into the old snapshot.
 # GRUB itself cannot always save that change on btrfs; the Linux tool can.

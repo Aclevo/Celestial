@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Celestial crash report
+Comment=Show an unreported crash report after Plasma login
+Exec=/usr/local/bin/celestial-crash-report --check
+TryExec=/usr/local/bin/celestial-crash-report
+Terminal=false
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-after=panel
