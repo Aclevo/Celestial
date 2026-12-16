@@ -72,7 +72,10 @@ echo "check-recovery-mode: ${SQUASHFS:-the source tree}"
 for f in /usr/local/bin/celestial-recovery \
 	/usr/local/sbin/celestial-recovery-target \
 	/usr/local/sbin/celestial-recovery-repair \
-	/usr/local/sbin/celestial-snapshot-rollback; do
+	/usr/local/sbin/celestial-recovery-hardware \
+	/usr/local/sbin/celestial-snapshot-rollback \
+	/etc/calamares/scripts/celestial-recovery-install.sh \
+	/etc/grub.d/42_celestial_recovery; do
 	check_exec "$f"
 done
 # A unit file is data, not a program: it must be there, and not executable.
@@ -108,12 +111,24 @@ else
 fi
 for helper in /usr/local/sbin/celestial-recovery-target \
 	/usr/local/sbin/celestial-recovery-repair \
-	/usr/local/sbin/celestial-snapshot-rollback; do
+	/usr/local/sbin/celestial-recovery-hardware \
+	/usr/local/sbin/celestial-snapshot-rollback \
+	/etc/calamares/scripts/celestial-recovery-install.sh \
+	/etc/grub.d/42_celestial_recovery; do
 	cat_of "$helper" >"$tmp/$(basename "$helper")"
 	if sh -n "$tmp/$(basename "$helper")" 2>/dev/null; then
 		pass "$(basename "$helper") parses"
 	else
 		fail "$(basename "$helper") has a syntax error"
+	fi
+done
+for needle in 'Continue' 'Use a device' 'Troubleshoot' 'Turn off' \
+	'Memory test' 'Disk health (SMART)' 'Crash reports' \
+	'/var/log/celestial-crash/'; do
+	if printf '%s' "$ui" | grep -Fq -- "$needle"; then
+		pass "the screen has '$needle'"
+	else
+		fail "the screen has no '$needle'"
 	fi
 done
 rm -rf "$tmp"
@@ -179,6 +194,42 @@ printf '%s' "$setup" | grep -q 'Storage=persistent' &&
 printf '%s' "$setup" | grep -q 'SystemMaxUse=128M' &&
 	pass "the journal is capped at 128M" ||
 	fail "the journal has no 128M cap"
+printf '%s' "$setup" | grep -q 'celestial-recovery-install.sh' &&
+	pass "the target setup installs @recovery" ||
+	fail "the target setup does not install @recovery"
+
+# ---- installed recovery ---------------------------------------------------
+installer=$(cat_of /etc/calamares/scripts/celestial-recovery-install.sh)
+for needle in 'btrfs subvolume create' '@recovery' 'ro true' \
+	'live-media-path' 'live/*.squashfs'; do
+	printf '%s' "$installer" | grep -Fq -- "$needle" &&
+		pass "the @recovery installer handles '$needle'" ||
+		fail "the @recovery installer does not handle '$needle'"
+done
+grubgen=$(cat_of /etc/grub.d/42_celestial_recovery)
+printf '%s' "$grubgen" | grep -Fq -- '--id celestial-recovery' &&
+	pass "the installed GRUB entry id is celestial-recovery" ||
+	fail "the installed GRUB entry id is missing"
+printf '%s' "$grubgen" | grep -Fq -- 'live-media-path=@recovery/live' &&
+	pass "the installed GRUB entry boots @recovery" ||
+	fail "the installed GRUB entry does not boot @recovery"
+printf '%s' "$grubgen" | grep -Fq -- '--id celestial-memtest' &&
+	pass "the memory test GRUB entry has its stable id" ||
+	fail "the memory test GRUB entry is missing"
+mountconf=$(cat_of /etc/calamares/modules/mount.conf)
+printf '%s' "$mountconf" | grep -Fq -- '/run/live/medium' &&
+	pass "the installer bind-mounts the live medium for @recovery" ||
+	fail "the installer does not bind-mount the live medium"
+hardware=$(cat_of /usr/local/sbin/celestial-recovery-hardware)
+printf '%s' "$hardware" | grep -Fq -- 'smartctl -H -A' &&
+	pass "the hardware helper runs smartctl read-only" ||
+	fail "the hardware helper does not run smartctl -H -A"
+printf '%s' "$hardware" | grep -Fq -- 'celestial-memtest' &&
+	pass "the hardware helper arms the memory test entry" ||
+	fail "the hardware helper does not arm the memory test"
+printf '%s' "$target" | grep -Fq -- '@recovery' &&
+	pass "the target helper allows recovery on the installed disk" ||
+	fail "the target helper does not handle @recovery boot"
 
 # ---- the boot entries -----------------------------------------------------
 entries=$(grep -cE '^[[:space:]]*append[[:space:]].*celestial\.recovery=1' \

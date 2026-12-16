@@ -58,7 +58,19 @@ disk_of() { # disk_of DEVICE - the whole disk, or the device itself
 	fi
 }
 
+recovery_on_installed_disk() {
+	# True when the screen booted from @recovery on the installed disk:
+	# live-boot mounted the btrfs top level of that disk at /run/live/medium,
+	# and @recovery is on it. That disk holds the installed system and is not
+	# a removable medium to protect. A live ISO or USB stick is never this.
+	[ "$(findmnt -no FSTYPE /run/live/medium 2>/dev/null || true)" = btrfs ] ||
+		return 1
+	[ -d /run/live/medium/@recovery ] || return 1
+	return 0
+}
+
 on_live_disk() { # on_live_disk DEVICE
+	recovery_on_installed_disk && return 1
 	_live=$(live_device)
 	[ -n "$_live" ] || return 1
 	[ "$1" = "$_live" ] && return 0
@@ -128,21 +140,30 @@ cmd_find() {
 			say "skipped $dev: it is the disk of the live medium"
 			continue
 		fi
-		if findmnt -no TARGET "$dev" >/dev/null 2>&1; then
+		own=1
+		tmp=
+		if [ -n "$live" ] && [ "$dev" = "$live" ] &&
+			recovery_on_installed_disk; then
+			tmp=/run/live/medium
+			own=0
+		elif findmnt -no TARGET "$dev" >/dev/null 2>&1; then
 			say "skipped $dev: it is mounted"
 			continue
-		fi
-		tmp=$(mktemp -d "$BASE/probe.XXXXXX")
-		if ! mount -o ro,subvolid=5 "$dev" "$tmp" 2>/dev/null; then
-			say "skipped $dev: cannot mount its btrfs top level read-only"
-			rmdir "$tmp" 2>/dev/null || true
-			continue
+		else
+			tmp=$(mktemp -d "$BASE/probe.XXXXXX")
+			if ! mount -o ro,subvolid=5 "$dev" "$tmp" 2>/dev/null; then
+				say "skipped $dev: cannot mount its btrfs top level read-only"
+				rmdir "$tmp" 2>/dev/null || true
+				continue
+			fi
 		fi
 		if ! is_celestial_top "$tmp"; then
 			say "skipped $dev: no Celestial system on subvolume @"
-			umount "$tmp" 2>/dev/null ||
-				umount -l "$tmp" 2>/dev/null || true
-			rmdir "$tmp" 2>/dev/null || true
+			if [ "$own" = 1 ]; then
+				umount "$tmp" 2>/dev/null ||
+					umount -l "$tmp" 2>/dev/null || true
+				rmdir "$tmp" 2>/dev/null || true
+			fi
 			continue
 		fi
 		kernel=$(ls -1 "$tmp"/@/boot/vmlinuz-* 2>/dev/null |
@@ -158,8 +179,11 @@ cmd_find() {
 		printf 'SNAPSHOTS=%s\n' "$snaps"
 		printf 'AVAIL=%s\n' "$(df -h --output=avail "$tmp" 2>/dev/null | tail -1 | tr -d ' ')"
 		printf 'END\n'
-		umount "$tmp" 2>/dev/null || umount -l "$tmp" 2>/dev/null || true
-		rmdir "$tmp" 2>/dev/null || true
+		if [ "$own" = 1 ]; then
+			umount "$tmp" 2>/dev/null ||
+				umount -l "$tmp" 2>/dev/null || true
+			rmdir "$tmp" 2>/dev/null || true
+		fi
 		n=$((n + 1))
 	done
 	printf 'COUNT=%s\n' "$n"

@@ -87,6 +87,31 @@ for sv in @ @home @snapshots @log @cache @tmp @opt @srv @swap; do
 	btrfs subvolume list / | grep -q "path $sv\$" &&
 		ok "subvolume $sv" || bad "subvolume $sv is missing"
 done
+btrfs subvolume list / | grep -q 'path @recovery$' &&
+	ok "subvolume @recovery" || bad "subvolume @recovery is missing"
+if findmnt -no TARGET /recovery >/dev/null 2>&1; then
+	ropts=$(findmnt -no OPTIONS /recovery)
+	has "/recovery is the @recovery subvolume" "$ropts" "subvol=/@recovery"
+	has "/recovery mounts read-only" "$ropts" "ro"
+else
+	bad "/recovery is not mounted"
+fi
+btrfs property get -t s /recovery ro 2>/dev/null | grep -q 'ro=true' &&
+	ok "@recovery is a read-only subvolume" ||
+	bad "@recovery is not read-only"
+[ -s /recovery/vmlinuz ] && [ -s /recovery/initrd.img ] &&
+	ls /recovery/live/*.squashfs >/dev/null 2>&1 &&
+	ok "@recovery holds the live kernel, initrd and recovery image" ||
+	bad "@recovery is missing the kernel, initrd or recovery image"
+[ -f /etc/celestial/recovery-installed ] &&
+	ok "the recovery install marker is in @" ||
+	bad "the recovery install marker is missing"
+grep -q 'menuentry .Celestial Recovery. --id celestial-recovery' /boot/grub/grub.cfg &&
+	ok "GRUB has the celestial-recovery entry id" ||
+	bad "GRUB has no celestial-recovery entry id"
+grep -q 'live-media-path=@recovery/live' /boot/grub/grub.cfg &&
+	ok "the recovery GRUB entry boots @recovery" ||
+	bad "the recovery GRUB entry does not use @recovery"
 
 # Every btrfs mount in the running system, not just /.
 findmnt -rnt btrfs -o TARGET,OPTIONS | while read -r target options; do
