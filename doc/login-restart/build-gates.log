@@ -1,0 +1,14 @@
+I: ISO: /home/ob/Projects/Celestial-loginrestart/iso/celestial-5.0.0-rootless-amd64.iso (2113929216 bytes)
+check-special-modes: OK (27 required paths, 20 setuid/setgid, 0 capability xattr id(s), ping unprivileged in /var/tmp/celestial-loginrestart-build/binary/live/filesystem.squashfs)
+check-package-manifest: OK (2032 packages in /var/tmp/celestial-loginrestart-build/binary/live/filesystem.squashfs)
+check-image-hygiene: OK (2032 packages, no build tooling, /tmp empty, no APT indexes, caches or root residue)
+check-desktop-entries: OK (172 application entries, every Exec and TryExec resolves)
+check-fast-startup: OK
+check-recovery-mode: /var/tmp/celestial-loginrestart-build/binary/live/filesystem.squashfs
+check-recovery-mode: OK
+check-crash-ui: /var/tmp/celestial-loginrestart-build/binary/live/filesystem.squashfs
+check-crash-ui: OK
+check-restart-options: /var/tmp/celestial-loginrestart-build/binary/live/filesystem.squashfs
+check-restart-options: OK
+check-boot-guard: /var/tmp/celestial-loginrestart-build/binary/live/filesystem.squashfs
+check-boot-guard: OK

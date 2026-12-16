@@ -1,0 +1,11 @@
+
+(live)celestial@celestial-standardpc:~ $ 
+(live)celestial@celestial-standardpc:~ $ sudo -n bash -c 'pgrep -a sddm; systemctl is-active sddm; cat /proc/sys/kernel/random/boot_id; cat /proc/uptime' ; echo __RC=$?__
+5187 /usr/bin/sddm
+5210 /usr/lib/x86_64-linux-gnu/sddm/sddm-helper --socket /tmp/sddm-auth-232dd995-bdca-47a6-a43c-567cd29f3149 --id 2 --start /usr/bin/sddm-greeter-qt6 --socket /tmp/sddm-:0-bqMPJV --theme /usr/share/sddm/themes/celestial --user sddm --greeter
+5213 /usr/bin/sddm-greeter-qt6 --socket /tmp/sddm-:0-bqMPJV --theme /usr/share/sddm/themes/celestial
+active
+cc00736e-9e99-4e18-86d8-225513e9087f
+403.66 611.05
+__RC=0__
+[?2004h(live)[01;32mcelestial@celestial-standardpc[00m:[01;34m~ [00m$ 

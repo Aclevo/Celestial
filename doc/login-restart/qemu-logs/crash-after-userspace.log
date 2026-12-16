@@ -1,0 +1,20 @@
+
+celestial-standardpc login: celestial
+Password: 
+Linux celestial-standardpc 6.12.118+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1 (2026-11-20) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+[?2004h(live)[01;32mcelestial@celestial-standardpc[00m:[01;34m~ [00m$ sudo -n bash -c 'cat /proc/sys/kernel/random/boot_id; cat /proc/uptime; systemctl is-active sddm; pgrep -a sddm | head -2; systemctl is-active celestial-crash-screen@manual.service || true' ; echo __RC=$?__
+613d530b-d1e8-4ce9-8d64-e96995e57277
+226.03 316.30
+active
+3440 /usr/bin/sddm
+3580 /usr/lib/x86_64-linux-gnu/sddm/sddm-helper --socket /tmp/sddm-auth-e5ab8953-5b7c-4785-a4f3-c3486bd98bb8 --id 2 --start /usr/bin/sddm-greeter-qt6 --socket /tmp/sddm-:0-RcLpCV --theme /usr/share/sddm/themes/celestial --user sddm --greeter
+inactive
+__RC=0__
+(live)celestial@celestial-standardpc[00m:[01;34m~ [00m$ 

@@ -1,0 +1,11 @@
+
+(live)celestial@celestial-standardpc:~ $ 
+(live)celestial@celestial-standardpc:~ $ sudo -n bash -c 'pgrep -u celestial -a plasmashell; pgrep -u celestial -a kwin_x11; loginctl list-sessions --no-legend; systemctl is-active sddm' ; echo __RC=$?__
+2260 /usr/bin/plasmashell --no-respawn
+2242 /usr/bin/kwin_x11 --replace
+3 1000 celestial [0;38:5:245m-     993  user    ttyS0 no [0;38:5:245m-[m
+4 1000 celestial [0;38:5:245m-    [0m 1794 manager [0;38:5:245m-     no [0;38:5:245m-[0m
+5 1000 celestial seat0 2043 user    tty2  no [0;38:5:245m-[m
+[Kactive
+__RC=0__
+(live)celestial@celestial-standardpc[00m:[01;34m~ [00m$ 

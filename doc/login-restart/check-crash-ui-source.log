@@ -1,0 +1,81 @@
+check-crash-ui: the source tree
+PASS  /usr/local/bin/celestial-crash-screen is executable
+PASS  /usr/local/bin/celestial-crash-monitor is executable
+PASS  /usr/local/bin/celestial-crash-report is executable
+PASS  /usr/local/libexec/celestial-crash-screen-start is executable
+PASS  /usr/lib/celestial/crash/crash-screen is executable
+PASS  /usr/local/lib/celestial/crash_reports.py is installed
+PASS  /etc/celestial/crash-screen.conf is installed
+PASS  /etc/systemd/system/celestial-crash-screen@.service is installed
+PASS  /etc/systemd/system/celestial-crash-monitor.service is installed
+PASS  /etc/systemd/system/sddm.service.d/60-celestial-crash.conf is installed
+PASS  /etc/xdg/autostart/celestial-crash-report.desktop is installed
+PASS  /usr/share/applications/celestial-crash-report.desktop is installed
+PASS  /usr/share/celestial/crash/Celestial.png is installed
+PASS  celestial-crash-screen@emergency.service is enabled
+PASS  celestial-crash-screen@rescue.service is enabled
+PASS  the critical-unit monitor is enabled
+PASS  celestial-crash-screen compiles
+PASS  celestial-crash-monitor compiles
+PASS  celestial-crash-report compiles
+PASS  crash_reports.py compiles
+PASS  celestial-crash-screen-start parses
+PASS  the screen handles 'Celestial ran into a problem'
+PASS  the screen handles '/dev/fb0'
+PASS  the screen handles 'libqrencode'
+PASS  the screen handles 'Show details'
+PASS  the screen handles 'Restart now'
+PASS  the screen handles 'Close screen'
+PASS  the screen handles 'KDSETMODE'
+PASS  the screen handles '/var/log/celestial-crash'
+PASS  the screen handles '--render-to'
+PASS  the screen handles 'STOP CODE'
+PASS  the screen handles 'Scan for help'
+PASS  the screen handles 'Restart options'
+PASS  the screen handles 'Restart userspace'
+PASS  the screen handles 'Restart kernel'
+PASS  the screen handles 'Full restart'
+PASS  the screen handles '/usr/libexec/celestial-restart-helper'
+PASS  the screen handles '--options-view'
+PASS  the screen handles 'render_options'
+PASS  the screen handles 'run_restart_option'
+PASS  the screen saves crash reports
+PASS  the kernel crash screen source handles 'Restart options'
+PASS  the kernel crash screen source handles 'Full restart (normal boot)'
+PASS  the kernel crash screen source handles 'Power off'
+PASS  the kernel crash screen source handles 'VIEW_OPTIONS'
+PASS  the kernel crash screen source handles 'handle_key'
+PASS  the kernel crash screen source handles 'restart_option_title'
+PASS  the kernel crash screen source handles 'not available from the kernel crash screen'
+PASS  the kernel crash screen binary carries 'Restart options'
+PASS  the kernel crash screen binary carries 'Full restart (normal boot)'
+PASS  the kernel crash screen binary carries 'Power off'
+PASS  the kernel crash screen binary carries 'not available from the kernel crash screen'
+PASS  the kernel crash screen main hint names O: restart options
+PASS  the report window handles 'Celestial crashed at'
+PASS  the report window handles 'View details'
+PASS  the report window handles 'Dismiss'
+PASS  the report window handles '/var/log/celestial-crash'
+PASS  the report window handles 'celestial-crash-reports.json'
+reader self-test ok
+PASS  the report reader handles meta, .log.meta, JSON, missing meta and seen state
+PASS  the crash screen unit is a simple service
+PASS  the crash screen unit survives the emergency.target isolate
+PASS  the crash screen unit runs the wrapper on VT 2
+PASS  the crash screen unit takes VT 2 from getty
+PASS  the crash screen unit stops sddm before taking the framebuffer
+PASS  the crash screen unit waits for sddm to stop
+PASS  the monitor unit runs celestial-crash-monitor
+PASS  a failed sddm starts the crash screen
+PASS  the crash screen config has HELP_URL
+PASS  the crash screen config has CRITICAL_UNITS
+PASS  the screen wrapper handles '/dev/fb0'
+PASS  the screen wrapper handles 'xinit'
+PASS  the screen wrapper handles 'celestial-crash-screen'
+PASS  the screen wrapper handles 'evdev'
+PASS  the report window runs from Plasma autostart
+PASS  the report autostart runs in Plasma
+PASS  the Crash Reports launcher opens the viewer
+PASS  the package list names python3-pil
+
+check-crash-ui: OK

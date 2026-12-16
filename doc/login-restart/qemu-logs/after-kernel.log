@@ -1,0 +1,22 @@
+
+celestial-standardpc login: celestial
+Password: 
+Linux celestial-standardpc 6.12.118+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1 (2026-11-20) x86_64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/do[   43.717225] systemd-journald[368]: File /var/log/journal/5e67ff92f714489cbd6d7bc6743b0174/user-1000.journal corrupted or uncleanly shut down, renaming and replacing.
+c/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+(live)celestial@celestial-standardpc[00m:[01;34m~ [00m$ sudo -n bash -c 'cat /proc/sys/kernel/random/boot_id; cat /proc/uptime; cat /proc/cmdline; pgrep -a sddm | head -2; systemctl is-active sddm; journalctl -b --no-pager | grep -m1 "pstore\|kexec" || true' ; echo __RC=$?__
+613d530b-d1e8-4ce9-8d64-e96995e57277
+49.56 53.62
+root=UUID=2e5c8c2a-a5cd-4363-b48c-de5a313c59d3 ro rootflags=subvol=@ rootflags=subvol=@ console=ttyS0,115200 crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30
+1029 /usr/bin/sddm
+1177 /usr/lib/x86_64-linux-gnu/sddm/sddm-helper --socket /tmp/sddm-auth-2271ba67-8a63-4661-b913-817e27ffa52b --id 2 --start /usr/bin/sddm-greeter-qt6 --socket /tmp/sddm-:0-WtIuVr --theme /usr/share/sddm/themes/celestial --user sddm --greeter
+active
+Dec 16 16:29:49 celestial-standardpc systemd[1]: Starting modprobe@efi_pstore.service - Load Kernel Module efi_pstore...
+__RC=0__
+(live)[01;32mcelestial@celestial-standardpc[00m:[01;34m~ [00m$ 
