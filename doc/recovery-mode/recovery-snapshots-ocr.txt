@@ -1,0 +1,6 @@
+Restore to a snapshot
+Target: /dev/sda1 on /dev/sda - kernel 6.12.118#deb13-amd64 - 22 snapshots - 226 free
+
+22 snapshots. The newest is selected. A snapshot needs /etcand a kernel to be restorable.
+
+

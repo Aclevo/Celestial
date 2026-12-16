@@ -113,6 +113,11 @@ build-calamares.log
 # Fast build path: the base tree, the base image, the layer and the ISO scratch
 /.fast-build/
 
+# Release verification: the VM disks, screenshots in PPM and run logs stay on
+# the build machine. The tree keeps the report screenshots.
+/doc/release-verification/work/
+/doc/release-verification/*.log
+
 # Local build and verification logs stay on the build machine.
 /build-*.log
 /verify-*.log

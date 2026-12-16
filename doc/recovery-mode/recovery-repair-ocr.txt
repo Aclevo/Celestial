@@ -1,0 +1,50 @@
+Repairing the boot loader: done
+That task finished without an error.
+
+4: mounted @snapshots at /run/celestial-recovery/target/.snapshots
+ESP-none
+
+1: BTOS systen on /dev/sda; the boot loader goes to the disk MBR|
+
+i: * chroot /run/celestial-recovery/target grub-install --target-i386-pe --recheck --boot-directorys/boot /dev/sda
+Tnstalting for 1386-pc platform
+
+Tnstaltation finished. No error reported
+
+i: regenerating the GRUB menu
+
+1: * chroot /run/celestial-recovery/target update-grub
+
+Generating grub configuration ile
+
+Found background image: Splash.pn
+
+Found Uinux image: /boot/vnlinuz-6.12.118rdeb13-andea
+
+Found initrd image: /boot/initrd.ing-6.12.118rdeb13-andea
+
+Found memtestB6t 6dbit EFI image: /boot/memtestaGrx6A.efd
+
+Found mentestB6e 32bit EFI image: /boot/memtestB6ria32.efd
+
+Found mentestB6e G4bit image: /boot/memtestB6rx64.bi
+
+Found mentestB6e 32bit image: /boot/memtestB6ria32.bi
+
+Warning: os-prober wilt not be executed to detect other bootable partitions
+
+Systems on them will not be added to the GRUB boot configuration
+
+Check GRUB DISABLE OS PROBER documentation entry
+
+Adding boot menu entry for UEFI Firmware Settings
+
+done
+
+1: * chroot /run/celestial-recovery/target grub-seript-check /boot/grub/grub.cfg
+
+) - 1 root root 22195 Dec 14 22:26 /run/celestial-recovery/target/boot/grub/grub.cfg
+4: boot loader repaired
+
+Back to the menu
+

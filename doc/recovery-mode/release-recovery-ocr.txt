@@ -1,0 +1,15 @@
+Celestial Recovery Ereskagen
+Use these tools when Celestial does not start, or to undo a change.
+
+Restore to a snapshot Repair the system
+
+Go back to a state that snapper recorded. Bootloader,fle system, Initramfs.
+
+Terminal Root shell
+
+A command line as the live user. A command line as root.
+
+System logs Reinstall Celestial
+
+Read the logs of the Installed system. Start the installer.
+

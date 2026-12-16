@@ -1,0 +1,10 @@
+Traceback (most recent call last):
+  File "/home/ob/Projects/Celestial-recovery/scripts/calamares-qmp.py", line 216, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/ob/Projects/Celestial-recovery/scripts/calamares-qmp.py", line 162, in main
+    qmp = QMP(a.sock)
+  File "/home/ob/Projects/Celestial-recovery/scripts/calamares-qmp.py", line 44, in __init__
+    self.sock.connect(path)
+    ~~~~~~~~~~~~~~~~~^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory

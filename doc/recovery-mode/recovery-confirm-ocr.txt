@@ -1,0 +1,14 @@
+Restore snapshot 22?
+
+Target: /devisda1 on /dev/sda.
+
+This replaces the system fles on that disk with snapshot 22 from 2026-12-14 22-13:05.
+
+Home files in @home are not changed.
+The current system is kept as @-rolledback-stimes, with a read-only safety copy @-before-rollback-etime”.
+
+The EFI partition and /var/log keep their newer content.
+This screen cannot undo the restore. You reboot when itis done.
+
+Cancel
+

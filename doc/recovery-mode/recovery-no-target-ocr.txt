@@ -1,0 +1,8 @@
+No installed Celestial system found
+
+This sereen found no Celestial system on any disk.
+
+The tasks that change a disk are off. Terminal, System logs, Reinstall, Restart and Shut down still work.
+
+Back
+
