@@ -1,7 +1,26 @@
 name: build-iso
 
+# Build and check policy:
+#   - pull requests, ordinary pushes to main, and manual runs build the ISO and
+#     run the same nine gates as `make check` against the sealed squashfs.
+#   - workflow artifacts hold only the small metadata files, never the ISO.
+#   - a draft release is created only for a newly pushed version tag (v*) or a
+#     manual run with a new release_tag input.
+#
+# Release safety: this workflow never overwrites, edits or deletes a published
+# release or asset. It refuses to run if a release (draft or published) already
+# exists for the tag, and a manual run refuses a tag that already exists in the
+# repository. The release job creates a brand-new draft release and attaches
+# only SHA512SUMS, with no overwrite option. The ISO itself is uploaded to the
+# Internet Archive separately.
+
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'New version tag (for example v5.2) for a draft release; leave empty to build only'
+        required: false
+        type: string
   push:
     branches: [main]
     tags: ['v*']
@@ -14,55 +33,119 @@ on:
       - 'Makefile.extra'
       - '.github/workflows/build-iso.yml'
 
+# Least privilege: the build job only reads the repository. Write access for
+# release creation is granted to the publish job alone.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: build-iso-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-iso-${{ github.ref }}-${{ github.event_name }}
+  # Do not cancel a tag or manual run while it may be creating its draft release.
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    env:
+      REFERENCE_ISO: ${{ runner.temp }}/celestial-5.1-amd64.iso
+      ROOTLESS_WORK: ${{ runner.temp }}/rootless-build
     steps:
       - name: Check out with history
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # the build timestamp comes from the commit date
+          fetch-depth: 0 # SOURCE_DATE_EPOCH comes from the commit date
 
       - name: Free disk space
         run: |
-          # The build tree needs about 15 GB; the runner ships with tools the
-          # image never uses.
+          # The rootless build unpacks a reference ISO, builds the tree and packs
+          # the new ISO, so it needs more space than the runner ships with.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
           sudo apt-get clean
           df -h /
 
-      - name: Build the ISO and run the gates
-        # Docker is required rather than the runner's rootless podman: the build
-        # chroot needs real device nodes, and an unprivileged user namespace
-        # leaves /dev/null a regular file (debootstrap cannot mknod it), which
-        # breaks package postinstalls in the chroot stage.
-        run: ./scripts/build-iso.sh --runtime docker
+      - name: Install rootless build tools
+        run: |
+          set -euo pipefail
+          # scripts/build-iso-rootless.sh needs podman, bsdtar and unsquashfs and
+          # refuses to run as root, so podman must work rootless for this user.
+          sudo apt-get update
+          sudo apt-get install -y podman squashfs-tools libarchive-tools uidmap
+          if ! grep -q "^${USER}:" /etc/subuid || ! grep -q "^${USER}:" /etc/subgid; then
+            sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
+          fi
+          # Ubuntu 24.04 restricts unprivileged user namespaces by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          podman system migrate || true
+          podman info >/dev/null
 
-      # BUILD-INFO, SHA512SUMS and the gate log are kilobytes. The ISO itself is
-      # deliberately not an artifact: it is 4.7 GB, well past the artifact
-      # storage quota, and GitHub caps release assets below 2 GiB.
-      - name: Upload the build log on failure
+      - name: Download the reference ISO
+        run: |
+          set -euo pipefail
+          # The rootless build takes the base tree, boot files and package pool
+          # from the published 5.1 image. Verify it against the release checksum.
+          curl -fL --retry 3 --retry-delay 5 -o "$REFERENCE_ISO" \
+            https://archive.org/download/celestial-5.1-amd64/celestial-5.1-amd64.iso
+          curl -fL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/SHA512SUMS" \
+            https://github.com/Aclevo/Celestial/releases/download/v5.1/SHA512SUMS
+          (cd "$RUNNER_TEMP" && sha512sum -c SHA512SUMS)
+
+      - name: Build the ISO with the rootless release path
+        run: |
+          set -euo pipefail
+          # --no-run skips the script's duplicated gate pass; the next step runs
+          # the canonical Makefile check list, including source-mode checks and
+          # the fast-startup squashfs gate without a failure mask.
+          ./scripts/build-iso-rootless.sh --release --no-run \
+            --reference "$REFERENCE_ISO" \
+            --work "$ROOTLESS_WORK" 2>&1 | tee build.log
+
+      - name: Run the nine build gates (same as make check)
+        run: |
+          set -euo pipefail
+          make check \
+            SQUASHFS="$ROOTLESS_WORK/binary/live/filesystem.squashfs" \
+            MANIFEST="$ROOTLESS_WORK/binary/live/filesystem.packages" \
+            2>&1 | tee iso/gates.log
+
+      - name: Prepare build metadata and release checksum
+        run: |
+          set -euo pipefail
+          iso=$(ls iso/celestial-*-rootless-amd64.iso | head -n1)
+          [ -n "$iso" ] && [ -f "$iso" ] || {
+            echo "::error::no rootless release ISO found under iso/"
+            exit 1
+          }
+          ./scripts/release-assets.sh "$iso"
+          # The rootless script does not write BUILD-INFO; record the fields the
+          # release job and reviewers need next to the checksum.
+          {
+            echo "commit: $(git rev-parse HEAD)"
+            echo "source_date_epoch: $(./scripts/source-date-epoch.sh)"
+            echo "iso: $(basename "$iso")"
+            echo "iso_bytes: $(stat -c %s "$iso")"
+            echo "sha256: $(sha256sum "$iso" | cut -d' ' -f1)"
+            echo "sha512: $(cut -d' ' -f1 iso/SHA512SUMS)"
+          } > iso/BUILD-INFO
+
+      # BUILD-INFO, SHA512SUMS and gates.log are tiny. The ISO is never an
+      # artifact or a release asset: it is just over 2.1 GiB, GitHub rejects
+      # release assets of 2 GiB or more, and the image is served by the
+      # Internet Archive.
+      - name: Upload build logging on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
           path: |
             build.log
-            binary.log
-            prepare.log
+            iso/gates.log
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload build metadata
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: build-metadata
@@ -73,30 +156,99 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      # The image itself is served from the Internet Archive: GitHub caps
-      # release assets below 2 GiB, and a 4.7 GB file is not an artifact. The
-      # release carries the checksum whose one line names that download.
-      - name: Prepare the release asset
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: ./scripts/release-assets.sh
+  publish-draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Only a newly created version tag push or an explicit manual run with a
+    # release_tag input can reach this job. Ordinary pushes and pull requests
+    # never publish a release.
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.event.created == true) ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Publish the release with the ISO checksum
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Download the build metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: build-metadata
+          path: release-metadata
+
+      - name: Create a brand-new draft release with the checksum
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_CREATED: ${{ github.event.created }}
+          MANUAL_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
-          version="${tag#v}"
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            tag="$MANUAL_TAG"
+          else
+            tag="$REF_NAME"
+          fi
+          printf 'release tag: %s\n' "$tag"
 
-          # build-iso.sh writes BUILD-INFO next to the ISO; the release body is
-          # built from it so the numbers can never drift from the image.
-          info=iso/BUILD-INFO
-          [ -s "$info" ] || { echo "::error::$info is missing"; exit 1; }
+          if ! printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::release tag '$tag' is not a version tag such as v5.2 or v5.2.0"
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = push ] && [ "$PUSH_CREATED" != true ]; then
+            echo "::error::tag $tag was not newly created; refusing to publish"
+            exit 1
+          fi
+
+          # Refuse before any write if any release, draft or published, already
+          # uses this tag. Existing releases and assets are never changed.
+          existing=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
+            --jq '.[].tag_name')
+          if printf '%s\n' "$existing" | grep -Fxq -- "$tag"; then
+            echo "::error::a release or draft for $tag already exists; refusing to modify it"
+            exit 1
+          fi
+
+          # A manual run must name a brand-new tag that does not exist yet. A
+          # newly created tag push is the release trigger, and the check above
+          # proves that no release uses it yet.
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "::error::tag $tag already exists; choose a new version tag"
+              exit 1
+            fi
+          fi
+
+          # Only the checksum file is attached; the ISO is never uploaded here.
+          [ -s release-metadata/SHA512SUMS ] || {
+            echo "::error::release-metadata/SHA512SUMS is missing"
+            exit 1
+          }
+          [ -s release-metadata/BUILD-INFO ] || {
+            echo "::error::release-metadata/BUILD-INFO is missing"
+            exit 1
+          }
+          info=release-metadata/BUILD-INFO
           iso=$(sed -n 's/^iso: //p' "$info")
           bytes=$(sed -n 's/^iso_bytes: //p' "$info")
           sha256=$(sed -n 's/^sha256: //p' "$info")
           sha512=$(sed -n 's/^sha512: //p' "$info")
+          [ -n "$iso" ] && [ -n "$bytes" ] && [ -n "$sha256" ] && [ -n "$sha512" ] || {
+            echo "::error::$info is incomplete"
+            exit 1
+          }
+          awk -v f="$iso" 'NF == 2 && $2 == f { found = 1 } END { exit !found }' \
+            release-metadata/SHA512SUMS || {
+            echo "::error::SHA512SUMS does not name $iso"
+            exit 1
+          }
+
+          version="${tag#v}"
           url="https://archive.org/download/celestial-${version}-amd64/${iso}"
           gib=$(awk -v b="$bytes" 'BEGIN { printf "%.2f", b / 1073741824 }')
 
@@ -117,6 +269,14 @@ jobs:
           with \`dd bs=4M status=progress oflag=sync\` and boot it.
           EOF
 
-          gh release view "$tag" >/dev/null 2>&1 ||
-            gh release create "$tag" --title "$tag" --notes-file release-notes.md
-          gh release upload "$tag" iso/SHA512SUMS --clobber
+          # Create a new draft with the asset in one call. There is no upload
+          # step against an existing release and no overwrite option anywhere.
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            gh release create "$tag" release-metadata/SHA512SUMS \
+              --draft --title "Celestial ${version}" \
+              --notes-file release-notes.md --target "$GITHUB_SHA"
+          else
+            gh release create "$tag" release-metadata/SHA512SUMS \
+              --draft --title "Celestial ${version}" \
+              --notes-file release-notes.md
+          fi

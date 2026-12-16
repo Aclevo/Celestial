@@ -125,7 +125,7 @@ sha512sum -c SHA512SUMS
 
 `SHA512SUMS` lists that one file, so the download is verified in a single step. `scripts/release-assets.sh` also deletes the `*.iso.part-*` files and `REASSEMBLE.txt` that releases before 5.0.0 shipped.
 
-`.github/workflows/build-iso.yml` runs the build on every push to `main` and on pull requests that touch the build, uploads `BUILD-INFO`, `SHA512SUMS` and `gates.log` (never the ISO), and on a `v*` tag creates the release and attaches `SHA512SUMS`. The image is uploaded to the Internet Archive item separately, under the file name the release notes link to.
+`.github/workflows/build-iso.yml` builds with `scripts/build-iso-rootless.sh --release` on every push to `main`, version tag push and pull request that touches the build, runs the same gates as `make check`, and uploads `BUILD-INFO`, `SHA512SUMS` and `gates.log` as workflow artifacts (never the ISO). A newly pushed `v*` tag or a manual run with a new `release_tag` creates a new draft release with `SHA512SUMS` attached; it refuses to modify an existing tag, release or asset. The image is uploaded to the Internet Archive item separately, under the file name the release notes link to.
 
 Mirror networks and CDN-backed object storage are still the usual long-term home for an image this size; the Internet Archive is what serves it today.
 
