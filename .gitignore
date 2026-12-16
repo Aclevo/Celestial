@@ -102,3 +102,18 @@ build-calamares.log
 /doc/calamares-verification/work/
 /doc/calamares-verification/*.log
 /doc/calamares-verification/live/*.txt
+
+# Paths that must not be committed.
+
+# Recovery verification: the VM disks, the unpacked kernel and the run logs
+# stay on the build machine. The tree keeps the guide and the screenshots.
+/doc/recovery-mode/work/
+/doc/recovery-mode/*.log
+
+# Release verification: the VM disks, screenshots in PPM and run logs stay on
+# the build machine. The tree keeps the report screenshots.
+/doc/release-verification/work/
+/doc/release-verification/*.log
+
+# Build logs from the test runs stay on the build machine.
+/build-*.log

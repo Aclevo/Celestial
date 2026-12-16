@@ -130,3 +130,18 @@ if [ -f /etc/celestial/fast-startup.conf ]; then
 	sed -i 's|^SWAPFILE=.*|SWAPFILE=/swap/swap.img|' /etc/celestial/fast-startup.conf
 	say "fast-startup: swap file moved to /swap/swap.img"
 fi
+
+# 7. The installed system keeps its journal across reboots, so the recovery
+#    screen and an administrator can read what happened before a failure. The
+#    live medium stays volatile: journald writes to RAM there. The drop-in is
+#    written here, in the target, and not shipped in config/includes.chroot,
+#    whose files the live session uses too. SystemMaxUse keeps the journal from
+#    growing without a limit.
+install -d -m 0755 /etc/systemd/journald.conf.d
+cat >/etc/systemd/journald.conf.d/50-celestial-persistent.conf <<'EOF'
+# Celestial: keep the journal across reboots, capped at 128 MB.
+[Journal]
+Storage=persistent
+SystemMaxUse=128M
+EOF
+say "journald: persistent journal on /var/log/journal, capped at 128M"

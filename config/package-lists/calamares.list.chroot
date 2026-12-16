@@ -29,3 +29,18 @@ efibootmgr
 # hwclock, for the Calamares hwclock job (util-linux moved it out of the
 # core package in trixie).
 util-linux-extra
+
+# The recovery screen (celestial.recovery=1). Its terminal and root shell are
+# VTE widgets inside the one recovery window: a second window needs a window
+# manager for keyboard focus, and no window manager is installed on purpose.
+# The VTE library and its binding are already there (libvte-2.91-0 is installed
+# for other apps); only the introspection data is missing. About 15 kB to
+# download, 80 kB installed, and it is the only package this screen adds.
+gir1.2-vte-2.91
+
+# grub-editenv, used by the recovery screen after a rollback: a one-shot entry
+# from "grub-reboot" must not send the next boot back into the old snapshot.
+# GRUB itself cannot always save that change on btrfs; the Linux tool can.
+# grub-common is about 30 kB to download and 40 MB installed, most of it the
+# /usr/share/grub fonts and themes that the live image does not need.
+grub-common

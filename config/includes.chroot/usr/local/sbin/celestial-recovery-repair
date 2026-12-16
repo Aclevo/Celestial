@@ -1,0 +1,135 @@
+#!/bin/sh
+# Repair the installed Celestial system from the recovery screen.
+#
+# usage: celestial-recovery-repair bootloader DEVICE
+#        celestial-recovery-repair filesystem DEVICE
+#        celestial-recovery-repair initramfs DEVICE
+#
+# The screen shows the device that celestial-recovery-target found and asks for
+# a yes before it calls this. The device arrives as an argument only; nothing
+# here reads a path from the screen.
+#
+# It re-runs the target checks itself (live medium, btrfs, Celestial marker), so
+# a stale or wrong argument cannot reach grub-install.
+set -eu
+
+# Same as the target helper: a service PATH may lack /usr/sbin.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+TARGET=/usr/local/sbin/celestial-recovery-target
+ROOT=/run/celestial-recovery/target
+
+say() { echo "i: $*"; }
+die() { echo "celestial-recovery-repair: $*" >&2; exit 1; }
+run() {
+	echo "i: + $*"
+	"$@"
+}
+
+[ "$(id -u)" -eq 0 ] || die "run as root"
+
+disk_of() {
+	_d=$(lsblk -ndo PKNAME "$1" 2>/dev/null | head -1 || true)
+	if [ -n "$_d" ]; then printf '/dev/%s\n' "$_d"; else printf '%s\n' "$1"; fi
+}
+
+ensure_target() {
+	# The helper is the one authority on what a target is: run its scan and
+	# accept the device only when the scan offers it. The scan writes a whole
+	# list before it is read: a "grep -q" on its output closes the pipe on the
+	# first match, which kills the scan with SIGPIPE before it unmounts its
+	# read-only probe, and the device then looks mounted to "btrfs check".
+	mkdir -p /run/celestial-recovery
+	list=/run/celestial-recovery/find.out
+	"$TARGET" find >"$list" 2>/dev/null || true
+	grep -qx "TARGET=$1" "$list" ||
+		die "$1 is not an installed Celestial system, or it is the live medium"
+}
+
+mount_root() {
+	out=$("$TARGET" root "$1") || die "cannot mount $1"
+	echo "$out" | grep -v '^TARGET=' || true
+	ROOT=$(printf '%s\n' "$out" | sed -n 's/^TARGET=//p' | head -1)
+	[ -n "$ROOT" ] || die "the target helper mounted nothing"
+}
+
+unmount_root() {
+	"$TARGET" umount >/dev/null 2>&1 || true
+}
+
+cmd_bootloader() {
+	dev=$1
+	disk=$(disk_of "$dev")
+	mount_root "$dev"
+	trap unmount_root EXIT
+
+	if [ -d /sys/firmware/efi ]; then
+		[ -d "$ROOT/boot/efi/EFI" ] ||
+			die "the ESP is not mounted at /boot/efi; the EFI boot loader cannot be repaired"
+		say "EFI system on $disk; the boot loader goes to $ROOT/boot/efi"
+		if ! chroot "$ROOT" grub-install --target=x86_64-efi \
+			--efi-directory=/boot/efi --bootloader-id=celestial --recheck; then
+			say "grub-install failed; retrying without a new NVRAM entry"
+			run chroot "$ROOT" grub-install --target=x86_64-efi \
+				--efi-directory=/boot/efi --bootloader-id=celestial \
+				--recheck --no-nvram || die "grub-install failed again"
+		fi
+		run chroot "$ROOT" efibootmgr -v || say "efibootmgr cannot list the NVRAM entries"
+	else
+		say "BIOS system on $disk; the boot loader goes to the disk MBR"
+		run chroot "$ROOT" grub-install --target=i386-pc --recheck \
+			--boot-directory=/boot "$disk" || die "grub-install failed"
+	fi
+
+	say "regenerating the GRUB menu"
+	run chroot "$ROOT" update-grub || die "update-grub failed"
+	run chroot "$ROOT" grub-script-check /boot/grub/grub.cfg ||
+		die "the new grub.cfg does not parse"
+	ls -l "$ROOT/boot/grub/grub.cfg" || true
+	say "boot loader repaired"
+}
+
+cmd_filesystem() {
+	dev=$1
+	ensure_target "$dev"
+	out=$("$TARGET" top "$dev" rw) || die "cannot mount $dev"
+	TOP=$(printf '%s\n' "$out" | sed -n 's/^TOP=//p' | head -1)
+	[ -n "$TOP" ] || die "the target helper mounted nothing"
+	trap '"$TARGET" umount >/dev/null 2>&1 || true' EXIT
+
+	# scrub reads every block and writes a corrected copy only from a second
+	# copy. On a single disk it finds errors and cannot repair them; the report
+	# says which. It is safe on the mounted file system.
+	say "scrubbing the file system (this reads every block)"
+	run btrfs scrub start -B "$TOP" || say "scrub reported an error; read the text above"
+	say "device statistics"
+	run btrfs device stats "$TOP" || true
+
+	"$TARGET" umount >/dev/null 2>&1 || true
+	# btrfs check refuses a mounted file system. --readonly writes nothing;
+	# there is no --repair here on purpose: it can destroy data.
+	say "checking the file system read-only (this takes minutes)"
+	if run btrfs check --readonly "$dev"; then
+		say "the file system check found no error"
+	else
+		die "btrfs check found an error; do not run btrfs check --repair without advice"
+	fi
+}
+
+cmd_initramfs() {
+	dev=$1
+	mount_root "$dev"
+	trap unmount_root EXIT
+	say "rebuilding the initramfs for every installed kernel"
+	run chroot "$ROOT" update-initramfs -u -k all || die "update-initramfs failed"
+	ls -l "$ROOT"/boot/initrd.img-* 2>/dev/null || true
+	say "initramfs rebuilt"
+}
+
+case ${1:-} in
+bootloader) shift; cmd_bootloader "${1:?usage: repair bootloader DEVICE}" ;;
+filesystem) shift; cmd_filesystem "${1:?usage: repair filesystem DEVICE}" ;;
+initramfs) shift; cmd_initramfs "${1:?usage: repair initramfs DEVICE}" ;;
+*) die "usage: $0 bootloader|filesystem|initramfs DEVICE" ;;
+esac

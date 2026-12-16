@@ -1,0 +1,296 @@
+#!/bin/sh
+# Find, mount and unmount the Celestial system installed on a disk.
+#
+# usage: celestial-recovery-target find
+#        celestial-recovery-target snapshots DEVICE
+#        celestial-recovery-target top DEVICE [ro|rw]
+#        celestial-recovery-target root DEVICE
+#        celestial-recovery-target rollback DEVICE SNAPSHOT_NUMBER
+#        celestial-recovery-target umount
+#
+# The recovery screen (celestial.recovery=1) runs this as root. The records the
+# screen reads are the KEY=value lines on stdout; every other line is progress
+# text and goes into the same log. Nothing here asks a question: the screen
+# shows the target from "find" and asks for the yes before it calls "top",
+# "root" or "rollback".
+#
+# The safety rules live here, so no screen can bypass them:
+#   - the disk the live medium booted from is never a candidate, and neither is
+#     any of its partitions (a USB stick or the ISO reads as one disk);
+#   - a candidate must carry the Celestial marker on its @ subvolume:
+#     @/etc/fstab, @/etc/celestial and @/etc/os-release with ID=celestial;
+#   - a device that is mounted is skipped;
+#   - "find" and "snapshots" mount read-only and unmount again before they
+#     return. Only "top", "root" and "rollback" mount read-write.
+set -eu
+
+# The screen runs as a systemd service, and a service can start with a shorter
+# PATH than a login shell. Set the full list here so the helper finds its tools
+# whatever starts it.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+BASE=/run/celestial-recovery
+TOP=$BASE/top
+ROOT=$BASE/target
+ROLLBACK=/usr/local/sbin/celestial-snapshot-rollback
+
+say() { echo "i: $*"; }
+die() { echo "celestial-recovery-target: $*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run as root"
+
+live_device() {
+	# The medium the live system booted from: /dev/sr0 for the ISO, a partition
+	# of the stick for a USB boot. live-boot mounts it at /run/live/medium.
+	_src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null || true)
+	_src=${_src%%\[*}
+	[ -n "$_src" ] || return 0
+	printf '%s\n' "$_src"
+}
+
+disk_of() { # disk_of DEVICE - the whole disk, or the device itself
+	_d=$(lsblk -ndo PKNAME "$1" 2>/dev/null | head -1 || true)
+	if [ -n "$_d" ]; then
+		printf '/dev/%s\n' "$_d"
+	else
+		printf '%s\n' "$1"
+	fi
+}
+
+on_live_disk() { # on_live_disk DEVICE
+	_live=$(live_device)
+	[ -n "$_live" ] || return 1
+	[ "$1" = "$_live" ] && return 0
+	[ "$(disk_of "$1")" = "$(disk_of "$_live")" ] && return 0
+	return 1
+}
+
+is_celestial_root() { # is_celestial_root PATH-TO-ROOT-OF-@
+	[ -f "$1/etc/fstab" ] || return 1
+	[ -d "$1/etc/celestial" ] || return 1
+	grep -q '^ID=celestial' "$1/etc/os-release" 2>/dev/null || return 1
+	return 0
+}
+
+is_celestial_top() { is_celestial_root "$1/@"; }
+
+mounted() { mountpoint -q "$1"; }
+
+clean_probes() {
+	# A probe mount that a killed or ended "find" left behind makes every
+	# later find skip that disk, and it makes "btrfs check" refuse the device.
+	# The screen owns this directory, so these mounts are ours.
+	for _p in "$BASE"/probe.*; do
+		[ -d "$_p" ] || continue
+		umount "$_p" 2>/dev/null || umount -l "$_p" 2>/dev/null || true
+		rmdir "$_p" 2>/dev/null || true
+	done
+}
+
+unmounter() {
+	clean_probes
+	for _m in "$ROOT" "$TOP"; do
+		_i=0
+		while mounted "$_m" && [ "$_i" -lt 5 ]; do
+			umount -R "$_m" 2>/dev/null ||
+				umount -R -l "$_m" 2>/dev/null || true
+			_i=$((_i + 1))
+		done
+		rmdir "$_m" 2>/dev/null || true
+	done
+}
+
+ensure_target() { # ensure_target DEVICE - refuse anything "find" would not offer
+	on_live_disk "$1" && die "$1 is the disk the live system booted from"
+	"$0" find >/dev/null 2>&1 || true
+	_fs=$(lsblk -no FSTYPE "$1" 2>/dev/null | head -1 || true)
+	[ -n "$_fs" ] || die "$1 is not a block device with a file system"
+	[ "$_fs" = btrfs ] || die "$1 is not btrfs"
+}
+
+cmd_find() {
+	mkdir -p "$BASE"
+	clean_probes
+	live=$(live_device)
+	if [ -n "$live" ]; then
+		say "live medium: $live ($(disk_of "$live")); that disk is never touched"
+	else
+		say "warning: no live medium at /run/live/medium"
+	fi
+	n=0
+	# lsblk reads the sysfs tree and the cache. blkid probes every drive, and
+	# one probe of an empty floppy drive took minutes here, which left the
+	# screen with no disk to show.
+	for dev in $(lsblk -lnpo NAME,FSTYPE 2>/dev/null |
+		awk '$2 == "btrfs" { print $1 }' | sort); do
+		if on_live_disk "$dev"; then
+			say "skipped $dev: it is the disk of the live medium"
+			continue
+		fi
+		if findmnt -no TARGET "$dev" >/dev/null 2>&1; then
+			say "skipped $dev: it is mounted"
+			continue
+		fi
+		tmp=$(mktemp -d "$BASE/probe.XXXXXX")
+		if ! mount -o ro,subvolid=5 "$dev" "$tmp" 2>/dev/null; then
+			say "skipped $dev: cannot mount its btrfs top level read-only"
+			rmdir "$tmp" 2>/dev/null || true
+			continue
+		fi
+		if ! is_celestial_top "$tmp"; then
+			say "skipped $dev: no Celestial system on subvolume @"
+			umount "$tmp" 2>/dev/null ||
+				umount -l "$tmp" 2>/dev/null || true
+			rmdir "$tmp" 2>/dev/null || true
+			continue
+		fi
+		kernel=$(ls -1 "$tmp"/@/boot/vmlinuz-* 2>/dev/null |
+			sed 's|.*/vmlinuz-||' | sort -V | tail -1 || true)
+		snaps=0
+		for d in "$tmp"/@snapshots/[0-9]*; do
+			[ -f "$d/info.xml" ] && snaps=$((snaps + 1))
+		done
+		printf 'TARGET=%s\n' "$dev"
+		printf 'UUID=%s\n' "$(lsblk -no UUID "$dev" 2>/dev/null | head -1)"
+		printf 'DISK=%s\n' "$(disk_of "$dev")"
+		printf 'KERNEL=%s\n' "${kernel:-unknown}"
+		printf 'SNAPSHOTS=%s\n' "$snaps"
+		printf 'AVAIL=%s\n' "$(df -h --output=avail "$tmp" 2>/dev/null | tail -1 | tr -d ' ')"
+		printf 'END\n'
+		umount "$tmp" 2>/dev/null || umount -l "$tmp" 2>/dev/null || true
+		rmdir "$tmp" 2>/dev/null || true
+		n=$((n + 1))
+	done
+	printf 'COUNT=%s\n' "$n"
+	[ "$n" -gt 0 ] || say "no installed Celestial system found"
+}
+
+cmd_snapshots() {
+	dev=${1:?usage: snapshots DEVICE}
+	on_live_disk "$dev" && die "$dev is the disk of the live medium"
+	mkdir -p "$BASE"
+	unmounter
+	tmp=$(mktemp -d "$BASE/snap.XXXXXX")
+	# The trap runs on the "die" paths below as well, so the read-only mount
+	# never outlives this call.
+	trap 'umount "$tmp" 2>/dev/null || umount -l "$tmp" 2>/dev/null || true; rmdir "$tmp" 2>/dev/null || true' EXIT
+	mount -o ro,subvolid=5 "$dev" "$tmp" || die "cannot mount $dev read-only"
+	is_celestial_top "$tmp" || die "$dev does not hold a Celestial system"
+	[ -d "$tmp/@snapshots" ] || die "$dev has no @snapshots subvolume"
+	for num in $(ls -1 "$tmp/@snapshots" 2>/dev/null | grep -E '^[0-9]+$' | sort -n); do
+		dir=$tmp/@snapshots/$num
+		[ -f "$dir/info.xml" ] || continue
+		snap=$dir/snapshot
+		date=$(sed -n 's:.*<date>\(.*\)</date>.*:\1:p' "$dir/info.xml" | head -1)
+		desc=$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$dir/info.xml" | head -1)
+		type=$(sed -n 's:.*<type>\(.*\)</type>.*:\1:p' "$dir/info.xml" | head -1)
+		# A snapshot can only be restored when it holds a system: /etc and one
+		# kernel. A read-only check keeps "ro=true" honest.
+		restorable=no
+		if [ -d "$snap/etc" ] && ls "$snap"/boot/vmlinuz-* >/dev/null 2>&1 &&
+			[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
+			restorable=yes
+		fi
+		printf 'NUM=%s\n' "$num"
+		printf 'DATE=%s\n' "${date:-unknown}"
+		printf 'TYPE=%s\n' "${type:-single}"
+		printf 'DESC=%s\n' "${desc:-snapshot $num}"
+		printf 'RESTORABLE=%s\n' "$restorable"
+		printf 'END\n'
+	done
+}
+
+cmd_top() {
+	dev=${1:?usage: top DEVICE [ro|rw]}
+	mode=${2:-rw}
+	on_live_disk "$dev" && die "$dev is the disk of the live medium"
+	unmounter
+	mkdir -p "$TOP"
+	opts=subvolid=5
+	[ "$mode" = ro ] && opts=$opts,ro
+	mount -o "$opts" "$dev" "$TOP" || die "cannot mount $dev"
+	if ! is_celestial_top "$TOP"; then
+		unmounter
+		die "$dev does not hold a Celestial system"
+	fi
+	printf 'TOP=%s\n' "$TOP"
+}
+
+cmd_root() {
+	dev=${1:?usage: root DEVICE}
+	on_live_disk "$dev" && die "$dev is the disk of the live medium"
+	unmounter
+	mkdir -p "$ROOT"
+	mount -o "subvol=@" "$dev" "$ROOT" || die "cannot mount subvolume @ of $dev"
+	if ! is_celestial_root "$ROOT"; then
+		unmounter
+		die "$dev does not hold a Celestial system"
+	fi
+	# @snapshots, so the GRUB menu update-grub regenerates keeps the snapshot
+	# submenu. A missing @snapshots is not fatal: the repair still helps.
+	if [ -d "$ROOT/.snapshots" ]; then
+		if mount -o "subvol=@snapshots" "$dev" "$ROOT/.snapshots" 2>/dev/null; then
+			say "mounted @snapshots at $ROOT/.snapshots"
+		else
+			say "warning: cannot mount @snapshots"
+		fi
+	fi
+	# The EFI system partition, from the installed fstab. Without it the EFI
+	# boot loader cannot be repaired, and the repair script says so.
+	esp=$(awk '$1 !~ /^#/ && $2 == "/boot/efi" { print $1; exit }' \
+		"$ROOT/etc/fstab" 2>/dev/null || true)
+	if [ -n "$esp" ]; then
+		mkdir -p "$ROOT/boot/efi"
+		if mount -o rw "$esp" "$ROOT/boot/efi" 2>/dev/null; then
+			say "mounted the ESP $esp at $ROOT/boot/efi"
+		else
+			say "warning: cannot mount the ESP $esp"
+		fi
+	fi
+	for d in dev proc sys run; do
+		mount --bind "/$d" "$ROOT/$d" || say "warning: cannot bind /$d"
+	done
+	if [ -d /sys/firmware/efi ]; then
+		mount -t efivarfs efivarfs "$ROOT/sys/firmware/efi/efivars" 2>/dev/null ||
+			say "warning: cannot mount efivars"
+	fi
+	printf 'TARGET=%s\n' "$ROOT"
+	printf 'ESP=%s\n' "${esp:-none}"
+}
+
+cmd_rollback() {
+	dev=${1:?usage: rollback DEVICE SNAPSHOT_NUMBER}
+	num=${2:?usage: rollback DEVICE SNAPSHOT_NUMBER}
+	on_live_disk "$dev" && die "$dev is the disk of the live medium"
+	unmounter
+	mkdir -p "$TOP"
+	# Read-write: the top level is where @ is renamed and the chosen snapshot
+	# becomes the new @. No @ is mounted, so nothing is in use.
+	mount -o subvolid=5,rw "$dev" "$TOP" || die "cannot mount $dev read-write"
+	trap 'unmounter' EXIT
+	is_celestial_top "$TOP" || die "$dev does not hold a Celestial system"
+	"$ROLLBACK" --top "$TOP" "$num" || die "the rollback failed"
+	# A one-shot entry from "grub-reboot" may still name an old snapshot. With @
+	# restored, booting that entry again would hide the restore, so clear it
+	# while the top level is mounted. GRUB itself cannot always save the change
+	# on btrfs; the Linux tool can.
+	if [ -f "$TOP/@/boot/grub/grubenv" ]; then
+		if grub-editenv "$TOP/@/boot/grub/grubenv" unset next_entry; then
+			say "cleared the one-shot boot entry of the installed GRUB menu"
+		else
+			say "warning: cannot clear the one-shot boot entry"
+		fi
+	fi
+	printf 'ROLLBACK=%s\n' "$num"
+}
+
+case ${1:-} in
+find) cmd_find ;;
+snapshots) shift; cmd_snapshots "$@" ;;
+top) shift; cmd_top "$@" ;;
+root) shift; cmd_root "$@" ;;
+rollback) shift; cmd_rollback "$@" ;;
+umount) unmounter; printf 'UNMOUNTED=yes\n' ;;
+*) die "usage: $0 find|snapshots|top|root|rollback|umount" ;;
+esac
