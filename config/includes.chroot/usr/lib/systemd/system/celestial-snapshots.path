@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for new or removed Celestial snapshots
+
+[Path]
+PathModified=/.snapshots
+
+[Install]
+WantedBy=paths.target

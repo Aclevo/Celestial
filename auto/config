@@ -42,9 +42,7 @@ lb config noauto \
 --chroot-squashfs-compression-type "xz -b 1M -Xbcj x86" \
 --clean \
 --debconf-frontend noninteractive \
---debian-installer live \
---debian-installer-distribution trixie \
---debian-installer-gui true \
+--debian-installer false \
 --debootstrap-options "--include=apt-transport-https,ca-certificates,openssl" \
 --distribution trixie \
 --firmware-binary true \

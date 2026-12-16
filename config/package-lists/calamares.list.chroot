@@ -1,0 +1,31 @@
+#Title: Calamares installer and snapshot tools
+# The live image is the installer payload: Calamares unpacks the live
+# filesystem. Everything the install needs offline must already be installed
+# here, because the medium carries no package pool and the install has no
+# network.
+#
+# Both builds read this list: live-build installs it into the chroot, and
+# scripts/prepare-calamares.sh installs the same names into the tree that the
+# rootless build copies from the reference ISO.
+
+# The installer (3.3.14 in trixie). It recommends btrfs-progs and
+# squashfs-tools; the build uses --no-install-recommends, so both are listed.
+calamares
+btrfs-progs
+squashfs-tools
+
+# Snapshots and the Btrfs layout.
+snapper
+
+# GRUB for the installed system. grub-common alone cannot install a boot
+# loader: /usr/sbin/grub-install and grub-mkconfig come from grub2-common, and
+# the -bin packages carry the modules for each firmware. Calamares runs
+# grub-install inside the unpacked live tree, so all three must be there.
+grub2-common
+grub-pc-bin
+grub-efi-amd64-bin
+efibootmgr
+
+# hwclock, for the Calamares hwclock job (util-linux moved it out of the
+# core package in trixie).
+util-linux-extra

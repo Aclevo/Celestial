@@ -17,7 +17,7 @@ The documentation on configuring this project can be found here: https://debian-
 - Desktop: KDE Plasma 6.3.6 (Wayland session by default, Plasma X11 session available)
 - Display manager: SDDM (Breeze theme)
 - KDE applications: Dolphin, Konsole, Kate, Ark, Spectacle, Gwenview
-- Live system (runs entirely in memory, unlock password `live`) and graphical/text installer
+- Live system (runs entirely in memory, unlock password `live`) and the Calamares installer (offline; Btrfs with zstd:3 and snapper snapshots)
 - Swap: `zram-tools` gives the session a compressed swap device sized to RAM (zstd, priority 100, `/etc/default/zramswap`) with `vm.swappiness = 100`, so a full session compresses pages instead of stalling
 - Fast Startup: "Shut Down (Fast Startup)" logs the session out and hibernates the kernel, and the next power-on resumes it straight to the login screen. It provisions its own resume-capable swap area on the installed system; the live session refuses it, because its zram swap cannot hold a hibernation image. See `doc/md/fast-startup.md`
 

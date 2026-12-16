@@ -1,0 +1,57 @@
+#!/bin/sh
+# Celestial Linux - do not lock the live session.
+#
+# Plasma locks the session after a few idle minutes. On the live medium that
+# hides the desktop and the Calamares window behind a greeter, and an install
+# that takes longer than the idle timeout cannot be completed at all. The live
+# account has no data to protect, so turn autolock off for that account only.
+# The installed system keeps the stock Plasma behaviour: this writes
+# /home/<live user>/.config, which unpackfs does not copy.
+. /usr/lib/live/config.sh
+
+Cmdline ()
+{
+	for _PARAMETER in ${LIVE_CONFIG_CMDLINE}
+	do
+		case "${_PARAMETER}" in
+			live-config.username=*|username=*)
+				LIVE_USERNAME="${_PARAMETER#*username=}"
+				;;
+		esac
+	done
+}
+
+Init ()
+{
+	[ -n "${LIVE_USERNAME}" ] || exit 0
+
+	if component_was_executed "celestial-no-autolock"
+	then
+		exit 0
+	fi
+
+	echo -n " celestial-no-autolock"
+}
+
+Config ()
+{
+	_HOME="/home/${LIVE_USERNAME}"
+	[ -d "${_HOME}" ] || exit 0
+
+	install -d -o "${LIVE_USERNAME}" -g "${LIVE_USERNAME}" -m 0700 \
+		"${_HOME}/.config"
+	cat >"${_HOME}/.config/kscreenlockerrc" <<-EOF
+	[Daemon]
+	Autolock=false
+	Timeout=0
+	LockOnResume=false
+	EOF
+	chown "${LIVE_USERNAME}:" "${_HOME}/.config/kscreenlockerrc"
+
+	# Creating state file
+	touch /var/lib/live/config/celestial-no-autolock
+}
+
+Cmdline
+Init
+Config

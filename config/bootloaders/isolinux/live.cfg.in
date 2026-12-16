@@ -20,11 +20,11 @@ label live-@FLAVOUR@-french
         initrd @INITRD@
         append @APPEND_LIVE@ locales=fr_FR.UTF-8
 
-label installgui
-    menu label ^Install
-	linux /install/gtk/vmlinuz
-	initrd /install/gtk/initrd.gz
-	append video=vesa:ywrap,mtrr vga=788 @APPEND_INSTALL@ --- quiet
+label installcalamares
+	menu label ^Install Celestial (Calamares)
+	linux @LINUX@
+	initrd @INITRD@
+	append @APPEND_LIVE@ celestial.installer=1
 
 menu begin advanced
 	menu title Advanced options
@@ -36,8 +36,6 @@ menu begin advanced
 		initrd @INITRD@
 		append @APPEND_LIVE_FAILSAFE@
 
-	# The text installer entry is gone: the image is graphical only (see
-	# scripts/prepare-installer.sh).
 
 	label hdt
 		menu label ^Hardware Detection Tool (HDT)

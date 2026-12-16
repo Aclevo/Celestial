@@ -91,3 +91,14 @@ id_ed25519.*
 .DS_Store
 __pycache__/
 *.pyc
+
+# Rootless build tree: a whole unpacked image, never commit it
+/.rootless-build/
+build-calamares.log
+
+# Calamares verification: the VM disks, kernel, initrd, payload image and the
+# run logs stay on the build machine. The tree keeps the report, the notes and
+# the screenshots.
+/doc/calamares-verification/work/
+/doc/calamares-verification/*.log
+/doc/calamares-verification/live/*.txt

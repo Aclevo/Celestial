@@ -5,11 +5,12 @@
 # chroot, and a machine without root cannot do that. This script rebuilds the
 # image without root, and without live-build, in these steps:
 #
-#   1. take the root filesystem, bootloaders, installer and package pool from a
-#      reference Celestial ISO (unsquashfs instead of debootstrap),
-#   2. copy config/includes.chroot over that tree, as live-build does, then
-#      apply the size hooks to it (config/hooks/normal/0800*.hook.chroot
-#      file-by-file, config/hooks/normal/0900*.hook.binary as it is written),
+#   1. take the root filesystem, bootloaders and package pool from a reference
+#      Celestial ISO (unsquashfs instead of debootstrap),
+#   2. install the Calamares installer and its Btrfs tools into that tree, copy
+#      config/includes.chroot over it, as live-build does, then apply the size
+#      hooks to it (config/hooks/normal/0800*.hook.chroot file-by-file,
+#      config/hooks/normal/0900*.hook.binary as it is written),
 #   3. drop the apps the image holds back, hardlink the duplicate files, drop
 #      the build leftovers and the modules whose firmware is gone, then pack
 #      live/filesystem.squashfs with the
@@ -44,28 +45,20 @@
 # build can never replace the release image.
 #
 # The installer this build writes onto the medium:
-#   the reference image carries no .udeb files and no debian-installer index, so
-#   d-i stops at "Load installer components from installation media" and cannot
-#   install. --installer-iso takes the udebs and the gtk initrd of a Debian
-#   installer image of the same release (a netinst ISO), --installer-udeb adds
-#   the live-installer udeb that image does not carry, and
-#   scripts/prepare-installer.sh copies them in, makes the menu graphical only
-#   and rewrites every pool index and checksum file. The text installer and its
-#   initrd leave the medium with it.
+#   Calamares, installed into the live root filesystem. It unpacks
+#   /run/live/medium/live/filesystem.squashfs, so the install needs no network
+#   and no package pool. scripts/prepare-calamares.sh installs the package set
+#   into the tree and removes the old Debian installer payload (install/, the
+#   .udeb files and the d-i index); the Calamares boot entry is added to
+#   isolinux and GRUB. The installed layout is Btrfs with zstd:3 and snapshots.
 #
 # usage: scripts/build-iso-rootless.sh [--reference ISO] [--squashfs FILE]
 #                                     [--work DIR] [--no-run]
-#                                     [--installer-iso ISO]
-#                                     [--installer-udeb FILE]
 #                                     [--release | --test | --test-xz]
 #   --reference ISO   image to take the tree, boot files and pool from
 #   --squashfs FILE   reuse an already packed live/filesystem.squashfs
 #   --work DIR        scratch directory (default: ./.rootless-build)
 #   --no-run          do not run the gates at the end
-#   --installer-iso ISO   Debian installer image to take the udebs and the gtk
-#                         initrd from (the graphical installer needs it)
-#   --installer-udeb FILE udeb the installer image does not carry, repeatable
-#                         (live-installer_58_amd64.udeb)
 #   --release         xz from auto/config, the ISO that ships (default)
 #   --test            zstd 19 test ISO, the fastest pack
 #   --test-xz         xz with a 256 KiB dictionary test ISO
@@ -94,8 +87,6 @@ cd "$REPO_ROOT"
 
 REFERENCE=${CELESTIAL_REFERENCE_ISO:-}
 SQUASHFS=${CELESTIAL_SQUASHFS:-}
-INSTALLER_ISO=${CELESTIAL_INSTALLER_ISO:-}
-INSTALLER_UDEBS=()
 WORK=${CELESTIAL_ROOTLESS_WORK:-$REPO_ROOT/.rootless-build}
 RUN_GATES=1
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
@@ -132,14 +123,6 @@ while [ $# -gt 0 ]; do
 	--release) MODE=release ;;
 	--test) MODE=test ;;
 	--test-xz) MODE=test-xz ;;
-	--installer-iso)
-		INSTALLER_ISO=${2:?--installer-iso needs a value}
-		shift
-		;;
-	--installer-udeb)
-		INSTALLER_UDEBS+=("${2:?--installer-udeb needs a value}")
-		shift
-		;;
 	-h | --help)
 		usage
 		exit 0
@@ -159,12 +142,6 @@ done
 podman info >/dev/null 2>&1 || die "podman is not usable as this user"
 [ -n "$REFERENCE" ] || die "no reference ISO: pass --reference ISO or set CELESTIAL_REFERENCE_ISO"
 [ -f "$REFERENCE" ] || die "no ISO at '$REFERENCE'"
-[ -n "$INSTALLER_ISO" ] ||
-	die "no installer image: pass --installer-iso ISO (see the note in the header)"
-[ -f "$INSTALLER_ISO" ] || die "no ISO at '$INSTALLER_ISO'"
-for udeb in ${INSTALLER_UDEBS[@]+"${INSTALLER_UDEBS[@]}"}; do
-	[ -f "$udeb" ] || die "no udeb at '$udeb'"
-done
 
 VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.0.0)
 VERSION=${VERSION:-5.0.0}
@@ -197,6 +174,34 @@ if [ -z "$(ls -A "$ROOTFS" 2>/dev/null)" ]; then
 	STEP "unpacking live/filesystem.squashfs into $ROOTFS"
 	unsquashfs -no-progress -d "$ROOTFS" "$BINARY/live/filesystem.squashfs" >/dev/null
 fi
+
+# 2a. The installer. Calamares and its Btrfs tools go into the tree before
+#     config/includes.chroot, so the project's /etc/calamares config wins over
+#     anything a package ships. One package list drives both builds.
+STEP "installing the Calamares package set into the tree"
+"$REPO_ROOT/scripts/prepare-calamares.sh" tree "$ROOTFS"
+
+# 2a2. Lock every update-grub caller, Debian's postinst included. The package
+#      file /usr/sbin/update-grub moves to update-grub.distrib and the wrapper
+#      of config/includes.chroot (2b) takes its place. The diversion record
+#      makes that survive an upgrade of grub2-common: dpkg then writes the
+#      package file to update-grub.distrib and leaves the wrapper alone.
+#      dpkg-divert needs a chroot, so this runs in the container like 2a; the
+#      host stays rootless.
+STEP "diverting /usr/sbin/update-grub to update-grub.distrib"
+podman run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+	-v "$ROOTFS":/tree "$CONTAINER_IMAGE" bash -c '
+	set -eu
+	if chroot /tree dpkg-divert --list |
+		grep -qx "local diversion of /usr/sbin/update-grub to /usr/sbin/update-grub.distrib"; then
+		echo "I: update-grub is already diverted"
+		exit 0
+	fi
+	chroot /tree dpkg-divert --add --rename --divert /usr/sbin/update-grub.distrib /usr/sbin/update-grub
+	test -x /tree/usr/sbin/update-grub.distrib
+	# The rename must leave dpkg able to read its own database.
+	chroot /tree dpkg -s grub2-common >/dev/null
+'
 
 # 2b. The files of config/includes.chroot. live-build copies them into the chroot
 #     at the end of its chroot stage, so the root build always ships the current
@@ -512,6 +517,11 @@ find "$ROOTFS/var/cache" -mindepth 1 -maxdepth 1 ! -name debconf -exec rm -rf {}
 mkdir -p "$ROOTFS/var/cache/man"
 STEP "leftovers gone: $(du -sb "$ROOTFS" | cut -f1) bytes left in the tree"
 
+# 6a. The package manifest. Record every package the tree now holds, including
+#     the Calamares set, in the two columns check-package-manifest.sh renders.
+STEP "recording the package manifest"
+"$REPO_ROOT/scripts/prepare-calamares.sh" manifest "$ROOTFS" "$BINARY/live/filesystem.packages"
+
 # 6. Drop the kernel modules of the drivers whose firmware this image no longer
 #    ships (see config/hooks/normal/0800-remove-large-firmware.hook.chroot).
 #    Delete this block to keep them. The 29 module files are:
@@ -632,30 +642,11 @@ fi
 STEP "trimming the installer pool"
 (cd "$BINARY" && sh "$REPO_ROOT/config/hooks/normal/0900-remove-large-firmware.hook.binary")
 
-# 5a2. The graphical installer payload. The reference image has install/gtk but no
-#      .udeb files and no debian-installer index, so d-i stops at "Load installer
-#      components". The script takes the udebs, the d-i index and the gtk initrd
-#      from a Debian installer image of the same release, adds the extra udebs,
-#      makes the menu graphical only and rewrites the pool indexes.
-STEP "restoring the graphical installer"
-"$REPO_ROOT/scripts/prepare-installer.sh" "$BINARY" "$INSTALLER_ISO" \
-	${INSTALLER_UDEBS[@]+"${INSTALLER_UDEBS[@]}"}
-
-# 5b. The two copies of the installer kernel are the same file: hardlink them,
-#     so xorriso -cache-inodes stores the 12,171,200 bytes once.
-STEP "hardlinking the identical installer kernels"
-if [ -f "$BINARY/install/vmlinuz" ] && [ -f "$BINARY/install/gtk/vmlinuz" ]; then
-	if [ "$BINARY/install/vmlinuz" -ef "$BINARY/install/gtk/vmlinuz" ]; then
-		STEP "already hardlinked"
-	elif cmp -s "$BINARY/install/vmlinuz" "$BINARY/install/gtk/vmlinuz"; then
-		mkdir -p "$BINARY/install/gtk"
-		chmod u+w "$BINARY/install/gtk"
-		ln -f "$BINARY/install/vmlinuz" "$BINARY/install/gtk/vmlinuz"
-		STEP "install/gtk/vmlinuz linked to install/vmlinuz ($(stat -c %s "$BINARY/install/vmlinuz") bytes once)"
-	else
-		STEP "the two installer kernels differ, left alone"
-	fi
-fi
+# 5a. The Calamares installer medium. Remove the Debian installer payload and
+#     its menu entries, add the Calamares boot entry to isolinux and GRUB, and
+#     rebuild Release and the checksum files.
+STEP "preparing the Calamares installer medium"
+"$REPO_ROOT/scripts/prepare-calamares.sh" binary "$BINARY"
 
 # 6. The ISO. The arguments are the ones live-build recorded in .disk/mkisofs
 #    of the reference image, with the volume label and output changed.

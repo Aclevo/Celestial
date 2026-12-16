@@ -1,0 +1,18 @@
+[Unit]
+Description=Update the GRUB menu with Celestial snapshots
+After=local-fs.target
+
+[Service]
+Type=oneshot
+# A new snapshot fires this service through celestial-snapshots.path. Two
+# update-grub runs at once (this one, the install end, apt, or an
+# administrator) fight over /boot/grub/grub.cfg.new: one moves it into place
+# and the other then fails with "cannot open `/boot/grub/grub.cfg.new': No
+# such file or directory". /usr/sbin/update-grub is a wrapper that takes
+# /run/lock/celestial-grub.lock and then runs update-grub.distrib, so every
+# caller, including Debian's postinst, is serialised. Do not add a second
+# flock here: flock is not re-entrant and the wrapper would wait 300 s on
+# itself.
+ExecStartPre=/bin/sleep 5
+ExecStart=/usr/sbin/update-grub
+Nice=10

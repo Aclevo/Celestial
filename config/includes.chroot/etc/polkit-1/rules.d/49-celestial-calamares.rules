@@ -1,0 +1,12 @@
+// The live session runs Calamares as root. The live account (live-config
+// creates it as "user") is the only one on the medium and already has
+// passwordless sudo; this rule keeps the installer's standard pkexec path from
+// asking for a password it does not have.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/bin/calamares" &&
+        (subject.user == "user" || subject.isInGroup("users")) &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Install Celestial
+GenericName=Install the system
+Comment=Install Celestial Linux on this computer (Btrfs, snapshots)
+Exec=/usr/local/bin/celestial-install
+TryExec=/usr/local/bin/celestial-install
+Icon=drive-harddisk
+Terminal=false
+Categories=System;
+Keywords=install;calamares;setup;

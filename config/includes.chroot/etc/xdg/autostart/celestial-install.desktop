@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Celestial installer
+Comment=Start Calamares when the install boot entry asked for it
+Exec=/usr/local/bin/celestial-install --autostart
+TryExec=/usr/local/bin/celestial-install
+Terminal=false
+OnlyShowIn=KDE;
+X-KDE-autostart-after=panel

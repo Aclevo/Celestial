@@ -1,0 +1,51 @@
+#!/bin/sh
+# Add read-only Celestial snapshots to the GRUB menu.
+#
+# grub-btrfs is not packaged in Debian trixie, so this small generator does the
+# one job the menu needs: find the read-only snapshots under /.snapshots, read
+# the kernel and initrd from each one, and emit an entry that boots the
+# snapshot subvolume read-only. The boot-time service and path unit rerun
+# update-grub, which runs this script again.
+set -eu
+
+[ -d /.snapshots ] || exit 0
+[ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = btrfs ] || exit 0
+UUID=$(grub-probe -t fs_uuid / 2>/dev/null) || exit 0
+[ -n "$UUID" ] || exit 0
+
+entries=0
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
+
+for dir in /.snapshots/[0-9]*; do
+	[ -f "$dir/info.xml" ] || continue
+	snap=$dir/snapshot
+	[ -d "$snap" ] || continue
+	n=${dir##*/}
+	[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ] || continue
+	kernel=$(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
+	[ -n "$kernel" ] || continue
+	ver=${kernel##*/vmlinuz-}
+	initrd=$snap/boot/initrd.img-$ver
+	[ -f "$initrd" ] || initrd=$(ls -1 "$snap"/boot/initrd.img-* 2>/dev/null | sort -V | tail -1 || true)
+	[ -f "$initrd" ] || continue
+	desc=$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$dir/info.xml" | head -1)
+	[ -n "$desc" ] || desc="snapshot $n"
+	date=$(sed -n 's:.*<date>\(.*\)</date>.*:\1:p' "$dir/info.xml" | head -1)
+	{
+		echo "menuentry 'Snapshot $n: $desc $date' --class celestial --class gnu-linux --class os {"
+		echo "  insmod btrfs"
+		echo "  insmod part_gpt"
+		echo "  insmod part_msdos"
+		echo "  search --no-floppy --fs-uuid --set=root $UUID"
+		echo "  linux /@snapshots/$n/snapshot/boot/vmlinuz-$ver root=UUID=$UUID ro quiet splash rootflags=subvol=@snapshots/$n/snapshot"
+		echo "  initrd /@snapshots/$n/snapshot/boot/initrd.img-$ver"
+		echo "}"
+	} >>"$body"
+	entries=$((entries + 1))
+done
+
+[ "$entries" -gt 0 ] || exit 0
+echo "submenu 'Celestial snapshots (read-only)' {"
+cat "$body"
+echo "}"

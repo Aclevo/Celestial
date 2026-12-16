@@ -28,10 +28,15 @@ listing=$(unsquashfs -l "$SQUASHFS" 2>/dev/null | sed 's|^squashfs-root||')
 
 # Build tooling that must never reach the image. gcc/g++/make/dpkg-dev are the
 # real toolchain; live-build, debootstrap and the ISO tools are the build system;
-# squashfs-tools and apt-utils are installed by the binary stage itself. cpp and
-# gdb are deliberately absent from this list: they are hard dependencies of the
-# Plasma stack (documented in config/package-lists/desktop-kde.list.chroot).
-build_packages='live-build|debootstrap|xorriso|mtools|squashfs-tools|apt-utils|build-essential|gcc|g\+\+|make|dpkg-dev|libc6-dev|debhelper|devscripts|fakeroot|cmake|meson|ninja-build|autoconf|automake|libtool|syslinux|syslinux-common|isolinux|grub-pc-bin|grub-efi-amd64-bin'
+# apt-utils is installed by the binary stage itself. cpp and gdb are deliberately
+# absent from this list: they are hard dependencies of the Plasma stack
+# (documented in config/package-lists/desktop-kde.list.chroot).
+#
+# squashfs-tools, grub-pc-bin and grub-efi-amd64-bin are NOT build residue any
+# more: Calamares unpacks the live SquashFS with unsquashfs, and its bootloader
+# job runs grub-install against the target, which needs the GRUB modules and
+# installers in the live image. They come from calamares.list.chroot.
+build_packages='live-build|debootstrap|xorriso|mtools|apt-utils|build-essential|gcc|g\+\+|make|dpkg-dev|libc6-dev|debhelper|devscripts|fakeroot|cmake|meson|ninja-build|autoconf|automake|libtool|syslinux|syslinux-common|isolinux'
 
 installed=$(unsquashfs -cat "$SQUASHFS" var/lib/dpkg/status 2>/dev/null) ||
 	die "cannot read /var/lib/dpkg/status from $SQUASHFS"
