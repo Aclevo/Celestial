@@ -2,10 +2,10 @@
 # Fast build path: pack the base once, then rebuild only what changed.
 #
 # The full build (scripts/build-iso-rootless.sh) repacks a 4.4 GB tree with
-# zstd level 3 for every change: 1,199.5 s with the old xz setting on the
-# benchmark machine, 34.6 s with zstd:3. This script pays the tree work once,
-# then for each change it packs only the files that differ and stacks them over
-# the base at boot with overlayfs.
+# zstd level 15 for every change: 1,199.5 s with the old xz setting on the
+# benchmark machine, 234.5 s with zstd:15 (34.6 s with zstd:3). This script
+# pays the tree work once, then for each change it packs only the files that
+# differ and stacks them over the base at boot with overlayfs.
 #
 # usage: scripts/build-iso-fast.sh --make-base [--reference ISO]
 #        scripts/build-iso-fast.sh --test [--change PATH]...
@@ -20,7 +20,7 @@
 #                 --change path, pack it with zstd, and pack a test ISO: the
 #                 base as live/00-base.squashfs, the layer as
 #                 live/filesystem.squashfs.
-#   --release     merge base and layer into one tree, pack it with zstd level 3
+#   --release     merge base and layer into one tree, pack it with zstd level 15
 #                 exactly as the full build does, pack the release ISO and run
 #                 the gates.
 #   --status      print what the work directory holds.
@@ -429,7 +429,7 @@ cmd_test() {
 
 	build_layer test
 	[ "${LAYER_FILES:-0}" -gt 0 ] || die "the layer is empty"
-	pack_tree "$LAYER" "$LAYERSQ" "zstd -b 1M" 3
+	pack_tree "$LAYER" "$LAYERSQ" "zstd -b 1M" 15
 
 	STEP "preparing the test ISO tree"
 	prepare_binary "$TESTBIN"

@@ -30,12 +30,12 @@
 #   - dists/*/Packages in the ISO is not regenerated, as with the root build.
 #
 # Which compressor a build uses:
-#   (default, same as --release)  zstd level 3 at a 1 MiB block, the settings in
-#                                 auto/config. The benchmark on the release tree
-#                                 measured 1,748,881,408 bytes and 34.6 s to pack
+#   (default, same as --release)  zstd level 15 at a 1 MiB block, the settings
+#                                 in auto/config. The benchmark in doc/zstd-levels.md
+#                                 measured 1,661,779,968 bytes and 234.5 s to pack
 #                                 on 4 cores, against 1,440,452,608 bytes and
 #                                 1,199.5 s with xz -b 1M -Xbcj x86.
-#   --test                        zstd level 3 at the same 1 MiB block, the same
+#   --test                        zstd level 15 at the same 1 MiB block, the same
 #                                 compressor as the release ISO.
 # The test mode writes celestial-<version>-rootless-amd64-test.iso, so a test
 # build can never replace the release image.
@@ -58,8 +58,8 @@
 #   --tree-only       stop when the tree and the binary tree are ready, before
 #                     the pack: scripts/build-iso-fast.sh keeps that tree as its
 #                     base and packs it only once
-#   --release         zstd level 3 from auto/config, the ISO that ships (default)
-#   --test            zstd level 3 test ISO, the same compressor as the release
+#   --release         zstd level 15 from auto/config, the ISO that ships (default)
+#   --test            zstd level 15 test ISO, the same compressor as the release
 #
 # Traps this script has already hit. Both cost a whole build before they were
 # found, so read them before changing the package or manifest steps:
@@ -89,8 +89,8 @@ WORK=${CELESTIAL_ROOTLESS_WORK:-$REPO_ROOT/.rootless-build}
 RUN_GATES=1
 TREE_ONLY=0
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
-# release: zstd level 3 from auto/config, the image that ships. test: the same
-# zstd level 3. See the usage text at the top of this file.
+# release: zstd level 15 from auto/config, the image that ships. test: the same
+# zstd level 15. See the usage text at the top of this file.
 MODE=${CELESTIAL_BUILD_MODE:-release}
 PROCESSORS=$(nproc 2>/dev/null || echo 2)
 
@@ -601,9 +601,9 @@ else
 		[ -n "$COMPRESSION_TYPE" ] || die "no --chroot-squashfs-compression-type in auto/config"
 		;;
 	test)
-		# The same compressor as the release ISO: zstd level 3 at a 1 MiB block.
+		# The same compressor as the release ISO: zstd level 15 at a 1 MiB block.
 		COMPRESSION_TYPE="zstd -b 1M"
-		COMPRESSION_LEVEL=3
+		COMPRESSION_LEVEL=15
 		;;
 	esac
 	# live-build leaves -Xcompression-level out when the level is empty, so pass
