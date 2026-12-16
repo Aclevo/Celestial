@@ -1,0 +1,203 @@
+#!/bin/bash
+# Assert that Celestial Recovery is wired correctly.
+#
+# Two modes:
+#
+#   scripts/check-recovery-mode.sh                          # the source tree
+#   scripts/check-recovery-mode.sh path/filesystem.squashfs  # the sealed rootfs
+#
+# Source mode needs no build, so the screen, its helpers, its units and the
+# boot entries can be checked on every edit. The squashfs mode is a build gate:
+# it runs the same assertions against what the ISO actually carries.
+#
+# usage: scripts/check-recovery-mode.sh [path/to/filesystem.squashfs]
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "$HERE/.." && pwd)
+TREE=$REPO_ROOT/config/includes.chroot
+SQUASHFS=${1:-}
+FAILS=0
+
+pass() { printf 'PASS  %s\n' "$*"; }
+fail() {
+	printf 'FAIL  %s\n' "$*"
+	FAILS=$((FAILS + 1))
+}
+
+mode_of() { # mode_of /usr/local/bin/celestial-recovery -> symbolic mode
+	if [ -n "$SQUASHFS" ]; then
+		# A symlink's listing ends in "path -> target", so the path is not
+		# the last field. Match every field.
+		unsquashfs -ll "$SQUASHFS" "${1#/}" 2>/dev/null |
+			awk -v p="squashfs-root/${1#/}" '{
+				for (i = 1; i <= NF; i++)
+					if ($i == p) { print $1; exit }
+			}'
+	else
+		stat -c '%A' "$TREE$1" 2>/dev/null
+	fi
+}
+
+exists() { [ -n "$(mode_of "$1")" ]; }
+
+cat_of() {
+	if [ -n "$SQUASHFS" ]; then
+		unsquashfs -cat "$SQUASHFS" "${1#/}" 2>/dev/null
+	else
+		cat "$TREE$1" 2>/dev/null
+	fi
+}
+
+is_exec() {
+	local m
+	m=$(mode_of "$1")
+	[ -n "$m" ] || return 1
+	[ "$(printf '%s' "$m" | cut -c4)" = x ]
+}
+
+check_exec() {
+	if ! exists "$1"; then
+		fail "$1 is missing"
+	elif ! is_exec "$1"; then
+		fail "$1 is not executable"
+	else
+		pass "$1 is executable"
+	fi
+}
+
+echo "check-recovery-mode: ${SQUASHFS:-the source tree}"
+
+# ---- the files ------------------------------------------------------------
+for f in /usr/local/bin/celestial-recovery \
+	/usr/local/sbin/celestial-recovery-target \
+	/usr/local/sbin/celestial-recovery-repair \
+	/usr/local/sbin/celestial-snapshot-rollback; do
+	check_exec "$f"
+done
+# A unit file is data, not a program: it must be there, and not executable.
+exists /etc/systemd/system/celestial-recovery.service &&
+	! is_exec /etc/systemd/system/celestial-recovery.service &&
+	pass "the recovery unit is installed and not executable" ||
+	fail "the recovery unit is missing or executable"
+exists /etc/systemd/system/sddm.service.d/50-celestial-recovery.conf &&
+	pass "the sddm drop-in is installed" ||
+	fail "etc/systemd/system/sddm.service.d/50-celestial-recovery.conf is missing"
+exists /etc/systemd/system/multi-user.target.wants/celestial-recovery.service &&
+	pass "celestial-recovery.service is enabled" ||
+	fail "celestial-recovery.service is not in multi-user.target.wants"
+
+# ---- the screen -----------------------------------------------------------
+ui=$(cat_of /usr/local/bin/celestial-recovery)
+if printf '%s' "$ui" | grep -q "gi.require_version('Vte', '2.91')"; then
+	if printf '%s' "$ui" | grep -q 'pkg_is_installed\|Vte is not installed'; then
+		pass "the screen uses Vte and says so when it is missing"
+	else
+		pass "the screen uses Vte"
+	fi
+else
+	fail "the screen does not use Vte"
+fi
+tmp=$(mktemp -d)
+printf '%s' "$ui" >"$tmp/celestial-recovery"
+if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2])' \
+	"$tmp/celestial-recovery" "$tmp/ui.pyc" 2>/dev/null; then
+	pass "the screen compiles"
+else
+	fail "the screen does not compile"
+fi
+for helper in /usr/local/sbin/celestial-recovery-target \
+	/usr/local/sbin/celestial-recovery-repair \
+	/usr/local/sbin/celestial-snapshot-rollback; do
+	cat_of "$helper" >"$tmp/$(basename "$helper")"
+	if sh -n "$tmp/$(basename "$helper")" 2>/dev/null; then
+		pass "$(basename "$helper") parses"
+	else
+		fail "$(basename "$helper") has a syntax error"
+	fi
+done
+rm -rf "$tmp"
+
+# ---- the units ------------------------------------------------------------
+unit=$(cat_of /etc/systemd/system/celestial-recovery.service)
+printf '%s' "$unit" | grep -qx 'ConditionKernelCommandLine=celestial.recovery=1' &&
+	pass "the recovery unit starts only with celestial.recovery=1" ||
+	fail "the recovery unit has no ConditionKernelCommandLine"
+printf '%s' "$unit" | grep -q 'xinit /usr/local/bin/celestial-recovery' &&
+	pass "the recovery unit starts the screen under xinit" ||
+	fail "the recovery unit does not start the screen"
+printf '%s' "$unit" | grep -q 'Conflicts=getty@tty1.service' &&
+	pass "the recovery unit takes tty1 from the getty" ||
+	fail "the recovery unit does not conflict with getty@tty1"
+dropin=$(cat_of /etc/systemd/system/sddm.service.d/50-celestial-recovery.conf)
+printf '%s' "$dropin" | grep -qx 'ConditionKernelCommandLine=!celestial.recovery=1' &&
+	pass "the display manager is off in recovery mode" ||
+	fail "the sddm drop-in does not skip the display manager"
+
+# ---- the packages ---------------------------------------------------------
+if [ -n "$SQUASHFS" ]; then
+	cat_of /var/lib/dpkg/status | grep -qx 'Package: gir1.2-vte-2.91' &&
+		pass "gir1.2-vte-2.91 is installed" ||
+		fail "gir1.2-vte-2.91 is not installed in the image"
+else
+	grep -qx 'gir1.2-vte-2.91' \
+		"$REPO_ROOT/config/package-lists/calamares.list.chroot" &&
+		pass "the Calamares package list names gir1.2-vte-2.91" ||
+		fail "the Calamares package list does not name gir1.2-vte-2.91"
+fi
+
+# ---- the disk safety rules ------------------------------------------------
+target=$(cat_of /usr/local/sbin/celestial-recovery-target)
+for needle in /run/live/medium '^ID=celestial' 'on_live_disk' \
+	'subvolid=5'; do
+	printf '%s' "$target" | grep -Fq -- "$needle" &&
+		pass "the target helper handles '$needle'" ||
+		fail "the target helper does not handle '$needle'"
+done
+repair=$(cat_of /usr/local/sbin/celestial-recovery-repair)
+for needle in 'grub-install' 'update-grub' 'update-initramfs' \
+	'btrfs check --readonly' 'ensure_target'; do
+	printf '%s' "$repair" | grep -Fq -- "$needle" &&
+		pass "the repair helper handles '$needle'" ||
+		fail "the repair helper does not handle '$needle'"
+done
+# The words "btrfs check --repair" appear in a comment on purpose; what must
+# not exist is a line that runs it.
+printf '%s' "$repair" | grep -qE '^[[:space:]]*(run )?btrfs check --repair' &&
+	fail "the repair helper runs btrfs check --repair" ||
+	pass "the repair helper runs no destructive btrfs check --repair"
+
+rollback=$(cat_of /usr/local/sbin/celestial-snapshot-rollback)
+printf '%s' "$rollback" | grep -q -- '--top' &&
+	pass "the rollback script has the --top mode the screen calls" ||
+	fail "the rollback script has no --top mode"
+
+setup=$(cat_of /etc/calamares/scripts/celestial-target-setup.sh)
+printf '%s' "$setup" | grep -q 'Storage=persistent' &&
+	pass "the installed system keeps a persistent journal" ||
+	fail "the target setup does not make the journal persistent"
+printf '%s' "$setup" | grep -q 'SystemMaxUse=128M' &&
+	pass "the journal is capped at 128M" ||
+	fail "the journal has no 128M cap"
+
+# ---- the boot entries -----------------------------------------------------
+entries=$(grep -cE '^[[:space:]]*append[[:space:]].*celestial\.recovery=1' \
+	"$REPO_ROOT/config/bootloaders/isolinux/live.cfg.in" 2>/dev/null || true)
+[ "$entries" = 1 ] &&
+	pass "the isolinux template has one recovery entry" ||
+	fail "the isolinux template has $entries recovery entries (want 1)"
+grep -q 'menuentry "Celestial Recovery" --hotkey=r' \
+	"$REPO_ROOT/config/bootloaders/grub-pc/grub.cfg" &&
+	pass "the GRUB template has the recovery entry" ||
+	fail "the GRUB template has no recovery entry"
+grep -q 'celestial.recovery=1' "$REPO_ROOT/scripts/prepare-calamares.sh" &&
+	pass "prepare-calamares adds the entry to the built medium" ||
+	fail "prepare-calamares does not add the entry"
+
+echo
+if [ "$FAILS" = 0 ]; then
+	echo "check-recovery-mode: OK"
+	exit 0
+fi
+echo "check-recovery-mode: FAILED ($FAILS check(s))"
+exit 1

@@ -9,7 +9,9 @@
 #             make a test snapshot and set GRUB to boot it next
 #   snapshot  boot the snapshot read-only, verify it, run the rollback
 #   rollback  boot @ again and verify the rollback
-#   all       the four above (default)
+#   recovery  boot the ISO in recovery mode, restore a snapshot from the
+#             screen, repair the installed disk, and check the screen
+#   all       the four install stages (default)
 #
 # No network: -nic none on every boot, and the install reads only the medium.
 # Screenshots and logs go to OUTDIR (default doc/calamares-verification).
@@ -75,7 +77,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-qmp() { python3 "$HERE/calamares-qmp.py" --sock "$QMP_SOCK" --out "$OUT" "$@"; }
+# The raw PPM of every screenshot goes to the work directory, not to /tmp:
+# /tmp here is a 1.9 GB tmpfs, and an OCR run that is killed leaves its frame
+# behind until the tmpfs is full and every later screendump fails.
+qmp() { python3 "$HERE/calamares-qmp.py" --sock "$QMP_SOCK" --out "$OUT" \
+	--ppm "$WORK/ppm" "$@"; }
 
 # start_qemu DISK [extra qemu args...]
 start_qemu() {
@@ -198,10 +204,13 @@ install_stage() {
 	# host, so the wait is on Calamares' own log, read over the serial console:
 	# it writes "completion: succeeded" when every job ran and
 	# "completion: failed" when one did not. A full install takes about 15
-	# minutes; 550 polls of 3 s cover 27 minutes.
+	# minutes on a quiet machine; 1200 polls of 3 s cover 60 minutes, for a
+	# machine that other work is loading. The step timeout has to cover the
+	# same hour, or the wait is cut short before the last poll.
 	: >"$OUT/install-notes.log"
 	if ! serial_run_live "$WORK/install-wait.log" \
-		--cmd "for i in \$(seq 1 550); do sudo -n grep -q 'completion: ' /root/.cache/calamares/session.log && break; sleep 3; done; sudo -n grep -oE 'completion: (succeeded|failed)' /root/.cache/calamares/session.log | tail -1" \
+		--step-timeout 4000 \
+		--cmd "for i in \$(seq 1 1200); do sudo -n grep -q 'completion: ' /root/.cache/calamares/session.log && break; sleep 3; done; sudo -n grep -oE 'completion: (succeeded|failed)' /root/.cache/calamares/session.log | tail -1" \
 		>>"$OUT/install-notes.log" 2>&1; then
 		qmp shot:07-install-progress || true
 		fail "the install did not finish"
@@ -274,7 +283,9 @@ check_stage() {
 		--cmd "sudo -n systemctl restart sddm" \
 		--cmd "for i in \$(seq 1 16); do sleep 15; pgrep -x plasmashell >/dev/null && break; done; pgrep -x plasmashell >/dev/null && echo PLASMASHELL=running || echo PLASMASHELL=stopped" || true
 	qmp sleep:5 shot:10-installed-desktop || true
-	check "installed: the desktop is running" "$OUT/gui-login.log" '^PLASMASHELL=running$'
+	# The serial console can glue a terminal escape sequence to the start of
+	# this line, so the marker is matched anywhere in it.
+	check "installed: the desktop is running" "$OUT/gui-login.log" 'PLASMASHELL=running'
 	qmp quit || true
 	QEMU_PID=
 
@@ -335,11 +346,235 @@ rollback_stage() {
 	check "rollback: verifier found no fault" "$OUT/rollback-boot-console.log" '^FAILURES=0$'
 }
 
+# ---- recovery stage ---------------------------------------------------------
+# Drives the graphical recovery screen with clicks at fixed positions on the
+# 1280x800 screen the harness gives the VM, and checks what the screen did to
+# the disk with the same verifier the other stages use. Stage "recovery" needs
+# the installed disk that stage "check" leaves behind.
+recovery_stage() {
+	payload_image
+
+	# The boot menu as a person sees it. The ISO boots its default entry after
+	# five seconds, so this shot is taken inside the menu.
+	say "recovery: photographing the boot menu"
+	start_qemu menu \
+		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on"
+	qmp sleep:2 shot:20-boot-menu
+	qmp quit || true
+	QEMU_PID=
+
+	# The check stage made its test snapshot 5 and then wrote
+	# /etc/celestial-test-marker and /home/celestial/celestial-test-marker into
+	# @. The snapshot has no such file and @ does, which is exactly what the
+	# restore has to act on. The screen selects the newest snapshot, and every
+	# snapshot on this disk was made before the marker was written.
+	# @ needs a file that the snapshots do not have. The check stage wrote one,
+	# and an earlier run of this stage may have restored it away, so it is
+	# written again from the installed system itself. Every snapshot on the disk
+	# was made before this file, so a restore has to remove it.
+	say "recovery: writing the test marker on the installed system"
+	boot_installed recovery-prep
+	login_setup
+	serial_run "$OUT/recovery-prep.log" \
+		--cmd "findmnt -no OPTIONS / | sed -n 's/.*subvol=\([^,]*\).*/ROOTSUBVOL=\1/p'" \
+		--cmd "sudo -n touch /etc/celestial-test-marker" \
+		--cmd "sudo -n sh -c 'printf home > /home/celestial/celestial-test-marker; chown celestial:celestial /home/celestial/celestial-test-marker'" \
+		--cmd "sudo -n systemctl poweroff" || true
+	qmp quit || true
+	QEMU_PID=
+	check "recovery: the test runs on @, not on a snapshot" \
+		"$OUT/recovery-prep.log" '^ROOTSUBVOL=/@$'
+
+	say "recovery: booting the ISO in recovery mode"
+	start_qemu recovery-iso \
+		-drive "file=$DISK,format=qcow2,if=ide,index=0" \
+		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
+		-kernel "$WORK/boot/live/vmlinuz" \
+		-initrd "$WORK/boot/live/initrd.img" \
+		-append "boot=live config console=ttyS0,115200 celestial.recovery=1 quiet"
+	if ! qmp wait:'Celestial Recovery':300 shot:22-recovery-home; then
+		fail "the recovery screen did not start"
+		qmp shot:22-recovery-noscreen || true
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	pass "the recovery screen started"
+	# The status line is 12 px and OCR misses it, so the screen gets a moment to
+	# look at the disk before the tiles are used. The restore that follows is
+	# the proof that it found the system.
+	sleep 30
+	qmp wait:'Restore to a snapshot':60 shot:22-recovery-home
+
+	# Tile 1 opens the snapshot list. The screen selects the newest snapshot
+	# that can be restored.
+	qmp click:360,245 sleep:3
+	# The row text is too small for OCR, and only eight rows fit on the page, so
+	# the line above the list is the signal that the list was read and the
+	# newest snapshot is selected.
+	if ! qmp wait:'snapshots. The newest is.*selected':180 shot:23-recovery-snapshots; then
+		fail "the snapshot page did not list the snapshots"
+	fi
+	qmp ocr >"$OUT/recovery-snapshots-ocr.txt" 2>&1 || true
+	check "recovery: the list shows the snapshots and selects one" \
+		"$OUT/recovery-snapshots-ocr.txt" 'newest is.*selected'
+
+	# Restore this snapshot, then the yes on the confirm page. Both buttons sit
+	# at the bottom right; the page under the pointer is what a click hits.
+	qmp click:1040,716 sleep:3
+	# The yes button text is small; the page heading above it is not.
+	if ! qmp wait:'Restore snapshot [0-9]+':180 shot:24-recovery-confirm; then
+		fail "the confirm page did not appear"
+	fi
+	qmp ocr >"$OUT/recovery-confirm-ocr.txt" 2>&1 || true
+	# The page must show the target device and the snapshot it will restore.
+	check "recovery: the confirm page names the snapshot" \
+		"$OUT/recovery-confirm-ocr.txt" 'Restore snapshot [0-9]+'
+	check "recovery: the confirm page names the target" \
+		"$OUT/recovery-confirm-ocr.txt" 'on /dev/sda'
+	check "recovery: the confirm page says home files stay" \
+		"$OUT/recovery-confirm-ocr.txt" '@home'
+	qmp click:1030,716
+	if ! qmp wait:'Restoring snapshot.*done':900 shot:25-recovery-restored; then
+		fail "the restore did not finish"
+		qmp shot:25-recovery-restore-failed || true
+	fi
+	qmp quit || true
+	QEMU_PID=
+
+	say "recovery: booting the installed disk after the restore"
+	boot_installed recovery-rollback
+	login_setup
+	serial_run "$OUT/recovery-rollback.log" \
+		--cmd "sudo sh /mnt/verify-installed-btrfs.sh rollback" \
+		--cmd "sudo -n sh -c 'test -e /etc/celestial-test-marker && echo MARKER=present || echo MARKER=gone'" \
+		--cmd "sudo -n sh -c 'test -e /home/celestial/celestial-test-marker && echo HOMEMARKER=present || echo HOMEMARKER=gone'" \
+		--cmd "sudo -n cat /etc/systemd/journald.conf.d/50-celestial-persistent.conf" \
+		--cmd "sudo -n journalctl --disk-usage" || true
+	qmp shot:26-after-recovery-rollback quit || true
+	QEMU_PID=
+	check "recovery: the restore put the old tree back" \
+		"$OUT/recovery-rollback.log" '^MARKER=gone$'
+	check "recovery: home files stay after the restore" \
+		"$OUT/recovery-rollback.log" '^HOMEMARKER=present$'
+	check "recovery: the old root is kept" \
+		"$OUT/recovery-rollback.log" 'OK   the old root is kept as @\.rolledback-'
+	check "recovery: the verifier found no fault" \
+		"$OUT/recovery-rollback.log" '^FAILURES=0$'
+	check "recovery: the installed journal is capped at 128M" \
+		"$OUT/recovery-rollback.log" 'SystemMaxUse=128M'
+
+	# The repair tasks write to the disk, so they run on a qcow2 whose backing
+	# file is the installed disk: the small copy keeps the install for the
+	# other stages intact and costs almost no disk space.
+	say "recovery: repair stage on a copy of the installed disk"
+	rm -f "$WORK/repair.qcow2"
+	# The backing file must be absolute, or qemu-img looks for it next to the
+	# new image and doubles the path.
+	qemu-img create -q -f qcow2 -b "$(realpath "$DISK")" -F qcow2 \
+		"$WORK/repair.qcow2" || {
+		echo "smoke: cannot make the repair copy" >&2
+		return
+	}
+	start_qemu recovery-repair \
+		-drive "file=$WORK/repair.qcow2,format=qcow2,if=ide,index=0" \
+		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
+		-kernel "$WORK/boot/live/vmlinuz" \
+		-initrd "$WORK/boot/live/initrd.img" \
+		-append "boot=live config console=ttyS0,115200 celestial.recovery=1 quiet"
+	if ! qmp wait:'Celestial Recovery':300 shot:27-recovery-repair-home; then
+		fail "the recovery screen did not start for the repair"
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	qmp click:940,245 sleep:3
+	qmp wait:'Repair the boot loader':60 shot:27-recovery-repair
+	qmp click:640,236 sleep:2
+	if ! qmp wait:'runs grub-install':120 shot:28-recovery-repair-confirm; then
+		fail "the boot loader confirm page did not appear"
+	fi
+	qmp click:1030,716
+	if ! qmp wait:'Repairing the boot loader.*done':900 shot:29-recovery-repair-done; then
+		fail "the boot loader repair did not finish"
+	fi
+	qmp ocr >"$OUT/recovery-repair-ocr.txt" 2>&1 || true
+	check "recovery: the boot loader repair ran grub-install" \
+		"$OUT/recovery-repair-ocr.txt" 'grub.install'
+	check "recovery: the boot loader repair ran update-grub" \
+		"$OUT/recovery-repair-ocr.txt" 'update.grub'
+
+	# Back to the menu, then the initramfs, then the file system check.
+	qmp click:1080,716 sleep:3
+	qmp click:940,245 sleep:3
+	qmp click:640,536 sleep:2
+	if ! qmp wait:'rebuilds the initramfs':120 shot:30-recovery-initramfs-confirm; then
+		fail "the initramfs confirm page did not appear"
+	fi
+	qmp click:1030,716
+	if ! qmp wait:'Rebuilding the initramfs.*done':900 shot:31-recovery-initramfs-done; then
+		fail "the initramfs rebuild did not finish"
+	fi
+	qmp click:1080,716 sleep:3
+	qmp click:940,245 sleep:3
+	qmp click:640,386 sleep:2
+	if ! qmp wait:'only when a second copy':120 shot:32-recovery-fs-confirm; then
+		fail "the file system confirm page did not appear"
+	fi
+	qmp click:1030,716
+	if ! qmp wait:'Checking the file system.*done':1800 shot:33-recovery-fs-done; then
+		fail "the file system check did not finish"
+	fi
+	qmp quit || true
+	QEMU_PID=
+
+	# The repaired copy must still boot.
+	say "recovery: booting the repaired copy"
+	start_qemu repaired \
+		-drive "file=$WORK/repair.qcow2,format=qcow2,if=ide,index=0" \
+		-drive "file=$WORK/payload.img,format=raw,if=ide,index=1"
+	serial_run "$OUT/recovery-boot-after-repair.log" --cmd "echo BOOT=ok"
+	qmp shot:34-repaired-boot quit || true
+	QEMU_PID=
+	check "recovery: the repaired disk boots" \
+		"$OUT/recovery-boot-after-repair.log" '^BOOT=ok$'
+
+	# A blank disk must not be mistaken for an installed system.
+	say "recovery: negative test, no installed Celestial system"
+	rm -f "$WORK/blank.qcow2"
+	qemu-img create -q -f qcow2 "$WORK/blank.qcow2" 2G
+	start_qemu recovery-blank \
+		-drive "file=$WORK/blank.qcow2,format=qcow2,if=ide,index=0" \
+		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
+		-kernel "$WORK/boot/live/vmlinuz" \
+		-initrd "$WORK/boot/live/initrd.img" \
+		-append "boot=live config console=ttyS0,115200 celestial.recovery=1 quiet"
+	if qmp wait:'Celestial Recovery':300 shot:35-recovery-no-target; then
+		# The status line is too small for OCR, so the Restore tile is used:
+		# with no system found it must open the page that says so in its title.
+		qmp sleep:15 click:360,245 sleep:3
+		if qmp wait:'No installed Celestial system found':60 shot:35-recovery-no-target; then
+			qmp ocr >"$OUT/recovery-no-target-ocr.txt" 2>&1 || true
+			check "recovery: a blank disk is not taken for a system" \
+				"$OUT/recovery-no-target-ocr.txt" 'No installed Celestial system'
+		else
+			fail "the blank disk page did not say no system was found"
+		fi
+	else
+		fail "the recovery screen did not start with a blank disk"
+	fi
+	qmp quit || true
+	QEMU_PID=
+
+	say "recovery: shots in $OUT ($(ls "$OUT"/*.png 2>/dev/null | wc -l) files)"
+}
+
 case $STAGE in
 	install) install_stage ;;
 	check) check_stage ;;
 	snapshot) snapshot_stage ;;
 	rollback) rollback_stage ;;
+	recovery) recovery_stage ;;
 	all)
 		install_stage; check_stage; snapshot_stage; rollback_stage
 		;;

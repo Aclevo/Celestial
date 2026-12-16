@@ -49,6 +49,10 @@ check_modes:
 check_startup:
 	./scripts/check-fast-startup.sh
 
+.PHONY: check_recovery # assert the recovery screen, its units, its helpers and its boot entries
+check_recovery:
+	./scripts/check-recovery-mode.sh
+
 .PHONY: test_fast_startup # slow: install in QEMU, hibernate, assert the resume (ISO=path/to.iso)
 test_fast_startup:
 	./scripts/smoke-fast-startup.sh $(ISO)
@@ -57,12 +61,13 @@ test_fast_startup:
 test_fast_startup_selftest:
 	./scripts/smoke-fast-startup.sh --self-test
 
-.PHONY: check # run all five gates against an existing squashfs (SQUASHFS=...)
-check: check_modes check_startup
+.PHONY: check # run all six gates against an existing squashfs (SQUASHFS=...)
+check: check_modes check_startup check_recovery
 	./scripts/check-package-manifest.sh "$(SQUASHFS)" "$(MANIFEST)"
 	./scripts/check-image-hygiene.sh "$(SQUASHFS)"
 	./scripts/check-desktop-entries.sh "$(SQUASHFS)"
 	./scripts/check-fast-startup.sh "$(SQUASHFS)"
+	./scripts/check-recovery-mode.sh "$(SQUASHFS)"
 
 .PHONY: iso # build the ISO, gates and release files in the pinned container
 iso:

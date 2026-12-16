@@ -30,18 +30,14 @@
 #   - dists/*/Packages in the ISO is not regenerated, as with the root build.
 #
 # Which compressor a build uses:
-#   (default, same as --release)  xz, 1 MiB block, x86 filter, full dictionary,
-#                                 the settings in auto/config. This is the ISO
-#                                 that ships: 2,057,551,872 bytes, 1,232 s to pack
-#                                 on 4 cores.
-#   --test                        zstd 19 at a 1 MiB block: 651 s to pack on the
-#                                 same tree, and 2,174,648,320 bytes, 5.7 %
-#                                 larger. For a quick look only.
-#   --test-xz                     xz with a 256 KiB dictionary. Measured on a
-#                                 362 MB slice of the tree: 76 s and 1.2 % larger
-#                                 than the full dictionary, so the dictionary is
-#                                 not a real time lever. Use --test instead.
-# The two test modes write celestial-<version>-rootless-amd64-test.iso, so a test
+#   (default, same as --release)  zstd level 3 at a 1 MiB block, the settings in
+#                                 auto/config. The benchmark on the release tree
+#                                 measured 1,748,881,408 bytes and 34.6 s to pack
+#                                 on 4 cores, against 1,440,452,608 bytes and
+#                                 1,199.5 s with xz -b 1M -Xbcj x86.
+#   --test                        zstd level 3 at the same 1 MiB block, the same
+#                                 compressor as the release ISO.
+# The test mode writes celestial-<version>-rootless-amd64-test.iso, so a test
 # build can never replace the release image.
 #
 # The installer this build writes onto the medium:
@@ -53,15 +49,17 @@
 #   isolinux and GRUB. The installed layout is Btrfs with zstd:3 and snapshots.
 #
 # usage: scripts/build-iso-rootless.sh [--reference ISO] [--squashfs FILE]
-#                                     [--work DIR] [--no-run]
-#                                     [--release | --test | --test-xz]
+#                                     [--work DIR] [--no-run] [--tree-only]
+#                                     [--release | --test]
 #   --reference ISO   image to take the tree, boot files and pool from
 #   --squashfs FILE   reuse an already packed live/filesystem.squashfs
 #   --work DIR        scratch directory (default: ./.rootless-build)
 #   --no-run          do not run the gates at the end
-#   --release         xz from auto/config, the ISO that ships (default)
-#   --test            zstd 19 test ISO, the fastest pack
-#   --test-xz         xz with a 256 KiB dictionary test ISO
+#   --tree-only       stop when the tree and the binary tree are ready, before
+#                     the pack: scripts/build-iso-fast.sh keeps that tree as its
+#                     base and packs it only once
+#   --release         zstd level 3 from auto/config, the ISO that ships (default)
+#   --test            zstd level 3 test ISO, the same compressor as the release
 #
 # Traps this script has already hit. Both cost a whole build before they were
 # found, so read them before changing the package or manifest steps:
@@ -89,9 +87,10 @@ REFERENCE=${CELESTIAL_REFERENCE_ISO:-}
 SQUASHFS=${CELESTIAL_SQUASHFS:-}
 WORK=${CELESTIAL_ROOTLESS_WORK:-$REPO_ROOT/.rootless-build}
 RUN_GATES=1
+TREE_ONLY=0
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
-# release: xz from auto/config, the image that ships. test: zstd. test-xz: xz
-# with a small dictionary. See the usage text at the top of this file.
+# release: zstd level 3 from auto/config, the image that ships. test: the same
+# zstd level 3. See the usage text at the top of this file.
 MODE=${CELESTIAL_BUILD_MODE:-release}
 PROCESSORS=$(nproc 2>/dev/null || echo 2)
 
@@ -120,9 +119,9 @@ while [ $# -gt 0 ]; do
 		shift
 		;;
 	--no-run) RUN_GATES=0 ;;
+	--tree-only) TREE_ONLY=1 ;;
 	--release) MODE=release ;;
 	--test) MODE=test ;;
-	--test-xz) MODE=test-xz ;;
 	-h | --help)
 		usage
 		exit 0
@@ -147,8 +146,8 @@ VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo
 VERSION=${VERSION:-5.0.0}
 case $MODE in
 release) ISO_NAME="celestial-${VERSION}-rootless-amd64.iso" ;;
-test | test-xz) ISO_NAME="celestial-${VERSION}-rootless-amd64-test.iso" ;;
-*) die "unknown build mode: $MODE (release, test or test-xz)" ;;
+test) ISO_NAME="celestial-${VERSION}-rootless-amd64-test.iso" ;;
+*) die "unknown build mode: $MODE (release or test)" ;;
 esac
 
 mkdir -p "$WORK"
@@ -546,6 +545,14 @@ if command -v depmod >/dev/null 2>&1; then
 	depmod -b "$ROOTFS" "$KVER" 2>/dev/null || true
 fi
 
+# 6b. --tree-only stops here: the tree and the binary tree are ready and the
+#     pack is skipped. scripts/build-iso-fast.sh keeps the tree as its base and
+#     packs it once, so a change after that does not pay for a repack.
+if [ "$TREE_ONLY" -eq 1 ]; then
+	STEP "tree only: $ROOTFS and $BINARY are ready, the pack is skipped"
+	exit 0
+fi
+
 # 7. The image. Owned by root, modes from config/special-modes.list.
 if [ -n "$SQUASHFS" ]; then
 	STEP "reusing the packed image at $SQUASHFS"
@@ -585,8 +592,8 @@ else
 		awk '$(NF - 3) == "m"' >"$WORK/pseudo.list"
 	# Which compressor this build uses. The release ISO takes the type and level
 	# from auto/config, the same values live-build pastes into its own mksquashfs
-	# command line, so the two builds keep the same image. The test modes are for
-	# a quick look at the tree and never ship.
+	# command line, so the two builds keep the same image. The test mode is for
+	# a quick look at the tree and never ships.
 	case $MODE in
 	release)
 		COMPRESSION_TYPE=$(sed -n 's/.*--chroot-squashfs-compression-type "\(.*\)" .*/\1/p' auto/config)
@@ -594,20 +601,13 @@ else
 		[ -n "$COMPRESSION_TYPE" ] || die "no --chroot-squashfs-compression-type in auto/config"
 		;;
 	test)
-		# The 5.0.0 tree packed in 795 s with this and came out about 20 % larger.
+		# The same compressor as the release ISO: zstd level 3 at a 1 MiB block.
 		COMPRESSION_TYPE="zstd -b 1M"
-		COMPRESSION_LEVEL=19
-		;;
-	test-xz)
-		# xz, but with a 256 KiB dictionary instead of one the size of the block.
-		# Measured on a 362 MB slice: 76 s against 77 s, and 1.2 % larger, so this
-		# is not much of a saving; --test is the fast path.
-		COMPRESSION_TYPE="xz -b 1M -Xbcj x86 -Xdict-size 256K"
-		COMPRESSION_LEVEL=""
+		COMPRESSION_LEVEL=3
 		;;
 	esac
-	# live-build leaves -Xcompression-level out when the level is empty, and
-	# mksquashfs rejects it for xz, so pass it only when a mode sets one.
+	# live-build leaves -Xcompression-level out when the level is empty, so pass
+	# it only when a mode sets one.
 	LEVEL_OPTION=""
 	[ -z "$COMPRESSION_LEVEL" ] || LEVEL_OPTION="-Xcompression-level $COMPRESSION_LEVEL"
 	# -processors: mksquashfs would use every core anyway (its own default), and
@@ -670,12 +670,13 @@ chmod a+r "$REPO_ROOT/iso/$ISO_NAME"
 
 STEP "ISO: $REPO_ROOT/iso/$ISO_NAME ($(stat -c %s "$REPO_ROOT/iso/$ISO_NAME") bytes)"
 
-# 7. The five gates, against the packed image.
+# 7. The six gates, against the packed image.
 if [ "$RUN_GATES" -eq 1 ]; then
-	STEP "running the five gates"
+	STEP "running the six gates"
 	./scripts/check-special-modes.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-package-manifest.sh "$BINARY/live/filesystem.squashfs" "$BINARY/live/filesystem.packages"
 	./scripts/check-image-hygiene.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-desktop-entries.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-fast-startup.sh "$BINARY/live/filesystem.squashfs" || true
+	./scripts/check-recovery-mode.sh "$BINARY/live/filesystem.squashfs"
 fi
