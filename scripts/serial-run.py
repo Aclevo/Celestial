@@ -127,7 +127,12 @@ def main():
             break
         con.read(1.0)
         if not pattern.search(con.buf):
-            con.send('\n')
+            # The UART may still be in firmware: a full send buffer is a
+            # missed nudge, not the end of the wait.
+            try:
+                con.send('\n')
+            except socket.timeout:
+                pass
             time.sleep(3)
     else:
         raise SystemExit('serial: no login prompt in %ss; tail:\n%s'

@@ -160,3 +160,8 @@ Storage=persistent
 SystemMaxUse=128M
 EOF
 say "journald: persistent journal on /var/log/journal, capped at 128M"
+
+# 8. Celestial Recovery on the installed disk: the read-only @recovery
+#    subvolume copied from the live medium, its /recovery mount and the GRUB
+#    entry wiring. This runs before the bootloader job so update-grub sees it.
+/bin/sh /etc/calamares/scripts/celestial-recovery-install.sh

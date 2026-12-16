@@ -1,0 +1,12 @@
+[Unit]
+Description=Clear the one-time GRUB next_entry after a normal boot
+After=local-fs.target
+ConditionPathExists=/etc/celestial/recovery-installed
+ConditionKernelCommandLine=!celestial.recovery=1
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'if [ -f /boot/grub/grubenv ] && grub-editenv /boot/grub/grubenv list 2>/dev/null | grep -q "^next_entry="; then grub-editenv /boot/grub/grubenv unset next_entry; fi'
+
+[Install]
+WantedBy=multi-user.target

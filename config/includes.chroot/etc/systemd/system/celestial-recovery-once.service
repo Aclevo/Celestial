@@ -1,0 +1,12 @@
+[Unit]
+Description=Clear the one-time GRUB next_entry after a recovery boot
+After=local-fs.target
+Before=celestial-recovery.service
+ConditionKernelCommandLine=celestial.recovery=1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/celestial-recovery-hardware clear-next
+
+[Install]
+WantedBy=multi-user.target

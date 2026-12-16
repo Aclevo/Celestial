@@ -1,0 +1,64 @@
+#!/bin/sh
+# Add the installed Celestial Recovery entry to the GRUB menu.
+#
+# The entry id is celestial-recovery. Other tools call it by id with the
+# one-time GRUB mechanism:
+#   grub-editenv /boot/grub/grubenv set next_entry=celestial-recovery
+#   grub-reboot celestial-recovery
+#
+# The entry boots the live kernel and initrd stored in the read-only @recovery
+# subvolume on the same btrfs file system. live-boot finds the recovery image
+# at /@recovery/live/filesystem.squashfs via live-media-path=@recovery/live;
+# celestial.recovery=1 starts the recovery screen instead of the desktop.
+set -eu
+
+[ -d /recovery ] || exit 0
+[ -f /etc/celestial/recovery-installed ] || [ -d /recovery/live ] || exit 0
+[ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = btrfs ] || exit 0
+UUID=$(grub-probe -t fs_uuid / 2>/dev/null) || exit 0
+[ -n "$UUID" ] || exit 0
+
+echo "menuentry 'Celestial Recovery' --id celestial-recovery --class celestial --class gnu-linux --class os {"
+echo "  insmod btrfs"
+echo "  insmod part_gpt"
+echo "  insmod part_msdos"
+echo "  search --no-floppy --fs-uuid --set=root $UUID"
+# No splash: the recovery service waits for plymouth-quit-wait, and with the
+# display manager disabled nothing would end the splash. quiet alone keeps
+# plymouth from starting.
+echo "  linux /@recovery/vmlinuz boot=live config live-media-path=@recovery/live celestial.recovery=1 quiet"
+echo "  initrd /@recovery/initrd.img"
+echo "}"
+
+if [ -e /etc/celestial/recovery-memtest ] || [ -e /recovery/memtest.bin ]; then
+	echo "menuentry 'Celestial memory test (memtest86+)' --id celestial-memtest --class celestial --class os {"
+	echo "  insmod btrfs"
+	echo "  insmod part_gpt"
+	echo "  insmod part_msdos"
+	echo "  search --no-floppy --fs-uuid --set=root $UUID"
+	echo "  if [ \"\$grub_platform\" = \"efi\" ]; then"
+	echo "    linux /@recovery/memtest.efi"
+	echo "  else"
+	echo "    linux /@recovery/memtest.bin"
+	echo "  fi"
+	echo "}"
+fi
+
+# GRUB cannot write grubenv on btrfs, so next_entry stays in the file after
+# the boot. On BIOS a CMOS bit makes the memtest entry one-time: the first
+# boot sets the bit, the next boot clears it and falls back to the normal
+# entry. The recovery entry is cleared by celestial-recovery-once.service.
+echo 'if [ "$grub_platform" = "pc" ]; then'
+echo '  insmod cmostest'
+echo '  if [ "${boot_once}" = "true" ] && [ "${default}" = "celestial-memtest" ]; then'
+echo '    if cmostest 0x5B:0 ; then'
+echo '      cmosclean 0x5B:0'
+echo '      set default="0"'
+echo '      set boot_once='
+echo '    else'
+echo '      cmosset 0x5B:0'
+echo '    fi'
+echo '  else'
+echo '    if cmostest 0x5B:0 ; then cmosclean 0x5B:0; fi'
+echo '  fi'
+echo 'fi'

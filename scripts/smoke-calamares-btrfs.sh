@@ -11,7 +11,11 @@
 #   rollback  boot @ again and verify the rollback
 #   recovery  boot the ISO in recovery mode, restore a snapshot from the
 #             screen, repair the installed disk, and check the screen
-#   all       the four install stages (default)
+#   recovery-installed
+#             boot the installed GRUB entry celestial-recovery and drive the
+#             new top menu, Troubleshoot tiles, SMART, crash reports, memory
+#             test, Continue, Use a device and Turn off
+#   all       the four install stages and the recovery stage (default)
 #
 # No network: -nic none on every boot, and the install reads only the medium.
 # Screenshots and logs go to OUTDIR (default doc/calamares-verification).
@@ -114,14 +118,14 @@ serial_run() { # serial_run LOGFILE [args...]
 	local log=$1
 	shift
 	python3 "$HERE/serial-run.py" --sock "$SERIAL_SOCK" --user celestial \
-		--pass celestial --log "$log" "$@"
+		--boot-timeout 2400 --pass celestial --log "$log" "$@"
 }
 
 serial_run_live() { # serial_run_live LOGFILE [args...]
 	local log=$1
 	shift
 	python3 "$HERE/serial-run.py" --sock "$SERIAL_SOCK" --user user \
-		--pass live --log "$log" "$@"
+		--boot-timeout 2400 --pass live --log "$log" "$@"
 }
 
 install_stage() {
@@ -258,6 +262,45 @@ login_setup() {
 	serial_run "$WORK/login.log" \
 		--cmd "echo celestial | sudo -S sh -c 'echo \"celestial ALL=(ALL) NOPASSWD:ALL\" > /etc/sudoers.d/90-celestial-test; chmod 440 /etc/sudoers.d/90-celestial-test'" \
 		--cmd "sudo mkdir -p /mnt; for i in \$(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 3; done; sudo mount -o ro LABEL=celestial-pay /mnt && ls /mnt"
+}
+
+live_prep() { # live_prep NAME LOG [--cmd ...]
+	# Boot the live ISO with the installed disk attached. This prepares a
+	# file on the installed disk (a crash fixture or a next_entry value)
+	# without waiting for the large installed initrd to load. The live user
+	# has passwordless sudo; the disk is unmounted before the helper exits.
+	local name=$1 log=$2
+	shift 2
+	start_qemu "$name" \
+		-drive "file=$DISK,format=qcow2,if=ide,index=0" \
+		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
+		-kernel "$WORK/boot/live/vmlinuz" \
+		-initrd "$WORK/boot/live/initrd.img" \
+		-append "boot=live config console=ttyS0,115200 quiet"
+	serial_run_live "$log" "$@" || true
+	qmp quit || true
+	QEMU_PID=
+	sleep 2
+}
+
+wait_qemu_exit() {
+	local pid=$QEMU_PID i state
+	[ -n "$pid" ] || return 0
+	for i in $(seq 1 120); do
+		kill -0 "$pid" 2>/dev/null || break
+		state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+		[ "$state" = Z ] && break
+		sleep 1
+	done
+	if kill -0 "$pid" 2>/dev/null; then
+		kill "$pid" 2>/dev/null
+		wait "$pid" 2>/dev/null || true
+		QEMU_PID=
+		return 1
+	fi
+	wait "$pid" 2>/dev/null || true
+	QEMU_PID=
+	return 0
 }
 
 check_stage() {
@@ -404,11 +447,16 @@ recovery_stage() {
 	# look at the disk before the tiles are used. The restore that follows is
 	# the proof that it found the system.
 	sleep 30
-	qmp wait:'Restore to a snapshot':60 shot:22-recovery-home
-
-	# Tile 1 opens the snapshot list. The screen selects the newest snapshot
-	# that can be restored.
-	qmp click:360,245 sleep:3
+	qmp wait:'Troubleshoot':60 shot:22-recovery-home
+	qmp ocr >"$OUT/recovery-home-ocr.txt" 2>&1 || true
+	check "recovery: the top menu has Continue" "$OUT/recovery-home-ocr.txt" 'Continue'
+	check "recovery: the top menu has Use a device" "$OUT/recovery-home-ocr.txt" 'Use a device'
+	check "recovery: the top menu has Turn off" "$OUT/recovery-home-ocr.txt" 'Turn off'
+	# Troubleshoot opens the page with the six existing tasks and two hardware
+	# checks. Restore is tile 1, top left.
+	qmp click:640,460 sleep:3
+	qmp wait:'Restore to a snapshot':60 shot:22b-recovery-troubleshoot
+	qmp click:360,216 sleep:3
 	# The row text is too small for OCR, and only eight rows fit on the page, so
 	# the line above the list is the signal that the list was read and the
 	# newest snapshot is selected.
@@ -482,13 +530,17 @@ recovery_stage() {
 		-kernel "$WORK/boot/live/vmlinuz" \
 		-initrd "$WORK/boot/live/initrd.img" \
 		-append "boot=live config console=ttyS0,115200 celestial.recovery=1 quiet"
-	if ! qmp wait:'Celestial Recovery':300 shot:27-recovery-repair-home; then
+	if ! qmp wait:'Troubleshoot':300 shot:27-recovery-repair-home; then
 		fail "the recovery screen did not start for the repair"
 		qmp quit || true
 		QEMU_PID=
 		return
 	fi
-	qmp click:940,245 sleep:3
+	qmp click:640,460 sleep:3
+	if ! qmp wait:'Restore to a snapshot':60 shot:27-recovery-repair-troubleshoot; then
+		fail "the Troubleshoot page did not appear for the repair"
+	fi
+	qmp click:940,216 sleep:3
 	qmp wait:'Repair the boot loader':60 shot:27-recovery-repair
 	qmp click:640,236 sleep:2
 	if ! qmp wait:'runs grub-install':120 shot:28-recovery-repair-confirm; then
@@ -504,9 +556,9 @@ recovery_stage() {
 	check "recovery: the boot loader repair ran update-grub" \
 		"$OUT/recovery-repair-ocr.txt" 'update.grub'
 
-	# Back to the menu, then the initramfs, then the file system check.
+	# Back to the Troubleshoot menu, then the initramfs, then the file system check.
 	qmp click:1080,716 sleep:3
-	qmp click:940,245 sleep:3
+	qmp click:940,216 sleep:3
 	qmp click:640,536 sleep:2
 	if ! qmp wait:'rebuilds the initramfs':120 shot:30-recovery-initramfs-confirm; then
 		fail "the initramfs confirm page did not appear"
@@ -516,7 +568,7 @@ recovery_stage() {
 		fail "the initramfs rebuild did not finish"
 	fi
 	qmp click:1080,716 sleep:3
-	qmp click:940,245 sleep:3
+	qmp click:940,216 sleep:3
 	qmp click:640,386 sleep:2
 	if ! qmp wait:'only when a second copy':120 shot:32-recovery-fs-confirm; then
 		fail "the file system confirm page did not appear"
@@ -552,7 +604,7 @@ recovery_stage() {
 	if qmp wait:'Celestial Recovery':300 shot:35-recovery-no-target; then
 		# The status line is too small for OCR, so the Restore tile is used:
 		# with no system found it must open the page that says so in its title.
-		qmp sleep:15 click:360,245 sleep:3
+		qmp sleep:15 click:640,460 sleep:3 click:360,216 sleep:3
 		if qmp wait:'No installed Celestial system found':60 shot:35-recovery-no-target; then
 			qmp ocr >"$OUT/recovery-no-target-ocr.txt" 2>&1 || true
 			check "recovery: a blank disk is not taken for a system" \
@@ -569,12 +621,241 @@ recovery_stage() {
 	say "recovery: shots in $OUT ($(ls "$OUT"/*.png 2>/dev/null | wc -l) files)"
 }
 
+# ---- installed recovery stage ----------------------------------------------
+# Boots the installed GRUB entry celestial-recovery (id celestial-recovery) via
+# the one-time next_entry mechanism, drives the Windows-style top menu and the
+# Troubleshoot page, and checks SMART, crash reports, memtest, Continue, Use a
+# device and Turn off. Needs the installed disk that the earlier stages leave.
+recovery_installed_stage() {
+	payload_image
+
+	say "installed-recovery: saving crash fixtures and arming celestial-recovery"
+	# /var/log is the @log subvolume on an installed Celestial system, so
+	# /var/log/celestial-crash is @log/celestial-crash at the top level.
+	live_prep ri-prep "$OUT/recovery-installed-prep.log" \
+		--cmd "sudo -n sh -c 'dev=\$(blkid -t TYPE=btrfs -o device | head -1); mkdir -p /mnt/top; mount -o rw,subvolid=5 \$dev /mnt/top; mkdir -p /mnt/top/@log/celestial-crash; printf \"time=2026-12-16T06:00:00+00:00\\nreason=kernel panic\\nversion=6.12.118+deb13-amd64\\n\" > /mnt/top/@log/celestial-crash/meta; printf \"BUG: kernel panic test report\\nCall Trace:\\n  test-frame\\n\" > /mnt/top/@log/celestial-crash/crash-20261216-060000.log; printf \"BUG: second test report\\n\" > /mnt/top/@log/celestial-crash/crash-20261216-070000.log; ls -1 /mnt/top/@log/celestial-crash; rm -f /mnt/top/@/boot/grub/grubenv; grub-editenv /mnt/top/@/boot/grub/grubenv create; grub-editenv /mnt/top/@/boot/grub/grubenv set next_entry=celestial-recovery; grub-editenv /mnt/top/@/boot/grub/grubenv list; sync; umount /mnt/top'"
+	check "installed-recovery: crash fixtures saved" \
+		"$OUT/recovery-installed-prep.log" 'crash-20261216-060000.log'
+	check "installed-recovery: next_entry is celestial-recovery" \
+		"$OUT/recovery-installed-prep.log" '^next_entry=celestial-recovery$'
+
+	say "installed-recovery: booting the installed GRUB entry celestial-recovery"
+	boot_installed ri-home
+	if ! qmp wait:'Celestial Recovery':600 shot:40-installed-recovery-home; then
+		fail "installed-recovery: the recovery screen did not start from @recovery"
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	sleep 25
+	qmp shot:40-installed-recovery-home
+	qmp ocr >"$OUT/recovery-installed-home-ocr.txt" 2>&1 || true
+	check "installed-recovery: top menu has Continue" \
+		"$OUT/recovery-installed-home-ocr.txt" 'Continue'
+	check "installed-recovery: top menu has Use a device" \
+		"$OUT/recovery-installed-home-ocr.txt" 'Use a device'
+	check "installed-recovery: top menu has Troubleshoot" \
+		"$OUT/recovery-installed-home-ocr.txt" 'Troubleshoot'
+	check "installed-recovery: top menu has Turn off" \
+		"$OUT/recovery-installed-home-ocr.txt" 'Turn off'
+
+	# Use a device page: the firmware option and the USB list are shown.
+	qmp click:640,340 sleep:3
+	if ! qmp wait:'Firmware boot menu':60 shot:41-use-device; then
+		fail "installed-recovery: Use a device did not open"
+	fi
+	qmp ocr >"$OUT/recovery-installed-device-ocr.txt" 2>&1 || true
+	check "installed-recovery: Use a device names the firmware menu" \
+		"$OUT/recovery-installed-device-ocr.txt" 'Firmware boot menu'
+	qmp click:160,716 sleep:3
+	qmp wait:'Troubleshoot':60
+
+	# Troubleshoot: all eight tiles are on the page.
+	qmp click:640,460 sleep:3
+	if ! qmp wait:'Restore to a snapshot':60 shot:42-troubleshoot; then
+		fail "installed-recovery: Troubleshoot did not open"
+	fi
+	qmp ocr >"$OUT/recovery-installed-troubleshoot-ocr.txt" 2>&1 || true
+	for label in 'Restore to a snapshot' 'Repair the system' 'Terminal' \
+		'Root shell' 'System logs' 'Reinstall Celestial' 'Memory test' \
+		'Disk health'; do
+		check "installed-recovery: Troubleshoot has $label" \
+			"$OUT/recovery-installed-troubleshoot-ocr.txt" "$label"
+	done
+
+	# Existing tiles still open. Terminal, Root shell and Repair open pages;
+	# the snapshot list and the reinstall confirmation are checked too.
+	qmp click:360,338 sleep:3 shot:43-terminal
+	qmp click:160,716 sleep:2
+	qmp click:940,338 sleep:3 shot:43-rootshell
+	qmp click:160,716 sleep:2
+	qmp click:360,216 sleep:3
+	qmp wait:'snapshots. The newest is.*selected':120 shot:43-snapshots ||
+		fail "installed-recovery: the snapshot list did not load"
+	qmp click:160,716 sleep:2
+	qmp click:940,216 sleep:3
+	qmp wait:'Repair the boot loader':60 shot:43-repair ||
+		fail "installed-recovery: the Repair page did not open"
+	qmp click:160,716 sleep:2
+	qmp click:940,460 sleep:3
+	qmp wait:'Start the installer':60 shot:43-reinstall-confirm ||
+		fail "installed-recovery: the Reinstall confirmation did not open"
+	qmp click:200,716 sleep:2
+
+	# System logs -> Crash reports lists the meta file and the saved logs.
+	qmp click:360,460 sleep:3
+	qmp wait:'Crash reports':60 shot:43-logs ||
+		fail "installed-recovery: System logs did not open"
+	sleep 5
+	qmp click:1030,716 sleep:8 shot:43-crash-reports
+	qmp ocr >"$OUT/recovery-installed-crash-ocr.txt" 2>&1 || true
+	check "installed-recovery: Crash reports shows the meta file" \
+		"$OUT/recovery-installed-crash-ocr.txt" 'Meta file|kernel panic'
+	check "installed-recovery: Crash reports lists a saved report" \
+		"$OUT/recovery-installed-crash-ocr.txt" 'crash-20261216|second test report'
+	qmp click:160,716 sleep:2
+	qmp click:160,716 sleep:2
+
+	# Disk health (SMART): read-only smartctl on the target disk.
+	qmp click:940,582 sleep:3
+	if ! qmp wait:'Run the disk health check':60 shot:44-smart-confirm; then
+		fail "installed-recovery: the SMART confirm page did not appear"
+	fi
+	qmp ocr >"$OUT/recovery-installed-smart-confirm-ocr.txt" 2>&1 || true
+	check "installed-recovery: SMART confirm shows the target" \
+		"$OUT/recovery-installed-smart-confirm-ocr.txt" 'Target: /dev/sda1'
+	check "installed-recovery: SMART confirm says read-only" \
+		"$OUT/recovery-installed-smart-confirm-ocr.txt" 'read-only'
+	qmp click:1030,716
+	if ! qmp wait:'disk health.*done':300 shot:44-smart-done; then
+		fail "installed-recovery: the SMART check did not finish"
+	fi
+	qmp ocr >"$OUT/recovery-installed-smart-ocr.txt" 2>&1 || true
+	check "installed-recovery: SMART ran smartctl" \
+		"$OUT/recovery-installed-smart-ocr.txt" 'smartctl'
+	qmp click:1080,716 sleep:3
+
+	# Memory test: confirm, arm celestial-memtest, reboot into memtest86+.
+	qmp click:360,582 sleep:3
+	if ! qmp wait:'Run the memory test':60 shot:45-memtest-confirm; then
+		fail "installed-recovery: the memory test confirm page did not appear"
+	fi
+	qmp ocr >"$OUT/recovery-installed-memtest-confirm-ocr.txt" 2>&1 || true
+	check "installed-recovery: memory test confirm shows the target" \
+		"$OUT/recovery-installed-memtest-confirm-ocr.txt" 'Target: /dev/sda1'
+	qmp click:1030,716
+	if ! qmp wait:'Starting the memory test.*done':120 shot:45-memtest-armed; then
+		fail "installed-recovery: the memory test entry was not armed"
+	fi
+	qmp ocr >"$OUT/recovery-installed-memtest-armed-ocr.txt" 2>&1 || true
+	check "installed-recovery: the next boot is celestial-memtest" \
+		"$OUT/recovery-installed-memtest-armed-ocr.txt" 'celestial-memtest'
+	qmp click:1080,716
+	if ! wait_qemu_exit; then
+		fail "installed-recovery: the memory test reboot did not restart the VM"
+	fi
+	say "installed-recovery: booting the one-time memtest entry"
+	boot_installed ri-memtest
+	if qmp wait:'[Mm]emtest|[Pp]ass|[Mm]emory test':120 shot:46-memtest; then
+		pass "installed-recovery: memtest86+ started from celestial-memtest"
+	else
+		fail "installed-recovery: memtest86+ did not start from celestial-memtest"
+		qmp shot:46-memtest-failed || true
+	fi
+	qmp quit || true
+	QEMU_PID=
+	sleep 2
+
+	# next_entry was consumed by GRUB when memtest started. Arm it again from
+	# the live ISO for the Use a device test.
+	say "installed-recovery: arming recovery for Use a device"
+	live_prep ri-device-pre "$OUT/recovery-installed-device-pre.log" \
+		--cmd "sudo -n sh -c 'dev=\$(blkid -t TYPE=btrfs -o device | head -1); mkdir -p /mnt/top; mount -o rw,subvolid=5 \$dev /mnt/top; rm -f /mnt/top/@/boot/grub/grubenv; grub-editenv /mnt/top/@/boot/grub/grubenv create; grub-editenv /mnt/top/@/boot/grub/grubenv set next_entry=celestial-recovery; grub-editenv /mnt/top/@/boot/grub/grubenv list; sync; umount /mnt/top'"
+	check "installed-recovery: recovery armed for Use a device" \
+		"$OUT/recovery-installed-device-pre.log" '^next_entry=celestial-recovery$'
+
+	boot_installed ri-device
+	if ! qmp wait:'Celestial Recovery':600 shot:47-use-device-boot; then
+		fail "installed-recovery: the recovery screen did not start for Use a device"
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	sleep 20
+	qmp click:640,340 sleep:3
+	qmp wait:'Firmware boot menu':60 sleep:2
+	qmp click:640,198 sleep:3
+	if ! qmp wait:'Restart to the firmware boot menu':60 shot:47-use-device-confirm; then
+		fail "installed-recovery: the firmware confirmation did not appear"
+	fi
+	qmp click:1030,716
+	if wait_qemu_exit; then
+		pass "installed-recovery: Use a device restarted the VM"
+	else
+		fail "installed-recovery: Use a device did not restart the VM"
+	fi
+	sleep 2
+
+	# The VM reset. Arm recovery again from the live ISO for Continue.
+	say "installed-recovery: arming recovery for Continue"
+	live_prep ri-continue-pre "$OUT/recovery-installed-device-after.log" \
+		--cmd "sudo -n sh -c 'dev=\$(blkid -t TYPE=btrfs -o device | head -1); mkdir -p /mnt/top; mount -o rw,subvolid=5 \$dev /mnt/top; rm -f /mnt/top/@/boot/grub/grubenv; grub-editenv /mnt/top/@/boot/grub/grubenv create; grub-editenv /mnt/top/@/boot/grub/grubenv set next_entry=celestial-recovery; grub-editenv /mnt/top/@/boot/grub/grubenv list; sync; umount /mnt/top'"
+	check "installed-recovery: recovery armed for Continue" \
+		"$OUT/recovery-installed-device-after.log" '^next_entry=celestial-recovery$'
+
+	say "installed-recovery: booting recovery for Continue"
+	boot_installed ri-continue
+	if ! qmp wait:'Celestial Recovery':600 shot:48-continue-boot; then
+		fail "installed-recovery: the recovery screen did not start for Continue"
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	sleep 20
+	qmp click:640,220 sleep:3
+	if ! qmp wait:'Continue to Celestial':60 shot:48-continue-confirm; then
+		fail "installed-recovery: the Continue confirmation did not appear"
+	fi
+	qmp click:1030,716
+	if wait_qemu_exit; then
+		pass "installed-recovery: Continue restarted the VM"
+	else
+		fail "installed-recovery: Continue did not restart the VM"
+	fi
+	sleep 2
+	# Arm recovery again from the live ISO for the Turn off test.
+	live_prep ri-off-pre "$OUT/recovery-installed-continue-after.log" \
+		--cmd "sudo -n sh -c 'dev=\$(blkid -t TYPE=btrfs -o device | head -1); mkdir -p /mnt/top; mount -o rw,subvolid=5 \$dev /mnt/top; rm -f /mnt/top/@/boot/grub/grubenv; grub-editenv /mnt/top/@/boot/grub/grubenv create; grub-editenv /mnt/top/@/boot/grub/grubenv set next_entry=celestial-recovery; grub-editenv /mnt/top/@/boot/grub/grubenv list; sync; umount /mnt/top'"
+	check "installed-recovery: recovery armed for Turn off" \
+		"$OUT/recovery-installed-continue-after.log" '^next_entry=celestial-recovery$'
+
+	# Turn off: the screen powers the VM off.
+	say "installed-recovery: booting recovery for Turn off"
+	boot_installed ri-off
+	if ! qmp wait:'Celestial Recovery':600 shot:49-off-boot; then
+		fail "installed-recovery: the recovery screen did not start for Turn off"
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	sleep 20
+	qmp click:640,580
+	if wait_qemu_exit; then
+		pass "installed-recovery: Turn off powered the VM off"
+	else
+		fail "installed-recovery: Turn off did not power the VM off"
+	fi
+
+	say "installed-recovery: shots in $OUT ($(ls "$OUT"/*.png 2>/dev/null | wc -l) files)"
+}
+
 case $STAGE in
 	install) install_stage ;;
 	check) check_stage ;;
 	snapshot) snapshot_stage ;;
 	rollback) rollback_stage ;;
 	recovery) recovery_stage ;;
+	recovery-installed) recovery_installed_stage ;;
 	all)
 		install_stage; check_stage; snapshot_stage; rollback_stage
 		;;

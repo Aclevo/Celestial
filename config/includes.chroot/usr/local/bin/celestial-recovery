@@ -15,6 +15,7 @@ import os
 import pwd
 import subprocess
 import threading
+import time
 
 import gi
 
@@ -30,6 +31,7 @@ except (ValueError, ImportError):
 
 TARGET_HELPER = '/usr/local/sbin/celestial-recovery-target'
 REPAIR_HELPER = '/usr/local/sbin/celestial-recovery-repair'
+HARDWARE_HELPER = '/usr/local/sbin/celestial-recovery-hardware'
 LOCK = '/run/lock/celestial-recovery.lock'
 SESSION = '/run/celestial-recovery/session.log'
 
@@ -136,28 +138,97 @@ class Recovery:
         self.win.add(self.stack)
 
         self.build_home()
+        self.build_device()
+        self.build_trouble()
         self.build_snapshots()
         self.build_dialog()
         self.build_progress()
         self.build_repair()
         self.build_logs()
+        self.build_crashes()
         self.build_terminal()
         self.win.show_all()
         self.stack.set_visible_child_name('home')
         GLib.timeout_add(300, self.discover)
 
     # ---- construction -----------------------------------------------------
+    def make_tile(self, title, sub, on_click):
+        btn = Gtk.Button()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_start(18)
+        box.set_margin_top(12)
+        tl = Gtk.Label(label=title)
+        tl.set_xalign(0)
+        tl.get_style_context().add_class('tile-title')
+        sl = Gtk.Label(label=sub)
+        sl.set_xalign(0)
+        sl.set_line_wrap(True)
+        sl.set_max_width_chars(70)
+        sl.get_style_context().add_class('tile-sub')
+        box.pack_start(tl, False, False, 0)
+        box.pack_start(sl, False, False, 0)
+        btn.add(box)
+        btn.get_style_context().add_class('tile')
+        btn.connect('clicked', lambda *_: on_click())
+        return btn
+
     def build_home(self):
         f = page()
         put(f, text_label('Celestial Recovery', 'h1'), 80, 44)
-        put(f, text_label('Use these tools when Celestial does not start, '
-                          'or to undo a change.', 'sub'), 82, 94, 1100)
+        put(f, text_label('Choose what to do. Nothing is changed until you '
+                          'confirm it.', 'sub'), 82, 94, 1100)
         again = button('Check again')
         again.connect('clicked', lambda *_: self.discover())
         put(f, again, 1040, 46, 200, 44)
         self.status_label = text_label('Looking for an installed Celestial '
                                        'system...', 'status', 1100)
         put(f, self.status_label, 82, 120)
+        entries = [
+            ('continue', 'Continue',
+             'Start Celestial normally.'),
+            ('device', 'Use a device',
+             'Restart to the firmware boot menu or a USB device.'),
+            ('trouble', 'Troubleshoot',
+             'Restore a snapshot, repair the system, logs, terminal and '
+             'hardware checks.'),
+            ('off', 'Turn off', 'Power off the computer.'),
+        ]
+        y = 170
+        for key, title, sub in entries:
+            btn = self.make_tile(title, sub,
+                                 lambda k=key: self.on_tile(None, k))
+            btn.get_style_context().add_class('tile')
+            put(f, btn, 80, y, 1120, 100)
+            y += 120
+        put(f, text_label('Nothing is changed until you confirm it. The '
+                          'installed disk is never written without a yes.',
+                          'status', 900), 82, 700)
+        restart = button('Restart')
+        restart.connect('clicked', lambda *_: self.power('reboot'))
+        put(f, restart, 1040, 680, 200, 52)
+        self.stack.add_named(f, 'home')
+
+    def build_device(self):
+        f = page()
+        put(f, text_label('Use a device', 'page-title'), 80, 36)
+        self.device_note = text_label(
+            'Pick a boot device for the next restart. The installed disk is '
+            'not changed.', 'status', 1120)
+        put(f, self.device_note, 80, 86)
+        self.device_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                  spacing=12)
+        put(f, self.device_box, 80, 150, 1120, 480)
+        back = button('Back')
+        back.connect('clicked', lambda *_: self.show('home'))
+        put(f, back, 80, 690, 160, 52)
+        self.stack.add_named(f, 'device')
+
+    def build_trouble(self):
+        f = page()
+        put(f, text_label('Troubleshoot', 'page-title'), 80, 36)
+        put(f, text_label('Choose a task. Tasks that change a disk show the '
+                          'target and ask for a yes before they change '
+                          'anything.', 'status', 1120), 80, 86)
         tiles = [
             ('restore', 'Restore to a snapshot',
              'Go back to a state that snapper recorded.'),
@@ -167,39 +238,22 @@ class Recovery:
             ('rootshell', 'Root shell', 'A command line as root.'),
             ('logs', 'System logs', 'Read the logs of the installed system.'),
             ('reinstall', 'Reinstall Celestial', 'Start the installer.'),
+            ('memtest', 'Memory test',
+             'Test the memory with memtest86+ on the next restart.'),
+            ('smart', 'Disk health (SMART)',
+             'Read SMART health and key attributes of the target disk.'),
         ]
-        places = [(80, 170), (660, 170), (80, 340), (660, 340),
-                  (80, 510), (660, 510)]
+        places = [(80, 160), (660, 160), (80, 282), (660, 282),
+                  (80, 404), (660, 404), (80, 526), (660, 526)]
         for i, (key, title, sub) in enumerate(tiles):
-            btn = Gtk.Button()
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            box.set_margin_start(18)
-            box.set_margin_top(18)
-            tl = Gtk.Label(label=title)
-            tl.set_xalign(0)
-            tl.get_style_context().add_class('tile-title')
-            sl = Gtk.Label(label=sub)
-            sl.set_xalign(0)
-            sl.set_line_wrap(True)
-            sl.set_max_width_chars(52)
-            sl.get_style_context().add_class('tile-sub')
-            box.pack_start(tl, False, False, 0)
-            box.pack_start(sl, False, False, 0)
-            btn.add(box)
-            btn.get_style_context().add_class('tile')
-            btn.connect('clicked', self.on_tile, key)
+            btn = self.make_tile(title, sub,
+                                 lambda k=key: self.on_tile(None, k))
             x, y = places[i]
-            put(f, btn, x, y, 560, 150)
-        put(f, text_label('Nothing is changed until you confirm it. The '
-                          'installed disk is never written without a yes.',
-                          'status', 700), 82, 700)
-        restart = button('Restart')
-        restart.connect('clicked', lambda *_: self.power('reboot'))
-        put(f, restart, 860, 690, 180, 52)
-        shutdown = button('Shut down')
-        shutdown.connect('clicked', lambda *_: self.power('poweroff'))
-        put(f, shutdown, 1060, 690, 180, 52)
-        self.stack.add_named(f, 'home')
+            put(f, btn, x, y, 560, 112)
+        back = button('Back')
+        back.connect('clicked', lambda *_: self.show('home'))
+        put(f, back, 80, 690, 160, 52)
+        self.stack.add_named(f, 'trouble')
 
     def build_snapshots(self):
         f = page()
@@ -216,7 +270,7 @@ class Recovery:
         sw.add(self.snap_list)
         put(f, sw, 80, 176, 1120, 480)
         back = button('Back')
-        back.connect('clicked', lambda *_: self.show('home'))
+        back.connect('clicked', lambda *_: self.show('trouble'))
         put(f, back, 80, 690, 160, 52)
         self.restore_btn = button('Restore this snapshot', 'yes')
         self.restore_btn.set_sensitive(False)
@@ -292,7 +346,7 @@ class Recovery:
             put(f, btn, 80, y, 1120, 120)
             y += 150
         back = button('Back')
-        back.connect('clicked', lambda *_: self.show('home'))
+        back.connect('clicked', lambda *_: self.show('trouble'))
         put(f, back, 80, 690, 160, 52)
         self.stack.add_named(f, 'repair')
 
@@ -314,9 +368,35 @@ class Recovery:
         sw2.add(self.log_view)
         put(f, sw2, 400, 140, 800, 520)
         back = button('Back')
-        back.connect('clicked', lambda *_: self.show('home'))
+        back.connect('clicked', lambda *_: self.show('trouble'))
         put(f, back, 80, 690, 160, 52)
+        crash_btn = button('Crash reports')
+        crash_btn.connect('clicked', lambda *_: self.open_crashes())
+        put(f, crash_btn, 880, 690, 320, 52)
         self.stack.add_named(f, 'logs')
+
+    def build_crashes(self):
+        f = page()
+        put(f, text_label('Crash reports', 'page-title'), 80, 36)
+        self.crash_note = text_label('Saved reports from '
+                                     '/var/log/celestial-crash/.', 'status',
+                                     1120)
+        put(f, self.crash_note, 80, 88)
+        sw = Gtk.ScrolledWindow()
+        self.crash_list = Gtk.ListBox()
+        self.crash_list.connect('row-selected', self.on_crash_selected)
+        sw.add(self.crash_list)
+        put(f, sw, 80, 140, 300, 520)
+        sw2 = Gtk.ScrolledWindow()
+        self.crash_view = Gtk.TextView()
+        self.crash_view.set_editable(False)
+        self.crash_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sw2.add(self.crash_view)
+        put(f, sw2, 400, 140, 800, 520)
+        back = button('Back')
+        back.connect('clicked', lambda *_: self.show('logs'))
+        put(f, back, 80, 690, 160, 52)
+        self.stack.add_named(f, 'crashes')
 
     def build_terminal(self):
         f = page()
@@ -325,7 +405,7 @@ class Recovery:
         self.term_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         put(f, self.term_box, 40, 90, 1200, 570)
         back = button('Back')
-        back.connect('clicked', lambda *_: self.show('home'))
+        back.connect('clicked', lambda *_: self.show('trouble'))
         put(f, back, 80, 690, 160, 52)
         self.stack.add_named(f, 'terminal')
 
@@ -369,8 +449,9 @@ class Recovery:
             self.show_dialog(
                 'No installed Celestial system found',
                 'This screen found no Celestial system on any disk.\n\n'
-                'The tasks that change a disk are off. Terminal, System logs, '
-                'Reinstall, Restart and Shut down still work.', None, None,
+                'The tasks that change a disk are off. Continue, Use a '
+                'device, Terminal, System logs, Reinstall and Turn off still '
+                'work.', None, None,
                 'Back')
         else:
             names = '\n'.join('  %s on %s' % (c['TARGET'], c['DISK'])
@@ -434,9 +515,9 @@ class Recovery:
                      t['AVAIL']))
             self.target = t
         elif not cands:
-            line = ('No installed Celestial system found. Restore and Repair '
-                    'are off; Terminal, System logs, Reinstall, Restart and '
-                    'Shut down still work.')
+            line = ('No installed Celestial system found. Disk tasks are off; '
+                    'Continue, Use a device, Terminal, System logs, Reinstall '
+                    'and Turn off still work.')
             if hint:
                 line += '  (%s)' % hint
             self.target = None
@@ -459,20 +540,43 @@ class Recovery:
     def on_key(self, _widget, event):
         name = self.stack.get_visible_child_name()
         key = Gdk.keyval_name(event.keyval) or ''
-        order = ['restore', 'repair', 'terminal', 'rootshell', 'logs',
-                 'reinstall']
-        if name == 'home' and key in '123456':
-            self.on_tile(None, order[int(key) - 1])
+        top = ['continue', 'device', 'trouble', 'off']
+        trouble = ['restore', 'repair', 'terminal', 'rootshell', 'logs',
+                   'reinstall', 'memtest', 'smart']
+        if name == 'home' and key in '1234':
+            self.on_tile(None, top[int(key) - 1])
             return True
-        if key == 'Escape' and name not in ('home', 'terminal'):
-            self.show('home')
+        if name == 'trouble' and key in '12345678':
+            self.on_tile(None, trouble[int(key) - 1])
             return True
+        if key == 'Escape':
+            if name == 'dialog':
+                self.dialog_back()
+                return True
+            if name in ('device', 'trouble'):
+                self.show('home')
+                return True
+            if name in ('snapshots', 'repair', 'logs', 'crashes',
+                        'terminal'):
+                self.show('trouble')
+                return True
+            if name not in ('home', 'terminal'):
+                self.show('home')
+                return True
         return False
 
     def on_tile(self, _btn, key):
         if self.busy:
             return
-        if key == 'restore':
+        if key == 'continue':
+            self.confirm_continue()
+        elif key == 'device':
+            self.open_device()
+        elif key == 'trouble':
+            self.open_trouble()
+        elif key == 'off':
+            self.power('poweroff')
+        elif key == 'restore':
             self.open_restore()
         elif key == 'repair':
             self.open_repair()
@@ -484,6 +588,137 @@ class Recovery:
             self.open_logs()
         elif key == 'reinstall':
             self.confirm_reinstall()
+        elif key == 'memtest':
+            self.confirm_memtest()
+        elif key == 'smart':
+            self.confirm_smart()
+
+    # ---- top level: continue, use a device, hardware checks --------------
+    def confirm_continue(self):
+        body = ('The computer restarts and starts Celestial normally.\n\n'
+                'Nothing on the installed disk is changed.\n')
+        self.show_dialog('Continue to Celestial?', body,
+                         'Yes, restart to Celestial',
+                         lambda: self.power('reboot'))
+
+    def open_trouble(self):
+        if self.busy:
+            return
+        self.show('trouble')
+
+    def _usb_devices(self):
+        out = child_proc(['/usr/bin/lsblk', '-dpno', 'NAME,TRAN,SIZE,MODEL'],
+                         timeout=30)
+        devices = []
+        for line in out.splitlines():
+            parts = line.split(None, 3)
+            if len(parts) >= 2 and parts[1] == 'usb':
+                name = '/dev/' + parts[0]
+                size = parts[2] if len(parts) > 2 else '?'
+                model = parts[3].strip() if len(parts) > 3 else ''
+                devices.append((name, size, model))
+        return devices
+
+    def open_device(self):
+        if self.busy:
+            return
+        for child in self.device_box.get_children():
+            self.device_box.remove(child)
+        self.device_note.set_text(
+            'Pick a boot device for the next restart. The installed disk is '
+            'not changed.')
+        fw = self.make_tile(
+            'Firmware boot menu',
+            'Restart and open the firmware boot menu, or choose a device on '
+            'BIOS.', self.confirm_firmware)
+        fw.set_size_request(1120, 96)
+        self.device_box.pack_start(fw, False, False, 0)
+        usb = self._usb_devices()
+        if usb:
+            for dev, size, model in usb:
+                btn = self.make_tile(
+                    'USB device %s' % dev,
+                    '%s  %s' % (size, model or 'USB storage'),
+                    lambda d=dev, s=size, m=model:
+                    self.confirm_usb(d, s, m))
+                btn.set_size_request(1120, 96)
+                self.device_box.pack_start(btn, False, False, 0)
+        else:
+            self.device_box.pack_start(
+                text_label('No USB storage device found.', 'body'),
+                False, False, 0)
+        self.device_box.show_all()
+        self.show('device')
+
+    def confirm_firmware(self):
+        if os.path.isdir('/sys/firmware/efi'):
+            body = ('This restarts the computer into its firmware boot menu.\n\n'
+                    'Use it to boot from a USB stick, a CD or another device.\n'
+                    'Nothing on the installed disk is changed.\n')
+        else:
+            body = ('This computer has no UEFI firmware boot menu. The computer '
+                    'restarts normally; press F12, F9 or Esc during start to '
+                    'choose a boot device.\n\n'
+                    'Nothing on the installed disk is changed.\n')
+        self.show_dialog('Restart to the firmware boot menu?', body,
+                         'Yes, restart now', self.reboot_to_firmware)
+
+    def confirm_usb(self, dev, size, model):
+        body = ('Target: %s %s (%s).\n\n'
+                'This restarts the computer and opens the firmware boot menu '
+                'when the firmware has one. Choose that USB device there.\n'
+                'The installed disk is not changed.\n' % (dev, model, size))
+        self.show_dialog('Restart to choose %s?' % dev, body,
+                         'Yes, restart now', self.reboot_to_firmware)
+
+    def reboot_to_firmware(self):
+        child_proc([TARGET_HELPER, 'umount'], timeout=60)
+        argv = ['/usr/bin/systemctl', '--no-block', 'reboot']
+        if os.path.isdir('/sys/firmware/efi'):
+            argv.append('--firmware-setup')
+        try:
+            subprocess.Popen(argv)
+        except Exception:
+            pass
+
+    def confirm_memtest(self):
+        if not self.need_one_target():
+            return
+        t = self.target
+        body = ('Target: %s on %s  ·  kernel %s.\n\n'
+                'The computer restarts into memtest86+ for a memory test.\n'
+                'Memtest86+ runs until you stop it: hold the power button or '
+                'restart the computer.\n'
+                'It writes nothing to the installed disk. The memory test '
+                'entry is used once; Celestial is the next default boot.\n' %
+                (t['TARGET'], t['DISK'], t['KERNEL']))
+        self.show_dialog('Run the memory test?', body,
+                         'Yes, run the memory test', self.run_memtest)
+
+    def run_memtest(self):
+        self.run_task('Starting the memory test',
+                      [HARDWARE_HELPER, 'memtest', self.target['TARGET']],
+                      'Restart the computer to start memtest86+.',
+                      reboot=True)
+
+    def confirm_smart(self):
+        if not self.need_one_target():
+            return
+        t = self.target
+        body = ('Target: %s on %s (disk %s).\n\n'
+                'This runs smartctl -H -A on the disk and shows the overall '
+                'health and key attributes.\n'
+                'It is read-only and writes nothing. Some virtual disks do not '
+                'report S.M.A.R.T. data.\n' %
+                (t['TARGET'], t['DISK'], t['DISK']))
+        self.show_dialog('Run the disk health check?', body,
+                         'Yes, check disk health', self.run_smart)
+
+    def run_smart(self):
+        self.run_task('Checking disk health (SMART)',
+                      [HARDWARE_HELPER, 'smart', self.target['TARGET']],
+                      'The disk health check finished. Read the result above.',
+                      reboot=False)
 
     # ---- snapshot restore -------------------------------------------------
     def open_restore(self):
@@ -541,6 +776,7 @@ class Recovery:
             row.snap = snap
             row.restorable = ok
             self.snap_list.add(row)
+            row.show_all()
         first = None
         for row in self.snap_list.get_children():
             if row.restorable:
@@ -695,7 +931,7 @@ class Recovery:
         if self.reboot_after:
             self.power('reboot')
         else:
-            self.show('home')
+            self.show('trouble')
 
     # ---- terminal ---------------------------------------------------------
     def open_terminal(self, as_root):
@@ -766,6 +1002,9 @@ class Recovery:
         except OSError:
             rows.append(('Recovery session log',
                          'No task has run on this screen yet.'))
+        rows.append(('Crash reports',
+                     'Saved kernel panic reports from '
+                     '/var/log/celestial-crash/.'))
         dev = None
         if len(self.candidates) == 1:
             dev = self.candidates[0]['TARGET']
@@ -776,7 +1015,12 @@ class Recovery:
                 if line.startswith('TOP='):
                     top = line[4:]
             if top:
-                varlog = os.path.join(top, '@/var/log')
+                # /var/log is the separate @log subvolume mounted at /var/log
+                # in the installed system; fall back to @/var/log for an old
+                # layout that kept the log directory inside @.
+                varlog = os.path.join(top, '@log')
+                if not os.path.isdir(varlog):
+                    varlog = os.path.join(top, '@', 'var', 'log')
                 journal = os.path.join(varlog, 'journal')
                 if os.path.isdir(journal):
                     rows.append(('Installed system journal', child_proc(
@@ -809,7 +1053,10 @@ class Recovery:
             lab.get_style_context().add_class('row')
             row.add(lab)
             row.text = text
+            if title == 'Crash reports':
+                row.crash_page = True
             self.log_list.add(row)
+            row.show_all()
         if rows:
             self.log_list.select_row(self.log_list.get_children()[0])
         return False
@@ -817,7 +1064,137 @@ class Recovery:
     def on_log_selected(self, _lb, row):
         if row is None:
             return
+        if getattr(row, 'crash_page', False):
+            self.open_crashes()
+            return
         self.log_view.get_buffer().set_text(row.text)
+
+    @staticmethod
+    def fmt_size(n):
+        if n >= 1048576:
+            return '%.1f MiB' % (n / 1048576.0)
+        if n >= 1024:
+            return '%.1f KiB' % (n / 1024.0)
+        return '%d B' % n
+
+    def open_crashes(self):
+        if self.busy:
+            return
+        self.show('crashes')
+        self.crash_note.set_text('Reading saved crash reports from '
+                                 '/var/log/celestial-crash/ '
+                                 '(read-only)...')
+        for row in self.crash_list.get_children():
+            self.crash_list.remove(row)
+        self.crash_view.get_buffer().set_text('')
+        dev = None
+        if len(self.candidates) == 1:
+            dev = self.candidates[0]['TARGET']
+        threading.Thread(target=self.load_crashes, args=(dev,),
+                         daemon=True).start()
+
+    def load_crashes(self, dev):
+        rows = []
+        note = ''
+        if not dev:
+            note = ('No installed Celestial system found. Crash reports from '
+                    '/var/log/celestial-crash/ are not available.')
+            GLib.idle_add(self.crashes_loaded, rows, note)
+            return
+        out = child_proc([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
+        top = None
+        for line in out.splitlines():
+            if line.startswith('TOP='):
+                top = line[4:]
+        if not top:
+            note = 'Cannot read the installed disk. ' + out.strip()
+            GLib.idle_add(self.crashes_loaded, rows, note)
+            return
+        # On the installed system /var/log is the @log subvolume, so
+        # /var/log/celestial-crash lives at @log/celestial-crash at the btrfs
+        # top level. Keep @/var/log/celestial-crash as a fallback for a disk
+        # that has no separate @log subvolume.
+        crashdir = os.path.join(top, '@log', 'celestial-crash')
+        if not os.path.isdir(crashdir):
+            crashdir = os.path.join(top, '@', 'var', 'log',
+                                    'celestial-crash')
+        meta_names = ('meta', 'meta.txt', 'crash.meta', 'meta.info')
+        reports = []
+        meta = None
+        try:
+            names = os.listdir(crashdir)
+        except OSError:
+            note = ('No crash reports saved. The installed system stores them '
+                    'in /var/log/celestial-crash/.')
+        else:
+            for name in names:
+                path = os.path.join(crashdir, name)
+                if not os.path.isfile(path):
+                    continue
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                if name in meta_names:
+                    try:
+                        with open(path, errors='replace') as handle:
+                            text = handle.read(65536)
+                    except OSError:
+                        text = '(cannot read %s)' % name
+                    meta = (name, text)
+                else:
+                    reports.append((name, path, st))
+            reports.sort(key=lambda r: (-r[2].st_mtime, r[0]))
+            if meta:
+                rows.append(('Meta file (%s)' % meta[0], meta[1]))
+            for name, path, st in reports:
+                try:
+                    with open(path, errors='replace') as handle:
+                        text = handle.read(262144)
+                    if st.st_size > 262144:
+                        text += '\n\n... (truncated: %s total)' % \
+                            self.fmt_size(st.st_size)
+                except OSError as exc:
+                    text = '(cannot read %s: %s)' % (name, exc)
+                stamp = time.strftime('%Y-%m-%d %H:%M:%S',
+                                      time.localtime(st.st_mtime))
+                title = '%s  ·  %s  ·  %s' % (
+                    name, self.fmt_size(st.st_size), stamp)
+                rows.append((title, text))
+            if not reports and not meta:
+                note = ('No crash reports saved. The installed system stores '
+                        'them in /var/log/celestial-crash/.')
+            else:
+                note = ('%d saved report(s) and %s in '
+                        '/var/log/celestial-crash/. Read from a read-only '
+                        'mount.' % (len(reports),
+                                    'a meta file' if meta else 'no meta file'))
+        child_proc([TARGET_HELPER, 'umount'], timeout=120)
+        GLib.idle_add(self.crashes_loaded, rows, note)
+
+    def crashes_loaded(self, rows, note):
+        self.crash_note.set_text(note)
+        for row in self.crash_list.get_children():
+            self.crash_list.remove(row)
+        self.crash_view.get_buffer().set_text('')
+        for title, text in rows:
+            row = Gtk.ListBoxRow()
+            lab = Gtk.Label(label=title)
+            lab.set_xalign(0)
+            lab.set_ellipsize(Pango.EllipsizeMode.END)
+            lab.get_style_context().add_class('row')
+            row.add(lab)
+            row.text = text
+            self.crash_list.add(row)
+            row.show_all()
+        if rows:
+            self.crash_list.select_row(self.crash_list.get_children()[0])
+        return False
+
+    def on_crash_selected(self, _lb, row):
+        if row is None:
+            return
+        self.crash_view.get_buffer().set_text(row.text)
 
     # ---- reinstall --------------------------------------------------------
     def confirm_reinstall(self):

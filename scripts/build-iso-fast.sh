@@ -493,7 +493,7 @@ with open(modes, encoding="utf-8") as handle:
             continue
         try:
             os.chmod(full, int(mode, 8))
-        except OSError:
+        except (OSError, NotImplementedError):
             continue
         count += 1
 print("I: modes restored for %d paths" % count)

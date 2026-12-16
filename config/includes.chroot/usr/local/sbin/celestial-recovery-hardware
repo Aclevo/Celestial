@@ -1,0 +1,110 @@
+#!/bin/sh
+# Hardware checks for the recovery screen.
+#
+# usage: celestial-recovery-hardware smart DEVICE
+#        celestial-recovery-hardware memtest DEVICE
+#
+# The screen shows the target device and asks for a yes before calling this.
+# Both actions are read-only on the installed disk:
+#   smart   runs smartctl -H -A on the disk (no short/long test, no -s)
+#   memtest sets the one-time GRUB entry celestial-memtest in grubenv; the
+#           disk itself is not changed beyond that one boot marker.
+set -eu
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+TARGET=/usr/local/sbin/celestial-recovery-target
+ROOT=/run/celestial-recovery/target
+
+say() { echo "i: $*"; }
+die() { echo "celestial-recovery-hardware: $*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run as root"
+
+disk_of() {
+	_d=$(lsblk -ndo PKNAME "$1" 2>/dev/null | head -1 || true)
+	if [ -n "$_d" ]; then printf '/dev/%s\n' "$_d"; else printf '%s\n' "$1"; fi
+}
+
+ensure_target() {
+	mkdir -p /run/celestial-recovery
+	list=/run/celestial-recovery/find.out
+	"$TARGET" find >"$list" 2>/dev/null || true
+	grep -qx "TARGET=$1" "$list" ||
+		die "$1 is not an installed Celestial system, or it is the live medium"
+}
+
+cmd_smart() {
+	dev=$1
+	ensure_target "$dev"
+	disk=$(disk_of "$dev")
+	say "target: installed system on $dev, disk $disk"
+	model=$(lsblk -ndo MODEL "$disk" 2>/dev/null | head -1 | sed 's/[[:space:]]*$//' || true)
+	size=$(lsblk -ndo SIZE "$disk" 2>/dev/null | head -1 || true)
+	say "disk: $disk  ${model:-unknown model}  ${size:-unknown size}"
+	say "running smartctl -H -A $disk (read-only, no test, no setting)"
+	rc=0
+	smartctl -H -A "$disk" 2>&1 || rc=$?
+	say "smartctl exit code: $rc"
+	if [ "$rc" -ne 0 ]; then
+		say "the disk did not report complete S.M.A.R.T. data (common for a virtual disk)"
+	fi
+	say "disk health check finished; nothing was written"
+}
+
+cmd_memtest() {
+	dev=$1
+	ensure_target "$dev"
+	disk=$(disk_of "$dev")
+	say "target: installed system on $dev, disk $disk"
+	out=$("$TARGET" root "$dev") || die "cannot mount $dev"
+	printf '%s\n' "$out" | grep -v '^TARGET=' || true
+	ROOT=$(printf '%s\n' "$out" | sed -n 's/^TARGET=//p' | head -1)
+	[ -n "$ROOT" ] || die "the target helper mounted nothing"
+	trap '"$TARGET" umount >/dev/null 2>&1 || true' EXIT
+	[ -f "$ROOT/boot/grub/grub.cfg" ] || die "the installed GRUB menu is missing"
+	grep -q 'celestial-memtest' "$ROOT/boot/grub/grub.cfg" ||
+		die "the installed GRUB menu has no celestial-memtest entry"
+	# Recreate the environment block instead of editing it in place: a fresh
+	# file is not a compressed/fragmented btrfs extent, so GRUB can read it
+	# without the "sparse file not allowed" pause. Keep other variables.
+	env=$ROOT/boot/grub/grubenv
+	tmp=$(mktemp /tmp/celestial-grubenv.XXXXXX)
+	if [ -f "$env" ]; then
+		grub-editenv "$env" list >"$tmp" 2>/dev/null || true
+	fi
+	rm -f "$env"
+	grub-editenv "$env" create
+	while IFS= read -r line; do
+		case "$line" in
+			next_entry=*) ;;
+			*=*) grub-editenv "$env" set "$line" || true ;;
+		esac
+	done <"$tmp"
+	rm -f "$tmp"
+	grub-editenv "$env" set \
+		next_entry=celestial-memtest || die "cannot set the one-time GRUB entry"
+	say "next boot: celestial-memtest (memtest86+)"
+	say "memory test entry armed; nothing else on the disk was changed"
+}
+
+cmd_clear() {
+	out=$("$TARGET" find 2>/dev/null || true)
+	dev=$(printf '%s\n' "$out" | sed -n 's/^TARGET=//p' | head -1)
+	[ -n "$dev" ] || { say "no installed Celestial system found; nothing to clear"; return 0; }
+	top=$("$TARGET" top "$dev" rw 2>/dev/null | sed -n 's/^TOP=//p' | head -1)
+	[ -n "$top" ] || { say "cannot mount the installed disk; nothing cleared"; return 0; }
+	env=$top/@/boot/grub/grubenv
+	if [ -f "$env" ] && grub-editenv "$env" list 2>/dev/null | grep -q '^next_entry='; then
+		grub-editenv "$env" unset next_entry && say "cleared the one-time GRUB entry"
+	fi
+	"$TARGET" umount >/dev/null 2>&1 || true
+}
+
+case ${1:-} in
+smart) shift; cmd_smart "${1:?usage: $0 smart DEVICE}" ;;
+memtest) shift; cmd_memtest "${1:?usage: $0 memtest DEVICE}" ;;
+clear-next) cmd_clear ;;
+*) die "usage: $0 smart|memtest DEVICE|clear-next" ;;
+esac
