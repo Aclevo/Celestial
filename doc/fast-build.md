@@ -1,42 +1,43 @@
 # The fast build path
 
 `scripts/build-iso-fast.sh` packs the image once and then rebuilds only what
-changed. The release and test images now use SquashFS zstd level 3 at a 1 MiB
-block. The benchmark on the release tree measured 34.6 s to pack with this
-setting against 1,199.5 s with the old xz setting, so the base pack and a full
-repack are no longer the dominant cost.
+changed. The release and test images now use SquashFS zstd level 15 at a 1 MiB
+block. The zstd-levels benchmark measured this setting at 1,661,779,968 bytes
+and 234.5 s to pack, against 1,440,452,608 bytes and 1,199.5 s with `xz -b 1M
+-Xbcj x86`. The image is 15.37 % larger than xz. Level 3 is 1,748,881,408
+bytes and 34.6 s, 21.41 % larger.
 
 ## Why the pack was the cost
 
 The full build (`scripts/build-iso-rootless.sh`) unpacks the reference image,
 applies the tree, and then repacks about 4.3 GB with `zstd -b 1M
--Xcompression-level 3` from `auto/config`. The ISO format benchmark measured
-this setting at 1,748,881,408 bytes and 34.6 s on the 4-core machine, against
-1,440,452,608 bytes and 1,199.5 s with `xz -b 1M -Xbcj x86`. The tree work
-around the pack is still the larger part of a full build.
+-Xcompression-level 15` from `auto/config`. The zstd-levels benchmark
+(`doc/zstd-levels.md`) measured level 15 at 1,661,779,968 bytes and 234.5 s on
+the 4-core machine, against 1,440,452,608 bytes and 1,199.5 s with `xz -b 1M
+-Xbcj x86`. The pack is again a large part of a full build.
 
 The fast path separates the two:
 
     base    one tree and one packed image, built once, kept between builds
-    layer   the files that differ from the base, packed with zstd level 3
+    layer   the files that differ from the base, packed with zstd level 15
     test    an ISO that boots both, base under the layer
-    release one tree, packed with zstd level 3 exactly as before
+    release one tree, packed with zstd level 15 exactly as before
 
 ## What it looks like
 
     .fast-build/base                  the tree, files read-only
     .fast-build/base.modes            mode and path of every file in it
     .fast-build/base.paths            every path in it
-    .fast-build/base.squashfs         packed once, zstd level 3, the release settings
+    .fast-build/base.squashfs         packed once, zstd level 15, the release settings
     .fast-build/base.binary           the ISO tree: boot files, pool, boot menus
     .fast-build/base.initrd-test.img  an initrd that stacks two images
     .fast-build/layer                 the changed files of the current change
-    .fast-build/layer.squashfs        those files, zstd level 3
+    .fast-build/layer.squashfs        those files, zstd level 15
     .fast-build/test.binary           the test ISO tree for one build
 
-    scripts/build-iso-fast.sh --make-base     build the base (362 s)
-    scripts/build-iso-fast.sh --test          a test ISO after an edit (33 s)
-    scripts/build-iso-fast.sh --release       the release ISO (65 s, no change)
+    scripts/build-iso-fast.sh --make-base     build the base (320 s)
+    scripts/build-iso-fast.sh --test          a test ISO after an edit (23 s)
+    scripts/build-iso-fast.sh --release       the release ISO (34 s, no change)
     scripts/build-iso-fast.sh --status        what the work directory holds
 
 A `--change PATH` names one more path to put in the layer. By default the layer
@@ -98,39 +99,42 @@ installed system is complete. The release ISO keeps the stock single entry file.
   build.
 - A fast build does not re-run the hooks and does not change the package set.
   After a change to scripts, lists, hooks or packages, run `--make-base` again.
-- The test ISO's initrd is 109 MB against the stock 91 MB, so it is about
-  18.9 MB larger than the release ISO. Its `unpackfs.conf` also differs, as above.
+- The test ISO's initrd is 109,458,596 bytes against the stock 91 MB, so the
+  fast test ISO is about 18.9 MB larger than the release ISO. Its
+  `unpackfs.conf` also differs, as above.
 
 ## Measurements
 
-Machine: 4 cores, 3.8 GB RAM, btrfs on `/home`. The rootless rebuild and the fast
-base pack ran while another benchmark job (a zstd level sweep on the same
-machine) was using the 4 cores, so their measured pack times are higher than the
-isolated 34.6 s benchmark. Sizes are exact.
+Machine: 4 cores, 3.8 GB RAM, btrfs on `/home`. No other build or benchmark job
+was running during these builds. Sizes are exact.
 
-| | This rebuild with zstd:3 |
+| | This rebuild with zstd:15 |
 |---|---|
-| Rootless release build, total | 415 s (pack 94 s) |
-| Rootless test build, total | 305 s (pack 87 s) |
-| Fast base build, once | 362 s (tree 174 s, test initrd 49 s, pack 88 s, binary tree 35 s) |
-| Fast test build after one file change | 33 s (layer 11 s, ISO 21 s) |
-| Fast release build, no change | 65 s (ISO 22 s, six gates) |
-| Release ISO | 2,201,616,384 bytes |
-| Test ISO, rootless build (zstd:3) | 2,201,616,384 bytes |
-| Test ISO, fast build with one change | 2,220,474,368 bytes |
-| Base squashfs | 1,785,978,880 bytes |
-| Rootless release squashfs | 1,785,831,424 bytes |
-| Rootless test squashfs | 1,785,843,712 bytes |
+| Rootless release build, total | 325 s (pack 174 s) |
+| Rootless test build, total | 280 s (pack 170 s) |
+| Fast base build, once | 320 s (tree 100 s, test initrd 27 s, pack 171 s, binary tree 17 s) |
+| Fast test build after one file change | 23 s (layer 6 s, ISO 17 s) |
+| Fast release build, no change | 34 s (ISO 18 s, six gates) |
+| Release ISO | 2,113,929,216 bytes |
+| Test ISO, rootless build (zstd:15) | 2,113,929,216 bytes |
+| Test ISO, fast build with one change | 2,132,803,584 bytes |
+| Base squashfs | 1,697,992,704 bytes |
+| Rootless release squashfs | 1,697,886,208 bytes |
+| Rootless test squashfs | 1,697,894,400 bytes |
 | Layer squashfs, one file | 4,096 bytes |
+| Test initrd | 109,458,596 bytes |
 
-The rootless test ISO has the same size as the release ISO because both now use
-the same zstd level 3 setting. The fast test ISO is larger by the patched test
-initrd (109,459,107 bytes against the stock initrd).
+The fast release build after no change reuses the base image, which was packed
+at base time in 171 s. It only packs the ISO (18 s) and runs the six gates. The
+rootless test ISO has the same size as the release ISO because both now use the
+same zstd level 15 setting. The fast test ISO is larger by the patched test
+initrd. The timed fast test ISO was removed, and the clean rootless test ISO was
+put back as the final test ISO.
 
 ## Tests run on the images from this path
 
 **Six gates on the release image** (unpacked from the release ISO into
-`/var/tmp/celestial-zstd-gates`): all exit 0.
+`/var/tmp/celestial-zstd15-gates`, log `verify-zstd15-gates.log`): all exit 0.
 
     check-special-modes     OK   26 required paths, 19 setuid/setgid
     check-package-manifest  OK   2016 packages
@@ -140,30 +144,30 @@ initrd (109,459,107 bytes against the stock initrd).
     check-recovery-mode     OK
 
 The fast release build ran the same six gates against its own image and all
-passed (log `build-zstd-fast-release.log`).
+passed (log `build-zstd15-fast-release.log`).
 
 **Live boot check** (release ISO kernel/initrd, console `ttyS0`, logged in as
-`user`/`live`):
+`user`/`live`, log `verify-zstd15-live.log`):
 
 - normal Live entry: `PLASMASHELL=1`, `SDDM=active`, a user session on seat0;
 - Celestial Recovery entry (`celestial.recovery=1`): `SDDM=inactive`,
   `RECOVERY=active`, `PLASMASHELL=0`.
 
 **Calamares install and check** on the release ISO, work directory
-`/var/tmp/celestial-zstd-calamares` (not `/tmp`):
+`/var/tmp/celestial-zstd15-calamares` (not `/tmp`):
 
-- install (`-m 1536`, 988 s): `PASS  Calamares started`,
-  `PASS  the install finished`, Calamares wrote `completion: succeeded`,
-  `calamares-smoke: OK (all checks passed)`.
-- check (`-m 2048`, 164 s): 12 PASS, `FAILURES=0`, snapshot number 5,
-  `calamares-smoke: OK (all checks passed)`.
+- install (`-m 1536`, 404 s, log `verify-zstd15-install.log`):
+  `PASS  Calamares started`, `PASS  the install finished`, Calamares wrote
+  `completion: succeeded`, `calamares-smoke: OK (all checks passed)`.
+- check (`-m 2048`, 152 s, log `verify-zstd15-check.log`): 12 PASS,
+  `FAILURES=0`, snapshot number 6, `calamares-smoke: OK (all checks passed)`.
 
 ### Give the install room and time
 
 `/tmp` on this host is a 1.9 GB tmpfs. The installed disk needs 3.1 GB, so a run
 with `-o /tmp/...` fills the RAM, the disk image stops growing, and QEMU cannot
 even write a screenshot: `No space left on device`. Put the work directory on a
-real filesystem (`-o /var/tmp/celestial-zstd-calamares` here).
+real filesystem (`-o /var/tmp/celestial-zstd15-calamares` here).
 
 The wait in `smoke-calamares-btrfs.sh` is 1200 polls of 3 s, which covers 60
 minutes for a loaded machine, and the step timeout is 4000 s so the serial step
