@@ -102,3 +102,6 @@ build-calamares.log
 /doc/calamares-verification/work/
 /doc/calamares-verification/*.log
 /doc/calamares-verification/live/*.txt
+
+# Fast build path: the base tree, the base image, the layer and the ISO scratch
+/.fast-build/

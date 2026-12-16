@@ -198,10 +198,13 @@ install_stage() {
 	# host, so the wait is on Calamares' own log, read over the serial console:
 	# it writes "completion: succeeded" when every job ran and
 	# "completion: failed" when one did not. A full install takes about 15
-	# minutes; 550 polls of 3 s cover 27 minutes.
+	# minutes on a quiet machine; 1200 polls of 3 s cover 60 minutes, for a
+	# machine that other work is loading. The step timeout has to cover the
+	# same hour, or the wait is cut short before the last poll.
 	: >"$OUT/install-notes.log"
 	if ! serial_run_live "$WORK/install-wait.log" \
-		--cmd "for i in \$(seq 1 550); do sudo -n grep -q 'completion: ' /root/.cache/calamares/session.log && break; sleep 3; done; sudo -n grep -oE 'completion: (succeeded|failed)' /root/.cache/calamares/session.log | tail -1" \
+		--step-timeout 4000 \
+		--cmd "for i in \$(seq 1 1200); do sudo -n grep -q 'completion: ' /root/.cache/calamares/session.log && break; sleep 3; done; sudo -n grep -oE 'completion: (succeeded|failed)' /root/.cache/calamares/session.log | tail -1" \
 		>>"$OUT/install-notes.log" 2>&1; then
 		qmp shot:07-install-progress || true
 		fail "the install did not finish"

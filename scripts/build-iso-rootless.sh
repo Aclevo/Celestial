@@ -53,12 +53,15 @@
 #   isolinux and GRUB. The installed layout is Btrfs with zstd:3 and snapshots.
 #
 # usage: scripts/build-iso-rootless.sh [--reference ISO] [--squashfs FILE]
-#                                     [--work DIR] [--no-run]
+#                                     [--work DIR] [--no-run] [--tree-only]
 #                                     [--release | --test | --test-xz]
 #   --reference ISO   image to take the tree, boot files and pool from
 #   --squashfs FILE   reuse an already packed live/filesystem.squashfs
 #   --work DIR        scratch directory (default: ./.rootless-build)
 #   --no-run          do not run the gates at the end
+#   --tree-only       stop when the tree and the binary tree are ready, before
+#                     the pack: scripts/build-iso-fast.sh keeps that tree as its
+#                     base and packs it only once
 #   --release         xz from auto/config, the ISO that ships (default)
 #   --test            zstd 19 test ISO, the fastest pack
 #   --test-xz         xz with a 256 KiB dictionary test ISO
@@ -89,6 +92,7 @@ REFERENCE=${CELESTIAL_REFERENCE_ISO:-}
 SQUASHFS=${CELESTIAL_SQUASHFS:-}
 WORK=${CELESTIAL_ROOTLESS_WORK:-$REPO_ROOT/.rootless-build}
 RUN_GATES=1
+TREE_ONLY=0
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
 # release: xz from auto/config, the image that ships. test: zstd. test-xz: xz
 # with a small dictionary. See the usage text at the top of this file.
@@ -120,6 +124,7 @@ while [ $# -gt 0 ]; do
 		shift
 		;;
 	--no-run) RUN_GATES=0 ;;
+	--tree-only) TREE_ONLY=1 ;;
 	--release) MODE=release ;;
 	--test) MODE=test ;;
 	--test-xz) MODE=test-xz ;;
@@ -544,6 +549,14 @@ STEP "modules removed: $MODCOUNT files"
 KVER=$(basename "$(ls -d "$MODROOT"/*/ | head -n1)")
 if command -v depmod >/dev/null 2>&1; then
 	depmod -b "$ROOTFS" "$KVER" 2>/dev/null || true
+fi
+
+# 6b. --tree-only stops here: the tree and the binary tree are ready and the
+#     pack is skipped. scripts/build-iso-fast.sh keeps the tree as its base and
+#     packs it once, so a change after that does not pay for a repack.
+if [ "$TREE_ONLY" -eq 1 ]; then
+	STEP "tree only: $ROOTFS and $BINARY are ready, the pack is skipped"
+	exit 0
 fi
 
 # 7. The image. Owned by root, modes from config/special-modes.list.
