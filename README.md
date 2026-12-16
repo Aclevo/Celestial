@@ -21,11 +21,12 @@ The documentation on configuring this project can be found here: https://debian-
 - Swap: `zram-tools` gives the session a compressed swap device sized to RAM (zstd, priority 100, `/etc/default/zramswap`) with `vm.swappiness = 100`, so a full session compresses pages instead of stalling
 - Fast Startup: "Shut Down (Fast Startup)" logs the session out and hibernates the kernel, and the next power-on resumes it straight to the login screen. It provisions its own resume-capable swap area on the installed system; the live session refuses it, because its zram swap cannot hold a hibernation image. See `doc/md/fast-startup.md`
 - Crash screen: on a kernel panic a kexec crash kernel shows a full-screen Celestial crash screen on the firmware framebuffer, saves the panic log to `/var/log/celestial-crash/` and reboots after 30 s. It reserves 128 MB on machines with at least 512 MB RAM (none below) with `crashkernel=`. See `doc/crash-screen.md`
+- Restart options: a "Restart options" menu restarts just Plasma, SDDM, user space (`systemctl soft-reboot`), the kernel (`kexec`) or the whole computer. Root actions go through one helper and a polkit prompt. See `doc/md/restart-options.md`
 
 
 ## Building from source
 
-One command builds the ISO, runs the five gates and writes the release files. The build needs root for `live-build`, a privileged container runtime, and about 15 GB of disk; it takes 30 to 90 minutes.
+One command builds the ISO, runs the seven gates and writes the release files. The build needs root for `live-build`, a privileged container runtime, and about 15 GB of disk; it takes 30 to 90 minutes.
 
 ```bash
 sudo apt install -y docker.io              # or podman, run as root

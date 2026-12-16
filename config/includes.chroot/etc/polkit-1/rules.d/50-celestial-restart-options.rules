@@ -1,0 +1,14 @@
+// Celestial Restart options: pkexec always checks org.freedesktop.policykit.exec.
+// Pin that action for our root helper to auth_admin_keep, so any desktop user
+// gets the standard polkit password prompt (never a silent yes and never a
+// terminal-only password). The live session keeps its own passwordless rule,
+// as it does for every other action.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/libexec/celestial-restart-helper") {
+        if (subject.user == "root") {
+            return polkit.Result.YES;
+        }
+        return polkit.Result.AUTH_ADMIN_KEEP;
+    }
+});

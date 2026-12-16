@@ -1,0 +1,310 @@
+I: installing the Calamares package set into the tree
+I: installing into the tree: calamares btrfs-progs squashfs-tools snapper grub2-common grub-pc-bin grub-efi-amd64-bin efibootmgr util-linux-extra gir1.2-vte-2.91 grub-common kexec-tools kdialog libkf6dbusaddons-bin 
+Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+Get:2 http://deb.debian.org/debian trixie/main i386 Packages [9438 kB]
+Get:3 http://deb.debian.org/debian trixie/main amd64 Packages [9679 kB]
+Get:4 http://deb.debian.org/debian trixie/main Translation-en [6486 kB]
+Get:5 http://deb.debian.org/debian trixie/main amd64 Components [5175 kB]
+Get:6 http://deb.debian.org/debian trixie/main Icons (48x48) [3626 kB]
+Get:7 http://deb.debian.org/debian trixie/main Icons (64x64) [7367 kB]
+Get:8 http://deb.debian.org/debian trixie/main all Contents (deb) [38.2 MB]
+Get:9 http://deb.debian.org/debian trixie/main i386 Contents (deb) [11.1 MB]
+Get:10 http://deb.debian.org/debian trixie/main amd64 Contents (deb) [12.7 MB]
+Fetched 104 MB in 14s (7451 kB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Skipping calamares, it is already installed and upgrade is not set.
+Skipping btrfs-progs, it is already installed and upgrade is not set.
+Skipping squashfs-tools, it is already installed and upgrade is not set.
+Skipping snapper, it is already installed and upgrade is not set.
+Skipping grub2-common, it is already installed and upgrade is not set.
+Skipping grub-pc-bin, it is already installed and upgrade is not set.
+Skipping grub-efi-amd64-bin, it is already installed and upgrade is not set.
+Skipping efibootmgr, it is already installed and upgrade is not set.
+Skipping util-linux-extra, it is already installed and upgrade is not set.
+Skipping gir1.2-vte-2.91, it is already installed and upgrade is not set.
+Skipping grub-common, it is already installed and upgrade is not set.
+Skipping kexec-tools, it is already installed and upgrade is not set.
+Skipping kdialog, it is already installed and upgrade is not set.
+Skipping libkf6dbusaddons-bin, it is already installed and upgrade is not set.
+The following packages were automatically installed and are no longer required:
+  appstream apt-config-icons finger flatpak fwupd gir1.2-adw-1
+  gir1.2-gmenu-3.0 gir1.2-graphene-1.0 gir1.2-gst-plugins-bad-1.0
+  gir1.2-gtk-4.0 gjs iputils-tracepath libflashrom1 libflatpak0 libftdi1-2
+  libfwupd3 libgif7 libgjs0g libgnome-menu-3-0 libgtksourceview-5-0
+  libgtksourceview-5-common libgtop-2.0-11 libgtop2-common libjaylink0
+  libjcat1 liblinear4 libmalcontent-0-0 libmbim-glib4 libmbim-proxy
+  libmozjs-128-0 liboobs-1-5 libostree-1-1 libotr5t64 libqmi-glib5
+  libqmi-proxy libqrtr-glib0 nmap nmap-common system-tools-backends whois
+Use 'apt autoremove' to remove them.
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+I: installed: calamares 3.3.14-1, btrfs-progs, snapper, squashfs-tools, grub-pc-bin, grub-efi-amd64-bin, efibootmgr, and the restart-options packages
+I: diverting /usr/sbin/update-grub to update-grub.distrib
+I: update-grub is already diverted
+I: copying config/includes.chroot
+I: includes.chroot copied: live user component 755, fast-startup 755
+I: applying the firmware policy
+I: dropping the packages the image does not ship
+I: photocraft is not in the reference tree, skipped
+I: lightcraft is not in the reference tree, skipped
+I: vectorcraft is not in the reference tree, skipped
+I: figcraft is not in the reference tree, skipped
+I: designcraft is not in the reference tree, skipped
+I: filmcraft is not in the reference tree, skipped
+I: effectcraft is not in the reference tree, skipped
+I: anicraft is not in the reference tree, skipped
+I: texturecraft is not in the reference tree, skipped
+I: materialcraft is not in the reference tree, skipped
+I: soundcraft is not in the reference tree, skipped
+I: wordcraft is not in the reference tree, skipped
+I: deckcraft is not in the reference tree, skipped
+I: gridcraft is not in the reference tree, skipped
+I: pdfcraft is not in the reference tree, skipped
+I: cadcraft is not in the reference tree, skipped
+I: craft-anything is not in the reference tree, skipped
+I: default-jre is not in the reference tree, skipped
+I: default-jre-headless is not in the reference tree, skipped
+I: openjdk-21-jre is not in the reference tree, skipped
+I: openjdk-21-jre-headless is not in the reference tree, skipped
+I: java-common is not in the reference tree, skipped
+I: ca-certificates-java is not in the reference tree, skipped
+I: thunderbird is not in the reference tree, skipped
+I: thunderbird-l10n-fr is not in the reference tree, skipped
+I: firefox-esr-l10n-fr is not in the reference tree, skipped
+I: gnome-software is not in the reference tree, skipped
+I: gnome-software-common is not in the reference tree, skipped
+I: gnome-software-plugin-deb is not in the reference tree, skipped
+I: gnome-software-plugin-flatpak is not in the reference tree, skipped
+I: gnome-software-plugin-fwupd is not in the reference tree, skipped
+I: packagekit is not in the reference tree, skipped
+I: packagekit-tools is not in the reference tree, skipped
+I: gnome-calculator is not in the reference tree, skipped
+I: gnome-disk-utility is not in the reference tree, skipped
+I: gnome-font-viewer is not in the reference tree, skipped
+I: gnome-logs is not in the reference tree, skipped
+I: gnome-nettool is not in the reference tree, skipped
+I: gnome-sound-recorder is not in the reference tree, skipped
+I: gnome-system-tools is not in the reference tree, skipped
+I: gnome-audio is not in the reference tree, skipped
+I: gnome-themes-extra is not in the reference tree, skipped
+I: gnome-themes-extra-data is not in the reference tree, skipped
+I: gnome-menus is not in the reference tree, skipped
+I: menulibre is not in the reference tree, skipped
+I: dropped: (0 bytes, 0 paths listed)
+I: dropping the non-English translations
+I: english only: 0 language directories and the non-English QtWebEngine packs removed (0 bytes)
+I: trimming the documentation
+I: docs: 0 bytes removed; man pages and copyright files stay
+I: hardlinking duplicate files
+I: hardlinks: 6640 files with more than one link before, 6655 after; tree 4306425845 -> 4306110838 bytes (315007 freed)
+I: dropping build leftovers
+I: leftovers gone: 4305022048 bytes left in the tree
+I: recording the package manifest
+I: manifest: 2029 packages in /var/tmp/celestial-restart-rootless/binary/live/filesystem.packages
+I: dropping the modules of the drivers without firmware
+I: modules removed: 0 files
+I: packing live/filesystem.squashfs (this takes the longest)
+I: packing with zstd -b 1M -Xcompression-level 15 on 4 processors
+Pseudo modify file "var/lib/swcatalog/icons/debian-trixie-main/64x64/fonts-atarismall_atari800-medium.png" does not exist in source filesystem.  Ignoring.
+Pseudo modify file "var/lib/swcatalog/icons/debian-trixie-main/48x48/fonts-atarismall_atari800-medium.png" does not exist in source filesystem.  Ignoring.
+Parallel mksquashfs: Using 4 processors
+Creating 4.0 filesystem on /out/filesystem.squashfs, block size 1048576.
+
+Exportable Squashfs 4.0 filesystem, zstd compressed, data block size 1048576
+	compressed data, compressed metadata, compressed fragments,
+	compressed xattrs, compressed ids
+	duplicates are not removed
+Filesystem size 1658184.69 Kbytes (1619.32 Mbytes)
+	39.36% of uncompressed filesystem size (4213180.50 Kbytes)
+Inode table size 1213811 bytes (1185.36 Kbytes)
+	24.05% of uncompressed inode table size (5047800 bytes)
+Directory table size 1404545 bytes (1371.63 Kbytes)
+	35.42% of uncompressed directory table size (3965141 bytes)
+No duplicate files removed
+Number of inodes 137980
+Number of files 89297
+Number of fragments 1900
+Number of symbolic links 39625
+Number of device nodes 0
+Number of fifo nodes 0
+Number of socket nodes 0
+Number of directories 9058
+Number of hard-links 4437
+Number of ids (unique uids + gids) 8
+Number of uids 3
+	root (0)
+	daemon (1)
+	man (6)
+Number of gids 7
+	root (0)
+	daemon (1)
+	shadow (42)
+	unknown (997)
+	unknown (106)
+	unknown (991)
+	man (12)
+I: packed in 173s: 1697984512 bytes, mode release
+I: trimming the installer pool
+I: preparing the Calamares installer medium
+I: removing the Debian installer payload (0 bytes before deletion)
+I: boot entries: Calamares added to isolinux and GRUB for kernel 6.12.118+deb13-amd64
+I: boot entry: Celestial Recovery added to isolinux and GRUB
+I: installer payload gone, indexes and checksums rebuilt
+I: packing the ISO
+xorriso 1.5.6 : RockRidge filesystem manipulator, libburnia project.
+
+Drive current: -outdev 'stdio:/iso/celestial-5.0.0-rootless-amd64.iso'
+Media current: stdio file, overwriteable
+Media status : is blank
+Media summary: 0 sessions, 0 data blocks, 0 data,  199g free
+xorriso : NOTE : -as mkisofs: Ignored option '-cache-inodes'
+xorriso : WARNING : -volid text does not comply to ISO 9660 / ECMA 119 rules
+Added to ISO image: directory '/'='/binary'
+xorriso : UPDATE :     817 files added in 1 seconds
+xorriso : UPDATE :     817 files added in 1 seconds
+xorriso : NOTE : Copying to System Area: 432 bytes from file '/usr/lib/ISOLINUX/isohdpfx.bin'
+libisofs: NOTE : Automatically adjusted MBR geometry to 1024/126/32
+libisofs: NOTE : Aligned image size to cylinder size by 412 blocks
+xorriso : UPDATE :  1.37% done
+xorriso : UPDATE :  8.71% done
+xorriso : UPDATE :  17.25% done
+xorriso : UPDATE :  29.06% done, estimate finish Wed Dec 16 16:17:00 2026
+xorriso : UPDATE :  39.54% done, estimate finish Wed Dec 16 16:17:00 2026
+xorriso : UPDATE :  49.73% done, estimate finish Wed Dec 16 16:17:00 2026
+xorriso : UPDATE :  61.89% done, estimate finish Wed Dec 16 16:17:00 2026
+xorriso : UPDATE :  70.42% done, estimate finish Wed Dec 16 16:17:00 2026
+xorriso : UPDATE :  80.58% done, estimate finish Wed Dec 16 16:17:00 2026
+xorriso : UPDATE :  90.29% done
+xorriso : UPDATE :  98.80% done
+ISO image produced: 1032192 sectors
+Written to medium : 1032192 sectors at LBA 0
+Writing to 'stdio:/iso/celestial-5.0.0-rootless-amd64.iso' completed successfully.
+
+I: ISO: /home/ob/Projects/Celestial-restart/iso/celestial-5.0.0-rootless-amd64.iso (2113929216 bytes)
+I: running the seven gates
+check-special-modes: OK (26 required paths, 19 setuid/setgid, 0 capability xattr id(s), ping unprivileged in /var/tmp/celestial-restart-rootless/binary/live/filesystem.squashfs)
+check-package-manifest: OK (2029 packages in /var/tmp/celestial-restart-rootless/binary/live/filesystem.squashfs)
+check-image-hygiene: OK (2029 packages, no build tooling, /tmp empty, no APT indexes, caches or root residue)
+check-desktop-entries: OK (170 application entries, every Exec and TryExec resolves)
+PASS  helper installed
+PASS  helper is executable
+PASS  helper parses
+PASS  live systems are detected
+PASS  zram swap is excluded from the resume area
+PASS  the helper can fall back to a real poweroff
+PASS  swap-file resume offset is configured
+PASS  configuration installed
+PASS  fast startup is on by default
+PASS  swap file lives outside /home, /root and /run/user
+PASS  celestial-fast-startup.desktop is a valid desktop entry
+PASS  celestial-full-shutdown.desktop is a valid desktop entry
+PASS  fast startup entry runs the helper
+PASS  fast startup entry keeps a terminal for its messages
+PASS  fast startup entry is named and categorised
+PASS  full-shutdown entry powers off for real
+PASS  the greeter's Shut Down goes through fast startup
+PASS  the greeter's Reboot stays a real reboot
+PASS  system-sleep hook installed
+PASS  system-sleep hook is executable
+PASS  system-sleep hook parses
+PASS  system-sleep hook re-validates the resume configuration
+PASS  the power key is left alone
+PASS  no resume target is baked into the image
+
+check-fast-startup: OK
+check-recovery-mode: /var/tmp/celestial-restart-rootless/binary/live/filesystem.squashfs
+PASS  /usr/local/bin/celestial-recovery is executable
+PASS  /usr/local/sbin/celestial-recovery-target is executable
+PASS  /usr/local/sbin/celestial-recovery-repair is executable
+PASS  /usr/local/sbin/celestial-snapshot-rollback is executable
+PASS  the recovery unit is installed and not executable
+PASS  the sddm drop-in is installed
+PASS  celestial-recovery.service is enabled
+PASS  the screen uses Vte and says so when it is missing
+PASS  the screen compiles
+PASS  celestial-recovery-target parses
+PASS  celestial-recovery-repair parses
+PASS  celestial-snapshot-rollback parses
+PASS  the recovery unit starts only with celestial.recovery=1
+PASS  the recovery unit starts the screen under xinit
+PASS  the recovery unit takes tty1 from the getty
+PASS  the display manager is off in recovery mode
+PASS  gir1.2-vte-2.91 is installed
+PASS  the target helper handles '/run/live/medium'
+PASS  the target helper handles '^ID=celestial'
+PASS  the target helper handles 'on_live_disk'
+PASS  the target helper handles 'subvolid=5'
+PASS  the repair helper handles 'grub-install'
+PASS  the repair helper handles 'update-grub'
+PASS  the repair helper handles 'update-initramfs'
+PASS  the repair helper handles 'btrfs check --readonly'
+PASS  the repair helper handles 'ensure_target'
+PASS  the repair helper runs no destructive btrfs check --repair
+PASS  the rollback script has the --top mode the screen calls
+PASS  the installed system keeps a persistent journal
+PASS  the journal is capped at 128M
+PASS  the isolinux template has one recovery entry
+PASS  the GRUB template has the recovery entry
+PASS  prepare-calamares adds the entry to the built medium
+
+check-recovery-mode: OK
+check-restart-options: /var/tmp/celestial-restart-rootless/binary/live/filesystem.squashfs
+PASS  /usr/bin/celestial-restart-options is executable
+PASS  /usr/libexec/celestial-restart-helper is executable
+PASS  /usr/share/applications/celestial-restart-options.desktop is installed
+PASS  /usr/share/polkit-1/actions/org.celestial.restart-options.policy is installed
+PASS  /etc/polkit-1/rules.d/50-celestial-restart-options.rules is installed
+PASS  celestial-restart-options parses
+PASS  celestial-restart-helper parses
+PASS  the menu handles 'plasma-plasmashell.service'
+PASS  the menu handles 'kquitapp6 plasmashell'
+PASS  the menu handles 'kstart plasmashell'
+PASS  the menu handles 'pkexec'
+PASS  the menu handles '/usr/libexec/celestial-restart-helper'
+PASS  the menu handles 'kdialog'
+PASS  a menu entry says 'apps stay open'
+PASS  a menu entry says 'services stay'
+PASS  a menu entry says 'kernel stays'
+PASS  a menu entry says 'firmware stays'
+PASS  a menu entry says 'everything restarts'
+PASS  Celestial Recovery is a disabled hook entry
+PASS  the recovery hook is clearly marked
+PASS  the helper handles 'systemctl restart sddm'
+PASS  the helper handles 'systemctl soft-reboot'
+PASS  the helper handles 'systemctl reboot'
+PASS  the helper handles 'kexec_bin'
+PASS  the helper handles ' -l "$kimage"'
+PASS  the helper handles ' -e'
+PASS  the helper handles 'BOOT_IMAGE='
+PASS  the helper handles 'kexec could not load the kernel'
+PASS  the helper handles 'nothing was restarted'
+PASS  the helper handles 'load_only'
+PASS  the helper handles '/usr/sbin/kexec'
+PASS  the helper handles 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+PASS  the helper verifies kexec -l before kexec -e
+/tmp/tmp.4AYqkkcMWN/entry.desktop: hint: value "System;Settings;Utility;" for key "Categories" in group "Desktop Entry" contains more than one main category; application might appear more than once in the application menu
+/tmp/tmp.4AYqkkcMWN/entry.desktop: hint: value "System;Settings;Utility;" for key "Categories" in group "Desktop Entry" contains more than one main category; application might appear more than once in the application menu
+PASS  the launcher entry validates
+PASS  the launcher entry is named Restart options
+PASS  the launcher entry runs the menu
+PASS  the launcher opens a desktop dialog
+PASS  the launcher entry is in System and Settings
+PASS  the polkit policy defines the four actions as auth_admin_keep
+PASS  the polkit rule asks for admin authentication for the helper
+PASS  the restart-options package list names kexec-tools
+PASS  the restart-options package list names kdialog
+PASS  the restart-options package list names libkf6dbusaddons-bin
+PASS  kexec-tools is installed in the image
+PASS  kdialog is installed in the image
+PASS  libkf6dbusaddons-bin is installed in the image
+PASS  build hook installed and executable
+PASS  auto/build runs this gate
+PASS  Makefile runs this gate
+PASS  scripts/build-iso-rootless.sh runs this gate
+PASS  scripts/build-iso-fast.sh runs this gate
+PASS  prepare-calamares installs the restart-options package list
+PASS  the QEMU smoke harness is present and parses
+
+check-restart-options: OK

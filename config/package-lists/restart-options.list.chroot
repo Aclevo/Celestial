@@ -1,0 +1,21 @@
+#Title: Restart options
+#Section: Restart levels
+# Packages for the "Restart options" menu. Both builds read this list:
+# live-build installs it into the chroot, and scripts/prepare-calamares.sh
+# installs it into the tree the rootless build copies from the reference ISO.
+
+# kexec-tools: the kernel restart (Soft Reboot High) loads the installed
+# kernel and initrd with kexec -l and jumps with kexec -e. 93 kB to download,
+# 318 kB installed, plus the Xen libraries it depends on (libxenmisc4.20 and
+# its small libraries, about 2.4 MB installed) that the image did not carry.
+kexec-tools
+
+# kdialog: the menu and confirmation dialogs, native KDE/Plasma widgets.
+# 150 kB to download, 1.0 MB installed; its KDE libraries are already in the
+# Plasma image.
+kdialog
+
+# libkf6dbusaddons-bin: provides kquitapp6, the fallback that stops the Plasma
+# shell when plasma-plasmashell.service cannot be restarted. 12 kB download,
+# 46 kB installed; kstart is already in kde-cli-tools.
+libkf6dbusaddons-bin

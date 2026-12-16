@@ -33,6 +33,7 @@ _Note: The `Super` key is also known as the Windows key._
 - `Super + L`: Lock session
 - `Super + Q`: Shutdown/suspend/restart/logout...
 - Applications menu → System → **Shut Down (Fast Startup)**: log out and hibernate, so the next power-on returns to the login screen with a warm kernel (see [Fast Startup](fast-startup.md))
+- Applications menu → System → **Restart options**: restart Plasma, SDDM, user space, the kernel or the whole computer (see [Restart options](restart-options.md))
 - `Super + M`: E-mail client
 - `Super + P`: Display settings
 - `Super + Pause`: Settings manager

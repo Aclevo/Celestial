@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Restart options
+GenericName=Restart levels
+Comment=Restart Plasma, the login screen, user space, the kernel or the whole computer
+Exec=/usr/bin/celestial-restart-options
+TryExec=/usr/bin/celestial-restart-options
+Icon=system-reboot
+Terminal=false
+Categories=System;Settings;Utility;
+Keywords=restart;reboot;soft;reboot;kexec;plasma;sddm;login;

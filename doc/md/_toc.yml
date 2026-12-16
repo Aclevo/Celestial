@@ -6,6 +6,8 @@ entries:
     title: Usage
   - file: fast-startup.md
     title: Fast Startup
+  - file: restart-options.md
+    title: Restart options
   - file: packages/utility.md
     title: "Software: Utility"
   - file: packages/network.md

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+        "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+
+<!-- Celestial Restart options: root actions that need an administrator.
+     pkexec itself checks org.freedesktop.policykit.exec; the matching rule in
+     /etc/polkit-1/rules.d/50-celestial-restart-options.rules pins that action
+     for /usr/libexec/celestial-restart-helper to auth_admin_keep, so a normal
+     desktop user gets the standard polkit authentication prompt. These named
+     actions describe the same operations for callers and for pkaction/pkcheck. -->
+<policyconfig>
+        <vendor>Celestial Linux</vendor>
+        <vendor_url>https://celestial.aclevo.org</vendor_url>
+
+        <action id="org.celestial.restart-options.sddm">
+                <description>Restart the login screen (SDDM)</description>
+                <message>Authentication is required to restart the login screen. You will be logged out and open apps will close.</message>
+                <defaults>
+                        <allow_any>auth_admin</allow_any>
+                        <allow_inactive>auth_admin</allow_inactive>
+                        <allow_active>auth_admin_keep</allow_active>
+                </defaults>
+        </action>
+
+        <action id="org.celestial.restart-options.soft-reboot">
+                <description>Restart userspace (Soft Reboot Low)</description>
+                <message>Authentication is required to restart user space. All services and apps restart; the kernel stays loaded.</message>
+                <defaults>
+                        <allow_any>auth_admin</allow_any>
+                        <allow_inactive>auth_admin</allow_inactive>
+                        <allow_active>auth_admin_keep</allow_active>
+                </defaults>
+        </action>
+
+        <action id="org.celestial.restart-options.kexec">
+                <description>Restart the kernel (Soft Reboot High)</description>
+                <message>Authentication is required to restart the kernel with kexec. Apps and services close; firmware stays loaded.</message>
+                <defaults>
+                        <allow_any>auth_admin</allow_any>
+                        <allow_inactive>auth_admin</allow_inactive>
+                        <allow_active>auth_admin_keep</allow_active>
+                </defaults>
+        </action>
+
+        <action id="org.celestial.restart-options.reboot">
+                <description>Full restart</description>
+                <message>Authentication is required to restart the computer. Everything restarts, including the kernel and firmware.</message>
+                <defaults>
+                        <allow_any>auth_admin</allow_any>
+                        <allow_inactive>auth_admin</allow_inactive>
+                        <allow_active>auth_admin_keep</allow_active>
+                </defaults>
+        </action>
+</policyconfig>

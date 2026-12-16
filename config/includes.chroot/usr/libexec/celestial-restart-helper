@@ -1,0 +1,211 @@
+#!/bin/sh
+# celestial-restart-helper - root actions for Celestial "Restart options".
+#
+# Called by /usr/bin/celestial-restart-options through pkexec (which shows the
+# standard polkit authentication prompt), or directly when the caller is
+# already root (for example the SDDM greeter or the recovery screen). The helper
+# never asks a question: the menu asks for confirmation, polkit asks for
+# authentication.
+#
+#   sddm        systemctl restart sddm
+#   userspace   systemctl soft-reboot
+#   kernel      kexec the installed kernel and initrd with the current kernel
+#               command line minus BOOT_IMAGE, then jump with kexec -e
+#   reboot      systemctl reboot
+#
+# Options:
+#   --dry-run     print what would run; change nothing (also allowed as non-root)
+#   --load-only   kernel action only: run kexec -l and stop before jumping
+#                 (tests and diagnostics; root)
+#
+# Test hooks for the kernel action (environment, root only; pkexec clears the
+# environment, so these cannot be set across the polkit boundary):
+#   CELESTIAL_RESTART_KERNEL_IMAGE   kernel image to load instead of the installed one
+#   CELESTIAL_RESTART_INITRD         initrd image to load instead of the installed one
+set -u
+
+# pkexec clears the environment, and /usr/sbin (where kexec lives) is not in
+# every caller's PATH. Set the full system path ourselves.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+PROG=${0##*/}
+action=${1:-}
+[ $# -gt 0 ] && shift
+dry=0
+load_only=0
+
+say() { printf '%s: %s\n' "$PROG" "$*"; }
+warn() { printf '%s: %s\n' "$PROG" "$*" >&2; }
+die() {
+	printf '%s: %s\n' "$PROG" "$*" >&2
+	exit 1
+}
+
+usage() {
+	cat <<EOF
+$PROG - root actions for Celestial Restart options
+
+Usage: $PROG ACTION [--dry-run] [--load-only]
+
+  sddm        restart the login screen (systemctl restart sddm)
+  userspace   restart user space (systemctl soft-reboot)
+  kernel      kexec the installed kernel and initrd, then kexec -e
+  reboot      normal reboot (systemctl reboot)
+
+Options:
+  --dry-run     show the command or kexec line; change nothing
+  --load-only   kernel: load with kexec -l and stop before kexec -e
+
+The actual actions need root. Normal desktop users reach this helper through
+pkexec and the polkit policy shipped with Celestial.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+	case $1 in
+	--dry-run) dry=1 ;;
+	--load-only) load_only=1 ;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	*) die "unknown option: $1" ;;
+	esac
+	shift
+done
+
+[ -n "$action" ] || {
+	usage >&2
+	exit 2
+}
+case $action in
+sddm | userspace | kernel | reboot) ;;
+*)
+	usage >&2
+	exit 2
+	;;
+esac
+
+if [ "$dry" = 0 ] && [ "$(id -u)" != 0 ]; then
+	die "must run as root (start it from 'Restart options' or through pkexec)"
+fi
+
+log() { logger -t celestial-restart-helper "$*" 2>/dev/null || true; }
+
+run() {
+	if [ "$dry" = 1 ]; then
+		say "would run: $*"
+		return 0
+	fi
+	say "$*"
+	log "$*"
+	"$@"
+}
+
+# The current kernel command line without the BOOT_IMAGE= token. Everything
+# else (root=, rootflags=, boot=live, quiet, console=, ...) stays byte for byte.
+kernel_cmdline() {
+	awk '{
+		out = ""
+		for (i = 1; i <= NF; i++) {
+			if ($i ~ /^BOOT_IMAGE=/) continue
+			out = out (out == "" ? "" : " ") $i
+		}
+		print out
+	}' /proc/cmdline
+}
+
+kernel_file_ok() {
+	# --dry-run may run as a normal user for a plan without a password prompt;
+	# /boot/initrd.img-* is root-only, so the plan only needs the path to exist.
+	if [ "$dry" = 1 ]; then
+		[ -e "$1" ]
+	else
+		[ -r "$1" ]
+	fi
+}
+
+resolve_kernel() {
+	kver=$(uname -r)
+	if [ -n "${CELESTIAL_RESTART_KERNEL_IMAGE:-}" ]; then
+		kimage=$CELESTIAL_RESTART_KERNEL_IMAGE
+		initrd=${CELESTIAL_RESTART_INITRD:-/boot/initrd.img-$kver}
+	elif kernel_file_ok "/boot/vmlinuz-$kver"; then
+		kimage=/boot/vmlinuz-$kver
+		initrd=/boot/initrd.img-$kver
+	elif kernel_file_ok /run/live/medium/live/vmlinuz &&
+		kernel_file_ok /run/live/medium/live/initrd.img; then
+		kimage=/run/live/medium/live/vmlinuz
+		initrd=/run/live/medium/live/initrd.img
+	elif kernel_file_ok /live/vmlinuz && kernel_file_ok /live/initrd.img; then
+		kimage=/live/vmlinuz
+		initrd=/live/initrd.img
+	else
+		die "cannot find the installed kernel image for $kver (looked for /boot/vmlinuz-$kver)"
+	fi
+	kernel_file_ok "$kimage" || die "kernel image is not readable: $kimage"
+	kernel_file_ok "$initrd" || die "initrd is not readable: $initrd"
+}
+
+kernel_locked_down() {
+	[ -r /sys/kernel/security/lockdown ] || return 1
+	grep -qE '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown
+}
+
+kernel_action() {
+	if [ -x /usr/sbin/kexec ]; then
+		kexec_bin=/usr/sbin/kexec
+	elif command -v kexec >/dev/null 2>&1; then
+		kexec_bin=$(command -v kexec)
+	elif [ "$dry" = 1 ]; then
+		kexec_bin=/usr/sbin/kexec
+	else
+		die "kexec is not installed (the kexec-tools package is missing)"
+	fi
+	resolve_kernel
+	cmdline=$(kernel_cmdline)
+	[ -n "$cmdline" ] || die "cannot read the kernel command line from /proc/cmdline"
+
+	if kernel_locked_down; then
+		if [ "$dry" = 1 ]; then
+			say "kernel lockdown is active: kexec would be refused"
+		else
+			die "kernel lockdown is active ($(cat /sys/kernel/security/lockdown)); kexec cannot load the kernel"
+		fi
+	fi
+
+	if [ "$dry" = 1 ]; then
+		say "would run: $kexec_bin -l $kimage --initrd=$initrd --command-line=\"$cmdline\""
+		if [ "$load_only" = 0 ]; then
+			say "would run: $kexec_bin -e"
+		fi
+		return 0
+	fi
+
+	# Load first. Only a successful kexec -l reaches kexec -e: a failed load
+	# reports the error and leaves the running system alone.
+	out=$("$kexec_bin" -l "$kimage" --initrd="$initrd" --command-line="$cmdline" 2>&1) || {
+		warn "kexec could not load the kernel; nothing was restarted"
+		[ -n "$out" ] && printf '%s\n' "$out" >&2
+		die "kexec -l failed for $kimage (initrd $initrd); the system keeps running"
+	}
+	say "kexec loaded $kimage (kernel $kver)"
+	log "kexec loaded $kimage for $kver"
+	if [ "$load_only" = 1 ]; then
+		say "load only: not jumping"
+		return 0
+	fi
+	say "jumping to the loaded kernel with kexec -e"
+	log "kexec -e"
+	if ! "$kexec_bin" -e; then
+		die "kexec -e failed; the system keeps running"
+	fi
+}
+
+case $action in
+sddm) run systemctl restart sddm ;;
+userspace) run systemctl soft-reboot ;;
+reboot) run systemctl reboot ;;
+kernel) kernel_action ;;
+esac

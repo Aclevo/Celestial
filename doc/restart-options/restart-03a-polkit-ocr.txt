@@ -1,0 +1,6 @@
+Authentication is needed to run `/usr/libexec/celestialrestart-helper
+bogus' as the super user
+
+j
+
+
