@@ -1,0 +1,7 @@
+{
+  "name": "erofs-renamed",
+  "iso": "/var/tmp/celestial-bench/boot-isos/erofs-renamed.iso",
+  "iso_bytes": 2095724544,
+  "desktop_ready": false,
+  "failure": "failure: Can not mount "
+}

@@ -1,0 +1,25 @@
+xorriso 1.5.8.pl02 : RockRidge filesystem manipulator, libburnia project.
+
+Drive current: -outdev 'stdio:/var/tmp/celestial-bench/boot-isos/erofs-natural.iso'
+Media current: stdio file, overwriteable
+Media status : is blank
+Media summary: 0 sessions, 0 data blocks, 0 data,  300g free
+xorriso : WARNING : -volid text is too long for Joliet (29 > 16)
+xorriso : WARNING : -volid text does not comply to ISO 9660 / ECMA 119 rules
+Added to ISO image: directory '/'='/var/tmp/celestial-bench/boot-isos/stage-erofs-natural'
+xorriso : UPDATE :       2 files added in 1 seconds
+xorriso : UPDATE :       2 files added in 1 seconds
+xorriso : UPDATE :  0.61% done
+xorriso : UPDATE :  10.11% done
+xorriso : UPDATE :  20.25% done, estimate finish Mon Dec 14 21:53:38 2026
+xorriso : UPDATE :  30.55% done, estimate finish Mon Dec 14 21:53:38 2026
+xorriso : UPDATE :  40.73% done, estimate finish Mon Dec 14 21:53:38 2026
+xorriso : UPDATE :  51.29% done, estimate finish Mon Dec 14 21:53:38 2026
+xorriso : UPDATE :  61.75% done, estimate finish Mon Dec 14 21:53:38 2026
+xorriso : UPDATE :  72.35% done, estimate finish Mon Dec 14 21:53:38 2026
+xorriso : UPDATE :  81.96% done, estimate finish Mon Dec 14 21:53:38 2026
+xorriso : UPDATE :  92.17% done
+ISO image produced: 1023303 sectors
+Written to medium : 1023303 sectors at LBA 0
+Writing to 'stdio:/var/tmp/celestial-bench/boot-isos/erofs-natural.iso' completed successfully.
+

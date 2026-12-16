@@ -1,0 +1,32 @@
+COMMAND: ['podman', 'unshare', 'mkfs.btrfs', '-f', '-r', '/var/tmp/celestial-bench/stage', '--subvol', 'default:rootfs', '--compress', 'zstd:3', '--shrink', '-L', 'Celestial-5.0.0', '/var/tmp/celestial-bench/images/filesystem.btrfs']
+START: 2026-12-14T21:24:54.517861
+btrfs-progs v7.3
+See https://btrfs.readthedocs.io for more information.
+
+NOTE: default settings have changed in version 6.19 (supported since linux 6.1):
+      - enable block-group-tree (-O bgt)
+
+Rootdir from:       /var/tmp/celestial-bench/stage
+  Compress:         zstd:3
+  Subvolume (drw):  rootfs
+  Shrink:           yes
+Label:              Celestial-5.0.0
+UUID:               9b22569d-bf38-40c2-b1b0-b5369dc887ec
+Node size:          16384
+Sector size:        4096	(CPU page size: 4096)
+Filesystem size:    3.17GiB
+Block group profiles:
+  Data:             single            2.64GiB
+  Metadata:         DUP             256.00MiB
+  System:           DUP               8.00MiB
+SSD detected:       no
+Zoned device:       no
+Features:           extref, skinny-metadata, no-holes, free-space-tree, block-group-tree
+Checksum:           crc32c
+Number of devices:  1
+Devices:
+   ID        SIZE  PATH                                            
+    1     3.17GiB  /var/tmp/celestial-bench/images/filesystem.btrfs
+
+EXIT: 0
+END: 2026-12-14T21:26:03.522101

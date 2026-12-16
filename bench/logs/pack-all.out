@@ -1,0 +1,7 @@
+2026-12-14T21:21:23-05:00 === pack-all start ===
+find: ‘/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atjobs’: Permission denied
+find: ‘/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atspool’: Permission denied
+du: cannot read directory '/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atjobs': Permission denied
+du: cannot read directory '/var/tmp/celestial-bench/stage/rootfs/var/spool/cron/atspool': Permission denied
+2026-12-14T21:21:24-05:00 source tree: /var/tmp/celestial-bench/stage/rootfs  paths=141054  du=4248044870
+2026-12-14T21:21:24-05:00 start pack-squashfs-zstd3

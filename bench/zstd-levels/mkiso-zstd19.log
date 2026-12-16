@@ -1,0 +1,22 @@
+xorriso 1.5.8.pl02 : RockRidge filesystem manipulator, libburnia project.
+
+Drive current: -outdev 'stdio:/var/tmp/celestial-bench/zstd-levels/boot-isos/zstd19.iso'
+Media current: stdio file, overwriteable
+Media status : is blank
+Media summary: 0 sessions, 0 data blocks, 0 data,  259g free
+xorriso : WARNING : -volid text is too long for Joliet (22 > 16)
+xorriso : WARNING : -volid text does not comply to ISO 9660 / ECMA 119 rules
+Added to ISO image: directory '/'='/var/tmp/celestial-bench/zstd-levels/boot-isos/stage-zstd19'
+xorriso : UPDATE :       2 files added in 1 seconds
+xorriso : UPDATE :       2 files added in 1 seconds
+xorriso : UPDATE :  2.29% done
+xorriso : UPDATE :  10.25% done
+xorriso : UPDATE :  24.63% done
+xorriso : UPDATE :  41.05% done, estimate finish Mon Dec 14 22:56:37 2026
+xorriso : UPDATE :  58.05% done, estimate finish Mon Dec 14 22:56:37 2026
+xorriso : UPDATE :  74.97% done, estimate finish Mon Dec 14 22:56:37 2026
+xorriso : UPDATE :  89.24% done
+ISO image produced: 760841 sectors
+Written to medium : 760841 sectors at LBA 0
+Writing to 'stdio:/var/tmp/celestial-bench/zstd-levels/boot-isos/zstd19.iso' completed successfully.
+

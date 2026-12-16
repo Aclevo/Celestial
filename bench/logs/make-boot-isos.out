@@ -1,0 +1,12 @@
+release 2011299840
+zstd3 1749256192
+erofs-natural 2095724544
+erofs-renamed 2095724544
+btrfs-natural 3403003904
+btrfs-renamed 3403003904
+-rw-r--r-- 1 ob ob 3403003904 Dec 14 21:54 /var/tmp/celestial-bench/boot-isos/btrfs-natural.iso
+-rw-r--r-- 1 ob ob 3403003904 Dec 14 21:54 /var/tmp/celestial-bench/boot-isos/btrfs-renamed.iso
+-rw-r--r-- 1 ob ob 2095724544 Dec 14 21:53 /var/tmp/celestial-bench/boot-isos/erofs-natural.iso
+-rw-r--r-- 1 ob ob 2095724544 Dec 14 21:53 /var/tmp/celestial-bench/boot-isos/erofs-renamed.iso
+-rw-r--r-- 1 ob ob 2011299840 Dec 14 21:53 /var/tmp/celestial-bench/boot-isos/release.iso
+-rw-r--r-- 1 ob ob 1749256192 Dec 14 21:53 /var/tmp/celestial-bench/boot-isos/zstd3.iso

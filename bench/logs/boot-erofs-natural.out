@@ -1,0 +1,7 @@
+{
+  "name": "erofs-natural",
+  "iso": "/var/tmp/celestial-bench/boot-isos/erofs-natural.iso",
+  "iso_bytes": 2095724544,
+  "desktop_ready": false,
+  "failure": "timeout: None"
+}

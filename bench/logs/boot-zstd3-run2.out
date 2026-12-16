@@ -1,0 +1,17 @@
+{
+  "name": "zstd3-run2",
+  "iso": "/var/tmp/celestial-bench/boot-isos/zstd3.iso",
+  "iso_bytes": 1749256192,
+  "desktop_ready": true,
+  "failure": null,
+  "qemu_start_to_login_seconds": 23.35,
+  "qemu_start_to_shell_seconds": 24.66,
+  "qemu_start_to_marker_seconds": 36.19,
+  "shell_guest_uptime_seconds": 24.62,
+  "marker_guest_uptime_seconds": 34.79,
+  "plasma_pid": 1943,
+  "plasma_start_ticks": 3460,
+  "clk_tck": 100,
+  "host_boot_start_offset_seconds": 1.398,
+  "desktop_ready_seconds": 36.0
+}

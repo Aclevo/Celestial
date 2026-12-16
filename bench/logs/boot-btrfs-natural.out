@@ -1,0 +1,7 @@
+{
+  "name": "btrfs-natural",
+  "iso": "/var/tmp/celestial-bench/boot-isos/btrfs-natural.iso",
+  "iso_bytes": 3403003904,
+  "desktop_ready": false,
+  "failure": "timeout: None"
+}

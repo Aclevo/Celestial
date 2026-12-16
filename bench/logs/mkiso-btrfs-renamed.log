@@ -1,0 +1,28 @@
+xorriso 1.5.8.pl02 : RockRidge filesystem manipulator, libburnia project.
+
+Drive current: -outdev 'stdio:/var/tmp/celestial-bench/boot-isos/btrfs-renamed.iso'
+Media current: stdio file, overwriteable
+Media status : is blank
+Media summary: 0 sessions, 0 data blocks, 0 data,  300g free
+xorriso : WARNING : -volid text is too long for Joliet (29 > 16)
+xorriso : WARNING : -volid text does not comply to ISO 9660 / ECMA 119 rules
+Added to ISO image: directory '/'='/var/tmp/celestial-bench/boot-isos/stage-btrfs-renamed'
+xorriso : UPDATE :       2 files added in 1 seconds
+xorriso : UPDATE :       2 files added in 1 seconds
+xorriso : UPDATE :  1.36% done
+xorriso : UPDATE :  9.03% done
+xorriso : UPDATE :  17.50% done, estimate finish Mon Dec 14 21:54:13 2026
+xorriso : UPDATE :  23.62% done, estimate finish Mon Dec 14 21:54:14 2026
+xorriso : UPDATE :  30.28% done, estimate finish Mon Dec 14 21:54:15 2026
+xorriso : UPDATE :  37.25% done, estimate finish Mon Dec 14 21:54:15 2026
+xorriso : UPDATE :  44.08% done, estimate finish Mon Dec 14 21:54:15 2026
+xorriso : UPDATE :  51.00% done, estimate finish Mon Dec 14 21:54:15 2026
+xorriso : UPDATE :  56.94% done, estimate finish Mon Dec 14 21:54:16 2026
+xorriso : UPDATE :  63.67% done, estimate finish Mon Dec 14 21:54:16 2026
+xorriso : UPDATE :  70.19% done, estimate finish Mon Dec 14 21:54:16 2026
+xorriso : UPDATE :  81.57% done, estimate finish Mon Dec 14 21:54:15 2026
+xorriso : UPDATE :  96.75% done
+ISO image produced: 1661623 sectors
+Written to medium : 1661623 sectors at LBA 0
+Writing to 'stdio:/var/tmp/celestial-bench/boot-isos/btrfs-renamed.iso' completed successfully.
+

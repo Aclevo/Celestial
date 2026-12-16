@@ -1,0 +1,17 @@
+{
+  "name": "btrfs-renamed",
+  "iso": "/var/tmp/celestial-bench/boot-isos/btrfs-renamed.iso",
+  "iso_bytes": 3403003904,
+  "desktop_ready": true,
+  "failure": null,
+  "qemu_start_to_login_seconds": 23.32,
+  "qemu_start_to_shell_seconds": 24.46,
+  "qemu_start_to_marker_seconds": 34.32,
+  "shell_guest_uptime_seconds": 24.75,
+  "marker_guest_uptime_seconds": 33.26,
+  "plasma_pid": 1945,
+  "plasma_start_ticks": 3303,
+  "clk_tck": 100,
+  "host_boot_start_offset_seconds": 1.058,
+  "desktop_ready_seconds": 34.09
+}
