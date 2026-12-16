@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [v5.1] - 2026-12-16
+
+### Added
+
+* installer: the offline graphical Calamares installer replaces the Debian installer; the installed system is one Btrfs filesystem with separate subvolumes, snapper snapshots and a snapshot rollback tool
+* recovery: the graphical Celestial Recovery mode, with its boot menu entry, repair helpers and guide
+* build: the rootless build path (`scripts/build-iso-rootless.sh`) builds the image without root and without live-build, from a reference ISO
+* build: the fast build path (`scripts/build-iso-fast.sh`) packs a base image once and rebuilds only the changed layer
+* build: six gates run on the sealed image: special modes, package manifest, image hygiene, desktop entries, fast startup and recovery mode
+
+### Changed
+
+* iso: the live image SquashFS uses zstd level 15 at a 1 MiB block, and the release ISO is 2,113,929,216 bytes (1.97 GiB)
+* docs: record the zstd level 15 build sizes, times and verification results
+
 ## [v5.0.0] - UNRELEASED
 
 ### Changed

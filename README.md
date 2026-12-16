@@ -4,7 +4,7 @@
 
 Celestial Linux is a live and installable operating system built with [live-build](https://packages.debian.org/trixie/live-build), based on Debian 13.8 "trixie" (amd64) and shipping the KDE Plasma 6 desktop.
 
-**Download:** [celestial-5.0.0-debian-trixie-amd64.iso](https://archive.org/download/celestial-5.0.0-amd64/celestial-5.0.0-debian-trixie-amd64.iso) — 4.42 GiB
+**Download:** [celestial-5.1-amd64.iso](https://archive.org/download/celestial-5.1-amd64/celestial-5.1-amd64.iso) — 1.97 GiB
 
 The documentation on configuring this project can be found here: https://debian-live-config.readthedocs.io/en/latest/custom.html
 
@@ -108,7 +108,7 @@ Allow about 15GB of disk space for the build tree; a build takes 30 to 90 minute
 
 ## Release assets
 
-GitHub rejects a release asset of 2 GiB or more, so the 4.7 GB image is not stored on the code host at all. It is published as a single file from the Internet Archive, and the GitHub release carries only the checksum that names it:
+GitHub rejects a release asset of 2 GiB or more, so the 2.0 GiB image is not stored on the code host at all. It is published as a single file from the Internet Archive, and the GitHub release carries only the checksum that names it:
 
 ```bash
 make release_assets   # -> iso/SHA512SUMS, one line for the whole image
@@ -117,7 +117,7 @@ make release_assets   # -> iso/SHA512SUMS, one line for the whole image
 Download the image directly, with no reassembly step:
 
 ```bash
-wget https://archive.org/download/celestial-5.0.0-amd64/celestial-5.0.0-debian-trixie-amd64.iso
+wget https://archive.org/download/celestial-5.1-amd64/celestial-5.1-amd64.iso
 sha512sum -c SHA512SUMS
 ```
 
