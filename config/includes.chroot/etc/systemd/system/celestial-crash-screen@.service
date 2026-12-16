@@ -1,0 +1,29 @@
+[Unit]
+Description=Celestial crash screen (%i)
+Documentation=file:///etc/celestial/crash-screen.conf
+# Emergency and rescue targets pull this template through symlinks in their
+# .wants directories. sddm starts it through OnFailure, and the critical-unit
+# monitor starts it with the instance "critical". A boot failure after switch
+# root therefore gets the screen even when no desktop is running.
+DefaultDependencies=no
+After=plymouth-quit-wait.service systemd-user-sessions.service sddm.service
+Conflicts=shutdown.target
+Conflicts=sddm.service
+Conflicts=getty@tty2.service
+Before=shutdown.target getty@tty2.service
+
+[Service]
+Type=simple
+Environment=HOME=/root
+Environment=TERM=linux
+# The screen draws to /dev/fb0 on a free VT (2) so console output cannot
+# overwrite it. Without fbdev the wrapper falls back to a bare X server on DRM.
+ExecStartPre=-/usr/bin/plymouth quit
+ExecStart=/usr/local/libexec/celestial-crash-screen-start --save-report --vt 2 --unit %i
+Restart=no
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=emergency.target rescue.target

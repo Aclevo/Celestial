@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""Watch for a failed critical service and start the crash screen.
+
+Runs as celestial-crash-monitor.service. The critical unit list comes from
+CRITICAL_UNITS in /etc/celestial/crash-screen.conf and is read on every poll,
+so an edited list takes effect without a restart. Each unit triggers the
+screen at most once per boot.
+"""
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/usr/local/lib/celestial")
+import crash_reports as cr  # noqa: E402
+
+SHOWN = "/run/celestial-crash-monitor.shown"
+DEFAULT_CRITICAL = (
+    "sddm.service graphical.target local-fs.target remote-fs.target "
+    "systemd-journald.service systemd-logind.service dbus.service "
+    "systemd-udevd.service"
+)
+
+
+def run(argv, timeout=10):
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=timeout)
+        return done.returncode, (done.stdout or "") + (done.stderr or "")
+    except Exception as exc:
+        return 127, str(exc)
+
+
+def critical_units():
+    units = cr.config_list("CRITICAL_UNITS", DEFAULT_CRITICAL)
+    return [u for u in units if u]
+
+
+def failed_units():
+    _, out = run(["/usr/bin/systemctl", "--failed", "--no-legend",
+                  "--plain"])
+    units = []
+    for line in out.splitlines():
+        line = line.strip().lstrip("●").strip()
+        if not line or line.startswith("UNIT "):
+            continue
+        name = line.split()[0]
+        if "." in name and not name.startswith("celestial-crash-screen@"):
+            units.append(name)
+    return units
+
+
+def load_shown():
+    try:
+        with open(SHOWN, encoding="utf-8") as handle:
+            return set(line.strip() for line in handle if line.strip())
+    except OSError:
+        return set()
+
+
+def mark_shown(unit):
+    try:
+        with open(SHOWN, "a", encoding="utf-8") as handle:
+            handle.write(unit + "\n")
+    except OSError:
+        pass
+
+
+def main():
+    while True:
+        _, state = run(["/usr/bin/systemctl", "is-system-running"], timeout=5)
+        if any(word in state for word in ("stopping", "offline")):
+            return 0
+        critical = set(critical_units())
+        shown = load_shown()
+        for unit in failed_units():
+            if unit not in critical or unit in shown:
+                continue
+            mark_shown(unit)
+            print("celestial-crash-monitor: critical unit failed: %s" % unit,
+                  flush=True)
+            run(["/usr/bin/systemctl", "start", "--no-block",
+                 "celestial-crash-screen@critical.service"], timeout=10)
+            break
+        time.sleep(3)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

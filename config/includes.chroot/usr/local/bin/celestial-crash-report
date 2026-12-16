@@ -1,0 +1,397 @@
+#!/usr/bin/python3
+"""Celestial crash report window and viewer.
+
+After a Plasma login, --check looks for a crash report in
+/var/log/celestial-crash that this user has not dismissed yet and shows a
+small non-blocking window: "Celestial crashed at <time>", the stop code,
+"View details" (opens the log) and "Dismiss" (marks it seen). Seen state is
+kept per user in ~/.local/state/celestial-crash-reports.json.
+
+--viewer lists every saved report and its log. --list prints the same data
+without a display, for tests. Nothing is uploaded and no network is used.
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, "/usr/local/lib/celestial")
+import crash_reports as cr  # noqa: E402
+
+LOGO = "/usr/share/celestial/crash/Celestial.png"
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    gi.require_version("Pango", "1.0")
+    from gi.repository import Gdk, GdkPixbuf, Gtk, Pango  # noqa: E402
+except (ImportError, ValueError):
+    Gdk = GdkPixbuf = Gtk = Pango = None
+
+CSS = b"""
+window { background-color: #1b1f24; color: #e6edf5;
+         font-family: "Noto Sans"; font-size: 10pt; }
+label.header { color: #ffffff; font-size: 18px; font-weight: bold; }
+label.title { color: #ffffff; font-size: 16px; font-weight: bold; }
+label.sub { color: #93a0ae; font-size: 10px; }
+label.body { color: #cfd8e3; font-size: 11px; }
+label.stop { color: #f2d44c; font-family: "DejaVu Sans Mono";
+             font-size: 12px; font-weight: bold; }
+button.primary { background-image: none; background-color: #4040d9;
+                 color: #ffffff; border: 1px solid #5c5cee; border-radius: 6px;
+                 padding: 7px 16px; font-weight: bold; }
+button.primary:hover { background-color: #5050e6; }
+button.plain { background-image: none; background-color: #232a33;
+               color: #e6edf5; border: 1px solid #33404e; border-radius: 6px;
+               padding: 7px 14px; }
+button.plain:hover { background-color: #2d3743; }
+button:disabled { color: #7c8794; }
+textview, textview text { background-color: #0f1317; color: #d7e0ea;
+                          font-family: "DejaVu Sans Mono"; font-size: 10pt; }
+list { background-color: #1a2027; }
+row { padding: 8px; }
+row:selected { background-color: #2d3743; }
+label.row { color: #dbe4ee; font-family: "DejaVu Sans Mono"; font-size: 10px; }
+label.rowoff { color: #7c8794; font-family: "DejaVu Sans Mono"; font-size: 9px; }
+label.seen { color: #7c8794; font-size: 10px; }
+"""
+
+
+def install_css():
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider,
+        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def make_button(text, cls="plain"):
+    btn = Gtk.Button(label=text)
+    btn.get_style_context().add_class(cls)
+    return btn
+
+
+def make_label(text, cls, wrap=False, width=None):
+    label = Gtk.Label(label=text)
+    label.set_xalign(0)
+    label.get_style_context().add_class(cls)
+    if wrap:
+        label.set_line_wrap(True)
+        if width:
+            label.set_max_width_chars(width)
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+    return label
+
+
+def read_log(path, limit=2 * 1024 * 1024):
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(limit)
+        text = data.decode("utf-8", "replace")
+        if os.path.getsize(path) > limit:
+            text += "\n[report truncated at 2 MB]\n"
+        return text
+    except OSError as exc:
+        return "Cannot read %s: %s" % (path, exc)
+
+
+class Viewer:
+    def __init__(self, reports=None, selected=None, on_close=None):
+        self.reports = (reports if reports is not None
+                        else cr.discover_reports())
+        self.selected = selected
+        self.on_close = on_close
+        self.seen = cr.load_seen()
+        self.win = Gtk.Window(title="Celestial Crash Reports")
+        self.win.set_role("celestial-crash-reports")
+        self.win.set_default_size(960, 600)
+        self.win.set_position(Gtk.WindowPosition.CENTER)
+        self.win.connect("destroy", self.on_destroy)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(outer, "set_margin_" + side)(16)
+        self.win.add(outer)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        head.pack_start(make_label("Celestial Crash Reports", "header"),
+                        False, False, 0)
+        head.pack_start(make_label(
+            "Saved in /var/log/celestial-crash. Nothing is uploaded.",
+            "sub"), False, False, 0)
+        outer.pack_start(head, False, False, 0)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        outer.pack_start(content, True, True, 0)
+
+        left = Gtk.ScrolledWindow()
+        left.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        left.set_size_request(300, -1)
+        self.listbox = Gtk.ListBox()
+        self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.connect("row-selected", self.on_row_selected)
+        left.add(self.listbox)
+        content.pack_start(left, False, False, 0)
+
+        right = Gtk.ScrolledWindow()
+        right.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.view = Gtk.TextView()
+        self.view.set_editable(False)
+        self.view.set_cursor_visible(False)
+        self.view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        right.add(self.view)
+        content.pack_start(right, True, True, 0)
+
+        bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.status = make_label("", "sub")
+        bottom.pack_start(self.status, True, True, 0)
+        self.dismiss_btn = make_button("Mark as seen")
+        self.dismiss_btn.connect("clicked", self.on_dismiss)
+        bottom.pack_end(make_close := make_button("Close", "primary"),
+                        False, False, 0)
+        make_close.connect("clicked", lambda *_: self.win.destroy())
+        bottom.pack_end(self.dismiss_btn, False, False, 0)
+        outer.pack_start(bottom, False, False, 0)
+
+        self.rows = []
+        for report in self.reports:
+            row = Gtk.ListBoxRow()
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            box.set_margin_start(4)
+            seen = cr.is_seen(report, self.seen)
+            top = Gtk.Label()
+            top.set_xalign(0)
+            top.get_style_context().add_class("row")
+            top.set_text("%s  ·  %s" % (report["timestamp"],
+                                        report["stop_code"]))
+            top.set_line_wrap(True)
+            top.set_max_width_chars(30)
+            bottom_lbl = Gtk.Label()
+            bottom_lbl.set_xalign(0)
+            bottom_lbl.get_style_context().add_class(
+                "seen" if seen else "rowoff")
+            extra = report.get("reason") or report.get("kernel") or ""
+            if len(extra) > 44:
+                extra = extra[:41] + "..."
+            bottom_lbl.set_text(("seen  ·  " if seen else "new  ·  ") +
+                                (extra or report["name"]))
+            bottom_lbl.set_line_wrap(True)
+            bottom_lbl.set_max_width_chars(30)
+            box.pack_start(top, False, False, 0)
+            box.pack_start(bottom_lbl, False, False, 0)
+            row.add(box)
+            row.report = report
+            self.listbox.add(row)
+            self.rows.append(row)
+
+        self.selected_row = None
+        if not self.reports:
+            self.view.get_buffer().set_text(
+                "No crash reports found.\n\n"
+                "Celestial keeps crash reports in /var/log/celestial-crash.\n")
+            self.dismiss_btn.set_sensitive(False)
+        else:
+            wanted = 0
+            if selected is not None:
+                for index, row in enumerate(self.rows):
+                    if row.report["path"] == selected["path"]:
+                        wanted = index
+                        break
+            self.listbox.select_row(self.rows[wanted])
+        self.win.show_all()
+        self.win.present()
+
+    def on_row_selected(self, _box, row):
+        if row is None:
+            return
+        self.selected_row = row
+        self.view.get_buffer().set_text(read_log(row.report["path"]))
+        report = row.report
+        self.status.set_text("%s  ·  kernel %s" % (
+            report["stop_code"], report["kernel"]))
+        self.dismiss_btn.set_sensitive(not cr.is_seen(report))
+
+    def on_dismiss(self, *_):
+        row = self.selected_row
+        if row is None:
+            return
+        try:
+            cr.mark_seen(row.report)
+        except OSError as exc:
+            self.status.set_text("Could not save seen state: %s" % exc)
+            return
+        self.dismiss_btn.set_sensitive(False)
+        self.status.set_text("Marked as seen.")
+        self.seen = cr.load_seen()
+
+    def on_destroy(self, *_):
+        if self.on_close:
+            callback = self.on_close
+            self.on_close = None
+            callback()
+
+
+class NotifyWindow:
+    def __init__(self):
+        self.current = None
+        self.all_reports = []
+        self.viewer = None
+        self.closing = False
+        self.win = Gtk.Window(title="Celestial Crash Report")
+        self.win.set_role("celestial-crash-report")
+        self.win.set_default_size(580, 230)
+        self.win.set_position(Gtk.WindowPosition.CENTER)
+        self.win.set_urgency_hint(True)
+        self.win.connect("destroy", self.on_destroy)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(outer, "set_margin_" + side)(20)
+        self.win.add(outer)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        logo = Gtk.Image()
+        try:
+            pix = GdkPixbuf.Pixbuf.new_from_file_at_size(LOGO, 56, 56)
+            logo.set_from_pixbuf(pix)
+        except Exception:
+            pass
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.title = make_label("", "title", wrap=True, width=42)
+        title_box.pack_start(self.title, False, False, 0)
+        title_box.pack_start(make_label("Celestial crash report", "sub"),
+                             False, False, 0)
+        head.pack_start(logo, False, False, 0)
+        head.pack_start(title_box, True, True, 0)
+        outer.pack_start(head, False, False, 0)
+
+        self.stop = make_label("", "stop")
+        outer.pack_start(self.stop, False, False, 0)
+        self.detail = make_label("", "body", wrap=True, width=60)
+        outer.pack_start(self.detail, False, False, 0)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        buttons.set_halign(Gtk.Align.END)
+        all_btn = make_button("All reports")
+        all_btn.connect("clicked", self.on_all)
+        dismiss = make_button("Dismiss")
+        dismiss.connect("clicked", self.on_dismiss)
+        view = make_button("View details", "primary")
+        view.connect("clicked", self.on_view)
+        buttons.pack_start(all_btn, False, False, 0)
+        buttons.pack_start(dismiss, False, False, 0)
+        buttons.pack_end(view, False, False, 0)
+        outer.pack_start(buttons, False, False, 0)
+
+        self.refresh()
+        self.win.show_all()
+        self.win.present()
+
+    def refresh(self):
+        self.all_reports = cr.discover_reports()
+        unreported = [r for r in self.all_reports if not cr.is_seen(r)]
+        if not unreported:
+            self.current = None
+            self.closing = True
+            self.win.destroy()
+            return False
+        self.current = unreported[0]
+        report = self.current
+        self.title.set_text("Celestial crashed at %s" % report["timestamp"])
+        self.stop.set_text("STOP CODE   %s" % report["stop_code"])
+        bits = []
+        if report.get("reason"):
+            bits.append(report["reason"])
+        if len(unreported) > 1:
+            bits.append("%d unreported reports" % len(unreported))
+        bits.append("Kernel %s" % report.get("kernel", "unknown"))
+        self.detail.set_text("  ·  ".join(bits))
+        return True
+
+    def on_view(self, *_):
+        if self.current is None:
+            return
+        self.win.hide()
+        self.viewer = Viewer(self.all_reports, selected=self.current,
+                             on_close=self.on_viewer_closed)
+
+    def on_viewer_closed(self):
+        self.viewer = None
+        if self.refresh():
+            self.win.show_all()
+        elif self.closing:
+            Gtk.main_quit()
+
+    def on_all(self, *_):
+        self.win.hide()
+        self.viewer = Viewer(self.all_reports, selected=self.current,
+                             on_close=self.on_viewer_closed)
+
+    def on_dismiss(self, *_):
+        if self.current is not None:
+            try:
+                cr.mark_seen(self.current)
+            except OSError:
+                pass
+        if not self.refresh():
+            Gtk.main_quit()
+
+    def on_destroy(self, *_):
+        if self.closing or self.viewer is None:
+            Gtk.main_quit()
+
+
+def run_check():
+    unreported = [r for r in cr.discover_reports() if not cr.is_seen(r)]
+    if not unreported:
+        return 0
+    if Gtk is None:
+        return 1
+    install_css()
+    NotifyWindow()
+    Gtk.main()
+    return 0
+
+
+def run_viewer(selected_path=""):
+    if Gtk is None:
+        return 1
+    install_css()
+    reports = cr.discover_reports()
+    selected = None
+    if selected_path:
+        selected = next((r for r in reports if r["path"] == selected_path),
+                        None)
+    Viewer(reports, selected=selected)
+    Gtk.main()
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Celestial crash report window and viewer.")
+    parser.add_argument("--check", action="store_true",
+                        help="show an unreported crash after login (default)")
+    parser.add_argument("--viewer", action="store_true",
+                        help="list all saved crash reports")
+    parser.add_argument("--report", default="",
+                        help="open the viewer on this report path")
+    parser.add_argument("--list", action="store_true",
+                        help="print reports and seen state, no GUI")
+    args = parser.parse_args()
+
+    if args.list:
+        for report in cr.discover_reports():
+            status = "seen" if cr.is_seen(report) else "new"
+            print("%s\t%s\t%s\t%s\t%s" % (
+                report["timestamp"], report["stop_code"],
+                report["kernel"], status, report["path"]))
+        return 0
+    if args.viewer or args.report:
+        return run_viewer(args.report)
+    return run_check()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

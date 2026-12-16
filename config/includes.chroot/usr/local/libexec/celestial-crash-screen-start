@@ -1,0 +1,47 @@
+#!/bin/sh
+# Start the Celestial crash screen where the firmware and kernel give us a
+# picture. Preferred: draw directly to the kernel framebuffer, which needs no
+# X server and works in emergency.target. Fallback: a full-screen GTK window
+# under a bare X server on DRM when the kernel has no fbdev device.
+set -u
+
+SCREEN=/usr/local/bin/celestial-crash-screen
+
+# An emergency boot may not have loaded the evdev input handler yet; without it
+# /dev/input/event* is missing and keys do not reach the screen.
+if command -v modprobe >/dev/null 2>&1; then
+	for module in evdev atkbd usbhid; do
+		modprobe -q "$module" 2>/dev/null || true
+	done
+	i=0
+	while [ ! -e /dev/input/event0 ] && [ "$i" -lt 20 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+fi
+
+# An emergency boot can reach emergency.target before udev coldplug has loaded
+# the DRM driver, so /dev/fb0 may not exist yet. Load the usual DRM drivers and
+# wait briefly for the framebuffer.
+if [ ! -e /dev/fb0 ] && command -v modprobe >/dev/null 2>&1; then
+	for module in bochs virtio_gpu qxl vmwgfx simpledrm i915 amdgpu radeon nouveau; do
+		modprobe -q "$module" 2>/dev/null || true
+		[ -e /dev/fb0 ] && break
+		sleep 0.2
+	done
+	i=0
+	while [ ! -e /dev/fb0 ] && [ "$i" -lt 20 ]; do
+		sleep 0.2
+		i=$((i + 1))
+	done
+fi
+
+if [ -e /dev/fb0 ] && [ -r /dev/fb0 ] && [ -w /dev/fb0 ]; then
+	exec "$SCREEN" "$@"
+fi
+
+if command -v xinit >/dev/null 2>&1 && [ -d /dev/dri ]; then
+	exec /usr/bin/xinit "$SCREEN" --x11 "$@" -- :0 vt2 -nolisten tcp
+fi
+
+exec "$SCREEN" "$@"

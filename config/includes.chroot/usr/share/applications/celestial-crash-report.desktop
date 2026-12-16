@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Celestial Crash Reports
+Comment=View saved crash reports from Celestial
+Exec=/usr/local/bin/celestial-crash-report --viewer
+TryExec=/usr/local/bin/celestial-crash-report
+Icon=dialog-error
+Terminal=false
+Categories=System;
+Keywords=crash;report;log;diagnose;
