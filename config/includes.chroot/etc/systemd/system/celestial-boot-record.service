@@ -1,0 +1,18 @@
+[Unit]
+Description=Celestial boot guard: record this boot
+Documentation=file:///usr/local/sbin/celestial-bootguard
+# Record the boot before the display manager or a user login can start, and
+# after /var/log (the separate @log subvolume) is mounted.
+After=local-fs.target systemd-remount-fs.service
+Before=celestial-boot-success.service display-manager.service graphical.target systemd-user-sessions.service
+ConditionKernelCommandLine=!boot=live
+ConditionKernelCommandLine=!celestial.recovery=1
+ConditionPathExists=/var/log
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/celestial-bootguard record
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
