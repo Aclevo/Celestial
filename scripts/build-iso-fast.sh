@@ -488,8 +488,11 @@ count = 0
 with open(modes, encoding="utf-8") as handle:
     for line in handle:
         mode, _, path = line.rstrip("\n").partition(" ")
+        full = os.path.join(root, path)
+        if os.path.islink(full):
+            continue
         try:
-            os.chmod(os.path.join(root, path), int(mode, 8), follow_symlinks=False)
+            os.chmod(full, int(mode, 8))
         except OSError:
             continue
         count += 1

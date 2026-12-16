@@ -1,0 +1,560 @@
+#!/bin/sh
+# Celestial boot guard: count failed boots, mark a good boot, and fall back
+# safely after repeated failures.
+#
+# usage: celestial-bootguard record       called early in every installed boot
+#        celestial-bootguard wait-good    waits for a Plasma/graphical session
+#        celestial-bootguard mark-good    marks this boot good (manual too)
+#        celestial-bootguard mark-bad N   marks snapshot N as known bad
+#        celestial-bootguard status       read-only report
+#
+# State lives in /var/log/celestial-bootguard/state. /var/log is the separate
+# @log subvolume, so the counter and the last-good snapshot marker survive a
+# rollback of @. The one-time GRUB entry is next_entry in /boot/grub/grubenv,
+# the same mechanism snapshot restores and grub-reboot use.
+#
+# A boot is good when Plasma reaches the desktop (plasmashell) or an active
+# non-greeter graphical session exists. Boots from the live medium, the recovery
+# screen, safe mode and snapshots never count as a failed normal boot.
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+PROG=celestial-bootguard
+STATE_DIR=/var/log/celestial-bootguard
+STATE=$STATE_DIR/state
+GRUBENV=/boot/grub/grubenv
+GRUBCFG=/boot/grub/grub.cfg
+SNAPSHOTS=/.snapshots
+RECOVERY_ID=celestial-recovery
+MAX_FAILED=2
+
+say() { printf '%s: %s\n' "$PROG" "$*"; }
+log() {
+	say "$*"
+	if command -v logger >/dev/null 2>&1; then
+		logger -t "$PROG" "$*" >/dev/null 2>&1 || true
+	fi
+}
+die() {
+	printf '%s: %s\n' "$PROG" "$*" >&2
+	exit 1
+}
+
+cmdline_has() { grep -qw -- "$1" /proc/cmdline 2>/dev/null; }
+is_live() {
+	[ -d /run/live ] && return 0
+	cmdline_has boot=live
+}
+is_recovery() { cmdline_has celestial.recovery=1; }
+is_safe_mode() { cmdline_has celestial.safe=1; }
+boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown; }
+
+root_subvol() {
+	findmnt -no OPTIONS / 2>/dev/null |
+		sed -n 's/.*subvol=\([^,]*\).*/\1/p' | sed 's|^/||'
+}
+root_source() { findmnt -no SOURCE / 2>/dev/null | sed 's/\[.*//'; }
+snapshot_number_of_root() {
+	printf '%s' "$1" |
+		sed -n 's|^@snapshots/\([0-9][0-9]*\)/snapshot$|\1|p'
+}
+
+# ---------------------------------------------------------------- state file
+
+S_ATTEMPTS=0
+S_PENDING=0
+S_PENDING_ROOT=
+S_LAST_GOOD=
+S_GOOD=
+S_BAD=
+S_ARMED=0
+S_BOOT_ID=
+
+load_state() {
+	S_ATTEMPTS=0
+	S_PENDING=0
+	S_PENDING_ROOT=
+	S_LAST_GOOD=
+	S_GOOD=
+	S_BAD=
+	S_ARMED=0
+	S_BOOT_ID=
+	[ -r "$STATE" ] || return 0
+	while IFS='=' read -r k v; do
+		case $k in
+		attempts)
+			case $v in '' | *[!0-9]*) ;; *) S_ATTEMPTS=$v ;; esac
+			;;
+		pending)
+			case $v in 0 | 1) S_PENDING=$v ;; esac
+			;;
+		pending_root) S_PENDING_ROOT=$v ;;
+		last_good_snapshot)
+			case $v in '' | *[!0-9]*) ;; *) S_LAST_GOOD=$v ;; esac
+			;;
+		good_snapshots) S_GOOD=$v ;;
+		bad_snapshots) S_BAD=$v ;;
+		armed_fallback)
+			case $v in 0 | 1) S_ARMED=$v ;; esac
+			;;
+		boot_id) S_BOOT_ID=$v ;;
+		esac
+	done <"$STATE"
+}
+
+save_state() {
+	mkdir -p "$STATE_DIR" 2>/dev/null || return 1
+	tmp=$STATE_DIR/.state.$$
+	(
+		umask 022
+		cat >"$tmp" <<EOF
+attempts=$S_ATTEMPTS
+pending=$S_PENDING
+pending_root=$S_PENDING_ROOT
+last_good_snapshot=$S_LAST_GOOD
+good_snapshots=$S_GOOD
+bad_snapshots=$S_BAD
+armed_fallback=$S_ARMED
+boot_id=$S_BOOT_ID
+EOF
+	)
+	mv -f "$tmp" "$STATE" || {
+		rm -f "$tmp"
+		return 1
+	}
+}
+
+in_list() { # in_list ITEM "LIST"
+	case " $2 " in *" $1 "*) return 0 ;; esac
+	return 1
+}
+
+list_add() { # list_add ITEM "LIST"
+	if in_list "$1" "$2"; then
+		printf '%s' "$2"
+	else
+		printf '%s' "${2:+$2 }$1"
+	fi
+}
+
+# ---------------------------------------------------------------- snapshots
+
+snapshot_valid() {
+	n=$1
+	case $n in '' | *[!0-9]*) return 1 ;; esac
+	[ -f "$SNAPSHOTS/$n/info.xml" ] || return 1
+	[ -d "$SNAPSHOTS/$n/snapshot/etc" ] || return 1
+	[ "$(btrfs property get -t s "$SNAPSHOTS/$n/snapshot" ro 2>/dev/null || true)" = "ro=true" ] ||
+		return 1
+	ls "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* >/dev/null 2>&1 || return 1
+	for i in "$SNAPSHOTS/$n/snapshot"/boot/initrd.img-*; do
+		[ -f "$i" ] && return 0
+	done
+	return 1
+}
+
+snapshot_numbers_desc() {
+	ls -1d "$SNAPSHOTS"/[0-9]* 2>/dev/null | sed 's|.*/||' | sort -rn
+}
+
+newest_good_snapshot() {
+	# Prefer a snapshot that was marked good (validated by a boot or seeded
+	# by the install), skipping any marked bad. With no good marker at all,
+	# the newest valid snapshot is the fallback.
+	if [ -n "$S_GOOD" ]; then
+		for n in $(snapshot_numbers_desc); do
+			if in_list "$n" "$S_GOOD" && snapshot_valid "$n" &&
+				! in_list "$n" "$S_BAD"; then
+				printf '%s\n' "$n"
+				return 0
+			fi
+		done
+	fi
+	for n in $(snapshot_numbers_desc); do
+		if snapshot_valid "$n" && ! in_list "$n" "$S_BAD"; then
+			printf '%s\n' "$n"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# ---------------------------------------------------------------- GRUB env
+
+grubenv_unset_next_file() {
+	f=$1
+	[ -f "$f" ] || return 0
+	command -v grub-editenv >/dev/null 2>&1 || return 1
+	grub-editenv "$f" list 2>/dev/null | grep -q '^next_entry=' || return 0
+	grub-editenv "$f" unset next_entry >/dev/null 2>&1
+}
+
+grubenv_unset_next() {
+	grubenv_unset_next_file "$GRUBENV"
+}
+
+grubenv_get_next() {
+	[ -f "$GRUBENV" ] || return 0
+	command -v grub-editenv >/dev/null 2>&1 || return 0
+	grub-editenv "$GRUBENV" list 2>/dev/null | sed -n 's/^next_entry=//p'
+}
+
+grubenv_set_next() {
+	command -v grub-editenv >/dev/null 2>&1 || {
+		log "grub-editenv is not installed"
+		return 1
+	}
+	[ -f "$GRUBENV" ] ||
+		grub-editenv "$GRUBENV" create >/dev/null 2>&1 || true
+	if grub-editenv "$GRUBENV" set next_entry="$1" >/dev/null 2>&1; then
+		log "set GRUB next_entry=$1"
+		return 0
+	fi
+	log "cannot write next_entry to $GRUBENV"
+	return 1
+}
+
+# Clear next_entry for the boot that just selected it. GRUB may not be able to
+# save the GRUB environment on btrfs, so the Linux side clears it too.
+clear_next_entry() {
+	if [ -n "${ROOT_SNAP:-}" ]; then
+		# The running root is a read-only snapshot; the GRUB environment
+		# that GRUB reads lives on @, so mount @ for this one small edit.
+		src=$(root_source)
+		[ -n "$src" ] || return 0
+		tmp=$(mktemp -d /run/celestial-bootguard-grub.XXXXXX 2>/dev/null) ||
+			return 0
+		if mount -o subvol=@ "$src" "$tmp" 2>/dev/null; then
+			grubenv_unset_next_file "$tmp/boot/grub/grubenv" || true
+			sync
+			umount "$tmp" 2>/dev/null || umount -l "$tmp" 2>/dev/null || true
+		fi
+		rmdir "$tmp" 2>/dev/null || true
+		return 0
+	fi
+	[ -w /boot ] && grubenv_unset_next || true
+	return 0
+}
+
+grubcfg_has_id() {
+	[ -f "$GRUBCFG" ] || return 1
+	grep -Eq -- "^[[:space:]]*(menuentry|submenu).*--id([= ]+)[\"']?$1[\"']?([[:space:]]|$)" \
+		"$GRUBCFG" 2>/dev/null
+}
+
+# GRUB's default/next_entry identifies an entry in a submenu as
+# "submenu-id>entry-id" (or submenu-title>entry-title). Snapshot entries live
+# in the "Celestial snapshots (read-only)" submenu.
+grubcfg_snapshot_submenu() {
+	if grubcfg_has_id "celestial-snapshots"; then
+		printf 'celestial-snapshots\n'
+		return 0
+	fi
+	if [ -f "$GRUBCFG" ] &&
+		grep -Fq "submenu 'Celestial snapshots (read-only)'" "$GRUBCFG" 2>/dev/null; then
+		printf 'Celestial snapshots (read-only)\n'
+		return 0
+	fi
+	return 1
+}
+
+grubcfg_snapshot_entry() {
+	n=$1
+	prefix=
+	if prefix=$(grubcfg_snapshot_submenu); then
+		:
+	else
+		prefix=
+	fi
+	if grubcfg_has_id "celestial-snapshot-$n"; then
+		printf '%s%s\n' "${prefix:+$prefix>}" "celestial-snapshot-$n"
+		return 0
+	fi
+	# Older generated menus have no --id: use the menuentry title, the same
+	# value grub-reboot accepts.
+	title=$(awk -v n="$n" '
+		/^[[:space:]]*menuentry[[:space:]]/ {
+			line = $0
+			sub(/^[[:space:]]*menuentry[[:space:]]+/, "", line)
+			q = substr(line, 1, 1)
+			if (q == "\047" || q == "\"") {
+				rest = substr(line, 2)
+				idx = index(rest, q)
+				if (idx > 0) {
+					t = substr(rest, 1, idx - 1)
+					if (index(t, "Snapshot " n ":") == 1) {
+						print t
+						exit
+					}
+				}
+			}
+		}' "$GRUBCFG" 2>/dev/null)
+	[ -n "$title" ] || return 1
+	printf '%s%s\n' "${prefix:+$prefix>}" "$title"
+}
+
+choose_fallback() {
+	if grubcfg_has_id "$RECOVERY_ID"; then
+		printf '%s\n' "$RECOVERY_ID"
+		return 0
+	fi
+	n=$(newest_good_snapshot) || return 1
+	grubcfg_snapshot_entry "$n"
+}
+
+write_notice() {
+	msg=$1
+	mkdir -p /run/celestial-bootguard 2>/dev/null || true
+	printf '%s\n' "$msg" >/run/celestial-bootguard/fallback-notice 2>/dev/null ||
+		true
+	if [ -w /dev/console ]; then
+		printf '\n*** %s ***\n\n' "$msg" >/dev/console 2>/dev/null || true
+	fi
+}
+
+# ---------------------------------------------------------------- commands
+
+cmd_record() {
+	ROOT_SUBVOL=$(root_subvol)
+	ROOT_SNAP=$(snapshot_number_of_root "$ROOT_SUBVOL")
+	cur_boot_id=$(boot_id)
+
+	if is_live || is_recovery; then
+		exit 0
+	fi
+	if [ "$ROOT_SUBVOL" != "@" ] && [ -z "$ROOT_SNAP" ]; then
+		log "root is '${ROOT_SUBVOL:-unknown}', not @ or a snapshot; skipping"
+		exit 0
+	fi
+
+	load_state
+	# The service can be started again by hand in the same boot; only the
+	# first call records the attempt.
+	if [ "$S_BOOT_ID" = "$cur_boot_id" ]; then
+		exit 0
+	fi
+	was_armed=$S_ARMED
+	clear_next_entry
+	S_ARMED=0
+
+	if is_safe_mode; then
+		# Safe mode is a deliberate troubleshooting boot. It clears the
+		# one-shot entry and does not count as a failed boot.
+		S_ATTEMPTS=0
+		S_PENDING=0
+		S_PENDING_ROOT=
+		S_ARMED=0
+		S_BOOT_ID=$cur_boot_id
+		save_state || true
+		log "safe mode boot: boot counter reset, next_entry cleared"
+		exit 0
+	fi
+
+	# Finalize the previous boot that did not reach the success marker.
+	if [ "$S_PENDING" = 1 ]; then
+		case $S_PENDING_ROOT in
+		snapshot:*)
+			prev=${S_PENDING_ROOT#snapshot:}
+			if ! in_list "$prev" "$S_BAD"; then
+				S_BAD=$(list_add "$prev" "$S_BAD")
+				log "snapshot $prev did not reach the desktop; marked bad"
+			fi
+			;;
+		esac
+	fi
+
+	if [ -n "$ROOT_SNAP" ]; then
+		# A snapshot boot is read-only and never rewrites @. Mark it pending
+		# so a snapshot that fails to reach the desktop is marked bad on the
+		# next boot, and clear the one-shot entry so the next boot returns
+		# to the normal @ entry.
+		S_PENDING=1
+		S_PENDING_ROOT="snapshot:$ROOT_SNAP"
+		S_ARMED=0
+		S_BOOT_ID=$cur_boot_id
+		save_state || true
+		notice="Celestial booted the read-only snapshot $ROOT_SNAP. @ was NOT modified. To make this snapshot the root, run: sudo celestial-snapshot-rollback $ROOT_SNAP"
+		log "$notice"
+		write_notice "$notice"
+		exit 0
+	fi
+
+	# Normal @ boot.
+	S_ATTEMPTS=$((S_ATTEMPTS + 1))
+	if [ "$was_armed" = 1 ] && [ "$S_ATTEMPTS" -gt "$MAX_FAILED" ]; then
+		# Back on @ after a fallback entry ran without this service (for
+		# example the installed recovery environment). Give @ a fresh start
+		# instead of bouncing straight back to the fallback.
+		log "returned to @ after a fallback boot; resetting the failure counter"
+		S_ATTEMPTS=0
+		S_ARMED=0
+	fi
+
+	if [ "$S_ATTEMPTS" -gt "$MAX_FAILED" ]; then
+		# A boot failed before this service could arm the fallback (for
+		# example a boot that did not reach user space). Arm it now and
+		# reboot immediately.
+		target=$(choose_fallback 2>/dev/null || true)
+		if [ -n "$target" ] && grubenv_set_next "$target"; then
+			S_ATTEMPTS=0
+			S_PENDING=0
+			S_PENDING_ROOT=
+			S_ARMED=1
+			S_BOOT_ID=$cur_boot_id
+			save_state || true
+			log "two failed boots: rebooting into $target"
+			sync
+			systemctl reboot --no-block 2>/dev/null || reboot -f 2>/dev/null || true
+			exit 0
+		fi
+		log "two failed boots but no fallback target; continuing normal boot"
+		S_ATTEMPTS=0
+	fi
+
+	if [ "$S_ATTEMPTS" -ge "$MAX_FAILED" ]; then
+		# This is the second boot since the last good boot. Arm the fallback
+		# now: if this boot reaches the desktop, mark-good clears it; if it
+		# fails, the next boot goes straight to the fallback entry.
+		target=$(choose_fallback 2>/dev/null || true)
+		if [ -n "$target" ] && grubenv_set_next "$target"; then
+			S_ARMED=1
+			log "attempt $S_ATTEMPTS: armed $target for the next boot if this boot does not reach the desktop"
+		else
+			log "attempt $S_ATTEMPTS: no fallback entry available"
+		fi
+	fi
+
+	S_PENDING=1
+	S_PENDING_ROOT="@"
+	S_BOOT_ID=$cur_boot_id
+	save_state || log "cannot write $STATE"
+	log "boot recorded on @: attempt=$S_ATTEMPTS last_good_snapshot=${S_LAST_GOOD:-none}"
+}
+
+has_live_session() {
+	# Plasma on the desktop is the clearest signal.
+	pgrep -x plasmashell >/dev/null 2>&1 && return 0
+	command -v loginctl >/dev/null 2>&1 || return 1
+	for sid in $(loginctl list-sessions --no-legend --no-pager 2>/dev/null |
+		awk '{ print $1 }'); do
+		user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null || true)
+		case $user in sddm | gdm | lightdm | '') continue ;; esac
+		state=$(loginctl show-session "$sid" -p State --value 2>/dev/null || true)
+		type=$(loginctl show-session "$sid" -p Type --value 2>/dev/null || true)
+		[ "$state" = active ] || continue
+		case $type in x11 | wayland) return 0 ;; esac
+	done
+	return 1
+}
+
+cmd_wait_good() {
+	if is_live || is_recovery || is_safe_mode; then
+		exit 0
+	fi
+	while :; do
+		if has_live_session; then
+			cmd_mark_good
+			exit 0
+		fi
+		sleep 2
+	done
+}
+
+cmd_mark_good() {
+	ROOT_SUBVOL=$(root_subvol)
+	ROOT_SNAP=$(snapshot_number_of_root "$ROOT_SUBVOL")
+	cur_boot_id=$(boot_id)
+	if is_live || is_recovery; then
+		exit 0
+	fi
+	if [ "$ROOT_SUBVOL" != "@" ] && [ -z "$ROOT_SNAP" ]; then
+		exit 0
+	fi
+	load_state
+
+	if [ -n "$ROOT_SNAP" ]; then
+		S_GOOD=$(list_add "$ROOT_SNAP" "$S_GOOD")
+		S_LAST_GOOD=$ROOT_SNAP
+		S_ATTEMPTS=0
+		S_PENDING=0
+		S_PENDING_ROOT=
+		S_ARMED=0
+		S_BOOT_ID=$cur_boot_id
+		clear_next_entry
+		save_state || log "cannot write $STATE"
+		log "snapshot $ROOT_SNAP boot marked good"
+		exit 0
+	fi
+
+	# On a good normal boot, record the newest valid snapshot that is not
+	# known bad as the last-good fallback marker.
+	newest=
+	for n in $(snapshot_numbers_desc); do
+		if snapshot_valid "$n" && ! in_list "$n" "$S_BAD"; then
+			newest=$n
+			break
+		fi
+	done
+	if [ -n "$newest" ]; then
+		S_LAST_GOOD=$newest
+		S_GOOD=$(list_add "$newest" "$S_GOOD")
+	fi
+	S_ATTEMPTS=0
+	S_PENDING=0
+	S_PENDING_ROOT=
+	S_BOOT_ID=$cur_boot_id
+	if [ "$S_ARMED" = 1 ]; then
+		grubenv_unset_next || true
+	fi
+	S_ARMED=0
+	save_state || log "cannot write $STATE"
+	log "boot marked good: last_good_snapshot=${S_LAST_GOOD:-none}"
+}
+
+cmd_mark_bad() {
+	n=${1:-}
+	case $n in '' | *[!0-9]*) die "usage: $0 mark-bad SNAPSHOT_NUMBER" ;; esac
+	[ "$(id -u)" = 0 ] || die "mark-bad needs root"
+	load_state
+	S_BAD=$(list_add "$n" "$S_BAD")
+	save_state || die "cannot write $STATE"
+	log "snapshot $n marked bad"
+}
+
+cmd_status() {
+	ROOT_SUBVOL=$(root_subvol)
+	ROOT_SNAP=$(snapshot_number_of_root "$ROOT_SUBVOL")
+	load_state
+	printf 'root=%s\n' "${ROOT_SUBVOL:-unknown}"
+	printf 'snapshot=%s\n' "${ROOT_SNAP:-none}"
+	printf 'attempts=%s\n' "$S_ATTEMPTS"
+	printf 'pending=%s\n' "$S_PENDING"
+	printf 'pending_root=%s\n' "${S_PENDING_ROOT:-none}"
+	printf 'last_good_snapshot=%s\n' "${S_LAST_GOOD:-none}"
+	printf 'good_snapshots=%s\n' "${S_GOOD:-none}"
+	printf 'bad_snapshots=%s\n' "${S_BAD:-none}"
+	printf 'armed_fallback=%s\n' "$S_ARMED"
+	printf 'next_entry=%s\n' "$(grubenv_get_next || true)"
+	printf 'newest_good_snapshot=%s\n' "$(newest_good_snapshot || echo none)"
+	printf 'fallback_entry=%s\n' "$(choose_fallback 2>/dev/null || echo none)"
+	printf 'state_file=%s\n' "$STATE"
+}
+
+case ${1:-} in
+record) cmd_record ;;
+wait-good) cmd_wait_good ;;
+mark-good) cmd_mark_good ;;
+mark-bad)
+	shift
+	cmd_mark_bad "$@"
+	;;
+status) cmd_status ;;
+*)
+	cat >&2 <<EOF
+usage: $PROG record|wait-good|mark-good|mark-bad N|status
+EOF
+	exit 2
+	;;
+esac

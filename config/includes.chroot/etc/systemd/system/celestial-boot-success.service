@@ -1,0 +1,17 @@
+[Unit]
+Description=Celestial boot guard: mark the boot good when Plasma starts
+Documentation=file:///usr/local/sbin/celestial-bootguard
+After=graphical.target display-manager.service
+ConditionKernelCommandLine=!boot=live
+ConditionKernelCommandLine=!celestial.recovery=1
+ConditionKernelCommandLine=!celestial.safe=1
+
+[Service]
+# Type=simple: the helper waits for Plasma or a live graphical session, then
+# updates the boot-guard state and exits. It must not hold up graphical.target.
+Type=simple
+ExecStart=/usr/local/sbin/celestial-bootguard wait-good
+Restart=no
+
+[Install]
+WantedBy=graphical.target

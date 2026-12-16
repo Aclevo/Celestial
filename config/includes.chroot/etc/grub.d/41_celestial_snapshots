@@ -33,7 +33,7 @@ for dir in /.snapshots/[0-9]*; do
 	[ -n "$desc" ] || desc="snapshot $n"
 	date=$(sed -n 's:.*<date>\(.*\)</date>.*:\1:p' "$dir/info.xml" | head -1)
 	{
-		echo "menuentry 'Snapshot $n: $desc $date' --class celestial --class gnu-linux --class os {"
+		echo "menuentry 'Snapshot $n: $desc $date' --id celestial-snapshot-$n --class celestial --class gnu-linux --class os {"
 		echo "  insmod btrfs"
 		echo "  insmod part_gpt"
 		echo "  insmod part_msdos"
@@ -46,6 +46,6 @@ for dir in /.snapshots/[0-9]*; do
 done
 
 [ "$entries" -gt 0 ] || exit 0
-echo "submenu 'Celestial snapshots (read-only)' {"
+echo "submenu 'Celestial snapshots (read-only)' --id celestial-snapshots {"
 cat "$body"
 echo "}"

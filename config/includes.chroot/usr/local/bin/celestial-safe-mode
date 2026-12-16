@@ -1,0 +1,43 @@
+#!/bin/sh
+# Request one boot in Celestial safe mode.
+#
+# usage: celestial-safe-mode
+#
+# Sets next_entry=celestial-safe-mode in the GRUB environment, so the next boot
+# uses the labelled "Celestial (safe mode)" entry once and the boot after it
+# returns to the normal entry. Other menus can call this command.
+set -eu
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+GRUBENV=/boot/grub/grubenv
+GRUBCFG=/boot/grub/grub.cfg
+
+say() { printf 'celestial-safe-mode: %s\n' "$*"; }
+die() {
+	printf 'celestial-safe-mode: %s\n' "$*" >&2
+	exit 1
+}
+
+if [ "$(id -u)" != 0 ]; then
+	if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] &&
+		command -v pkexec >/dev/null 2>&1; then
+		exec pkexec "$0" "$@"
+	fi
+	die "run as root"
+fi
+
+[ -f "$GRUBCFG" ] || die "no GRUB menu at $GRUBCFG"
+grep -Eq "^[[:space:]]*menuentry.*--id([= ]+)[\"']?celestial-safe-mode[\"']?([[:space:]]|$)" \
+	"$GRUBCFG" ||
+	die "the GRUB menu has no 'Celestial (safe mode)' entry; run update-grub"
+
+command -v grub-editenv >/dev/null 2>&1 ||
+	die "grub-editenv is not installed"
+[ -f "$GRUBENV" ] ||
+	grub-editenv "$GRUBENV" create >/dev/null 2>&1 || true
+grub-editenv "$GRUBENV" set next_entry=celestial-safe-mode ||
+	die "cannot write $GRUBENV"
+
+say "the next boot uses Celestial (safe mode); the boot after returns to normal"
