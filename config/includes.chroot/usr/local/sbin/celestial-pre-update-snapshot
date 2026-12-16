@@ -1,0 +1,158 @@
+#!/bin/sh
+# Take an automatic Btrfs snapshot before package updates (Celestial).
+#
+# Called from apt's DPkg::Pre-Invoke by
+# /etc/apt/apt.conf.d/80celestial-pre-update-snapshot, so it runs before dpkg
+# changes packages for apt install/upgrade/full-upgrade/dist-upgrade/remove and
+# for unattended-upgrades. It uses the installed snapper configuration and the
+# existing snapshot layout (/.snapshots/N/snapshot + info.xml), so
+# "snapper list", Celestial Recovery and celestial-snapshot-rollback see the
+# snapshot like any other.
+#
+# It never makes apt fail: every problem is logged and the script exits 0.
+# When / is not btrfs or snapper is not configured it does nothing quietly.
+# See doc/pre-update-snapshot/README.md and
+# /etc/celestial/pre-update-snapshot.conf.
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+CONF=/etc/celestial/pre-update-snapshot.conf
+SNAPSHOT_PREFIX=pre-update
+MIN_INTERVAL=3600
+KEEP_SNAPSHOTS=5
+SNAPSHOT_DIR=/.snapshots
+LOG_FILE=/var/log/celestial/pre-update-snapshot.log
+
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+# Keep the configuration usable with bad or empty values: a broken config must
+# not break apt or remove every snapshot.
+case $MIN_INTERVAL in '' | *[!0-9]*) MIN_INTERVAL=3600 ;; esac
+case $KEEP_SNAPSHOTS in '' | *[!0-9]*) KEEP_SNAPSHOTS=5 ;; esac
+[ "$KEEP_SNAPSHOTS" -ge 1 ] 2>/dev/null || KEEP_SNAPSHOTS=1
+[ -n "$SNAPSHOT_PREFIX" ] || SNAPSHOT_PREFIX=pre-update
+[ -n "$SNAPSHOT_DIR" ] || SNAPSHOT_DIR=/.snapshots
+[ -n "$LOG_FILE" ] || LOG_FILE=/var/log/celestial/pre-update-snapshot.log
+
+log() {
+	_dir=${LOG_FILE%/*}
+	[ "$_dir" = "$LOG_FILE" ] || mkdir -p "$_dir" 2>/dev/null || true
+	printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
+		>>"$LOG_FILE" 2>/dev/null || true
+}
+
+warn() {
+	log "WARNING: $*"
+	printf 'celestial-pre-update-snapshot: WARNING: %s\n' "$*" >&2
+}
+
+# The live medium has no installed btrfs root to snapshot.
+[ -d /run/live ] && exit 0
+[ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = btrfs ] || exit 0
+command -v btrfs >/dev/null 2>&1 || exit 0
+command -v snapper >/dev/null 2>&1 || exit 0
+[ -f /etc/snapper/configs/root ] || exit 0
+[ -d "$SNAPSHOT_DIR" ] || exit 0
+btrfs subvolume show "$SNAPSHOT_DIR" >/dev/null 2>&1 || exit 0
+
+field() { # field TAG FILE - text of the first <TAG>...</TAG>
+	sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" "$2" 2>/dev/null | head -1
+}
+
+# Automatic snapshots are the ones whose description starts with our prefix.
+# Manual snapshots, "after install" and anything marked last_good never match
+# and are never considered for retention.
+is_automatic() {
+	_desc=$1
+	case $_desc in
+	"$SNAPSHOT_PREFIX"-*) ;;
+	*) return 1 ;;
+	esac
+	case $_desc in
+	*last_good* | *"after install"*) return 1 ;;
+	esac
+	return 0
+}
+
+now=$(date +%s)
+recent=
+recent_desc=
+for d in "$SNAPSHOT_DIR"/[0-9]*; do
+	[ -d "$d" ] || continue
+	[ -f "$d/info.xml" ] || continue
+	[ -d "$d/snapshot" ] || continue
+	desc=$(field description "$d/info.xml")
+	is_automatic "$desc" || continue
+	when=$(field date "$d/info.xml")
+	[ -n "$when" ] || continue
+	# snapper writes info.xml dates in UTC, while the install-end script
+	# wrote local time. Accept either interpretation for a recent snapshot.
+	epoch_utc=$(date -u -d "$when" +%s 2>/dev/null || true)
+	epoch_local=$(date -d "$when" +%s 2>/dev/null || true)
+	for epoch in "$epoch_utc" "$epoch_local"; do
+		case $epoch in '' | *[!0-9]*) continue ;; esac
+		age=$((now - epoch))
+		if [ "$age" -ge 0 ] && [ "$age" -lt "$MIN_INTERVAL" ]; then
+			recent=${d##*/}
+			recent_desc=$desc
+		elif [ "$age" -lt 0 ] && [ "$age" -gt "-$MIN_INTERVAL" ]; then
+			recent=${d##*/}
+			recent_desc=$desc
+		fi
+	done
+done
+
+if [ -n "$recent" ]; then
+	log "skip: snapshot $recent ($recent_desc) is newer than ${MIN_INTERVAL}s"
+	exit 0
+fi
+
+stamp=$(date +%Y%m%d-%H%M%S)
+name="${SNAPSHOT_PREFIX}-${stamp}"
+out=$(snapper -c root create -d "$name" -c number -p 2>&1)
+rc=$?
+if [ "$rc" -ne 0 ]; then
+	warn "snapshot failed (snapper rc=$rc): $(printf '%s' "$out" | tr '\n' ' ')"
+	exit 0
+fi
+num=$(printf '%s\n' "$out" | awk '/^[0-9]+$/ { n=$0 } END { print n }')
+if [ -z "$num" ]; then
+	warn "snapshot failed: snapper printed no snapshot number: $(printf '%s' "$out" | tr '\n' ' ')"
+	exit 0
+fi
+if [ ! -d "$SNAPSHOT_DIR/$num/snapshot" ] ||
+	[ ! -d "$SNAPSHOT_DIR/$num/snapshot/etc" ]; then
+	warn "snapshot $num was reported but $SNAPSHOT_DIR/$num/snapshot is incomplete"
+	exit 0
+fi
+log "snapshot $num taken: $name"
+
+# Retention: keep the newest KEEP_SNAPSHOTS automatic pre-update snapshots.
+# Only snapshots created by this helper are deleted; manual snapshots,
+# "after install", last_good and every other snapshot stay.
+count=0
+numbers=
+for d in "$SNAPSHOT_DIR"/[0-9]*; do
+	[ -d "$d" ] || continue
+	[ -f "$d/info.xml" ] || continue
+	desc=$(field description "$d/info.xml")
+	is_automatic "$desc" || continue
+	numbers="$numbers ${d##*/}"
+done
+for n in $(printf '%s\n' $numbers | sort -n -r); do
+	count=$((count + 1))
+	[ "$count" -le "$KEEP_SNAPSHOTS" ] && continue
+	desc=$(field description "$SNAPSHOT_DIR/$n/info.xml")
+	del=$(snapper -c root delete "$n" 2>&1)
+	if [ $? -eq 0 ]; then
+		log "retention: deleted old snapshot $n ($desc)"
+	else
+		warn "retention: cannot delete snapshot $n ($desc): $(printf '%s' "$del" | tr '\n' ' ')"
+	fi
+done
+
+# apt must always continue, even if a later line failed.
+exit 0

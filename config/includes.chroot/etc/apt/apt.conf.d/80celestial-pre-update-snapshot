@@ -1,0 +1,8 @@
+// Celestial: automatic Btrfs snapshot before package updates.
+// DPkg::Pre-Invoke runs before dpkg changes packages: apt install, upgrade,
+// full-upgrade, dist-upgrade, remove, and unattended-upgrades. A plain
+// "apt update" does not invoke dpkg and takes no snapshot. The helper skips
+// a second snapshot inside its minimum interval, never blocks apt (|| true),
+// and logs to /var/log/celestial/pre-update-snapshot.log.
+// See doc/pre-update-snapshot/README.md.
+DPkg::Pre-Invoke { "/usr/local/sbin/celestial-pre-update-snapshot || true"; };
