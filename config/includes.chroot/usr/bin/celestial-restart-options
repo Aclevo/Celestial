@@ -1,0 +1,346 @@
+#!/bin/sh
+# celestial-restart-options - Celestial "Restart options" menu.
+#
+# Five restart levels, from lightest to deepest:
+#   1. Restart Plasma        only the Plasma shell; running apps stay open
+#   2. Restart SDDM          login screen restarts, session logs out, services stay
+#   3. Restart userspace     systemctl soft-reboot; kernel and drivers stay loaded
+#   4. Restart kernel        kexec loads the installed kernel/initrd; firmware stays
+#   5. Full restart          normal reboot; everything restarts
+#
+# Plasma is a user action. The other four go through
+# /usr/libexec/celestial-restart-helper as root: directly when this command is
+# already root (SDDM greeter, recovery screen), otherwise through pkexec so the
+# desktop shows the standard polkit password prompt.
+#
+# Without arguments the command opens a kdialog menu. The command-line mode for
+# tests and for other screens is:
+#
+#   celestial-restart-options --list
+#   celestial-restart-options LEVEL [--yes] [--dry-run]
+#
+# LEVEL is plasma, sddm, userspace, kernel, full or recovery.
+# --yes skips the confirmation dialog (use it after your own confirmation).
+# --dry-run shows what would happen and changes nothing.
+#
+# Celestial Recovery is a boot menu entry added to the installed GRUB menu by
+# the recovery work. The entry below is a disabled hook: this menu does not
+# implement the recovery environment. A caller that adds the recovery screen
+# should call celestial-restart-options recovery (or helper action if added) after
+# its own confirmation.
+set -u
+
+# The launcher, SDDM and the recovery screen do not all start with the same
+# PATH; use the full system path for kdialog, pkexec, systemctl and the KDE
+# tools.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+PROG=${0##*/}
+HELPER=/usr/libexec/celestial-restart-helper
+YES=0
+DRY=0
+LEVEL=
+MODE=menu
+GUI_MODE=0
+
+say() { printf '%s: %s\n' "$PROG" "$*"; }
+die() {
+	printf '%s: %s\n' "$PROG" "$*" >&2
+	exit 1
+}
+
+usage() {
+	cat <<'EOF'
+celestial-restart-options - choose how much of Celestial to restart
+
+Usage: celestial-restart-options [LEVEL] [--yes] [--dry-run]
+       celestial-restart-options --list
+       celestial-restart-options --help
+
+With no arguments it opens the Restart options menu on the desktop.
+
+Levels, lightest to deepest:
+  plasma     Restart Plasma. Only the shell restarts; running apps stay open.
+  sddm       Restart SDDM (login screen). You log out; apps close; services stay.
+  userspace  Restart userspace (Soft Reboot Low). Kernel and drivers stay loaded.
+  kernel     Restart kernel (Soft Reboot High). kexec starts the installed
+             kernel; apps close; firmware stays loaded.
+  full       Full restart. Normal reboot; everything restarts.
+  recovery   Disabled hook for Celestial Recovery in the installed GRUB menu.
+
+Options:
+  --yes       do not show the confirmation dialog
+  --dry-run   show what would happen; change nothing
+  --list      print the menu entries as tab-separated lines and exit
+EOF
+}
+
+# Tab-separated: id, state, menu label, description.
+# Keep the words "apps stay open", "services stay", "kernel stays" and
+# "firmware stays" in the descriptions: they say what restarts and what stays.
+menu_entries() {
+	cat <<'EOF'
+plasma	enabled	Restart Plasma - apps stay open	Restart only the Plasma desktop shell. Running apps stay open; the panel and widgets reload.
+sddm	enabled	Restart SDDM - apps close, services stay	Restart the login screen. The current session logs out and apps close; other system services stay running.
+userspace	enabled	Restart userspace (Soft Reboot Low) - kernel stays	Restart systemd and all services and user space. The kernel and drivers stay loaded.
+kernel	enabled	Restart kernel (Soft Reboot High) - firmware stays	Start the installed kernel and initrd again with kexec. Apps and services close; firmware stays loaded.
+full	enabled	Full restart - everything restarts	Normal reboot. Apps, services, kernel and firmware all restart.
+# HOOK: Celestial Recovery is owned by the recovery work, which adds the entry
+# to the installed GRUB menu. It is a disabled placeholder here; do not
+# implement the recovery environment in this menu.
+recovery	disabled	Celestial Recovery - boot menu only (not available yet)	Celestial Recovery is a GRUB boot menu entry. Restart the computer and choose Celestial Recovery in the boot menu.
+EOF
+}
+
+have_gui() {
+	[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v kdialog >/dev/null 2>&1
+}
+
+report_error() {
+	if [ "$GUI_MODE" = 1 ] && have_gui; then
+		kdialog --title "Restart options" --error "$1" --ok-label "Close" >/dev/null 2>&1 || true
+	else
+		printf '%s: %s\n' "$PROG" "$1" >&2
+	fi
+}
+
+notify() {
+	if [ "$GUI_MODE" = 1 ] && have_gui; then
+		kdialog --title "Restart options" --msgbox "$1" --ok-label "Close" >/dev/null 2>&1 || true
+	else
+		say "$1"
+	fi
+}
+
+# confirm LEVEL MESSAGE
+confirm() {
+	[ "$YES" = 1 ] && return 0
+	[ "$DRY" = 1 ] && return 0
+	if [ "$GUI_MODE" = 1 ] && have_gui; then
+		kdialog --title "Restart options" --yesno "$2" \
+			--yes-label "Restart" --no-label "Cancel" >/dev/null 2>&1
+		return $?
+	fi
+	if [ -t 0 ]; then
+		printf '%s\n' "$2"
+		printf 'Continue? [y/N] '
+		read -r answer || answer=
+		case $answer in
+		y | Y | yes | YES) return 0 ;;
+		*) return 1 ;;
+		esac
+	fi
+	say "not confirmed; pass --yes to run '$1' without a prompt"
+	return 1
+}
+
+plasma_action() {
+	if [ "$DRY" = 1 ]; then
+		say "would restart the Plasma shell: systemctl --user restart plasma-plasmashell.service"
+		say "fallback if the user service is unavailable: kquitapp6 plasmashell; kstart plasmashell"
+		return 0
+	fi
+	uid=$(id -u)
+	if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$uid" ]; then
+		XDG_RUNTIME_DIR=/run/user/$uid
+		export XDG_RUNTIME_DIR
+	fi
+	if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "/run/user/$uid/bus" ]; then
+		DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus
+		export DBUS_SESSION_BUS_ADDRESS
+	fi
+	if ! pgrep -u "$uid" -x plasmashell >/dev/null 2>&1; then
+		report_error "Plasma is not running in your session; nothing was restarted."
+		return 1
+	fi
+
+	service=plasma-plasmashell.service
+	force_fallback=${CELESTIAL_RESTART_PLASMA_FORCE_FALLBACK:-0}
+	if [ "$force_fallback" != 1 ] && command -v systemctl >/dev/null 2>&1 &&
+		systemctl --user cat "$service" >/dev/null 2>&1; then
+		if systemctl --user restart "$service"; then
+			notify "Plasma shell restarted.
+
+Running apps stay open. The panel and widgets reload, and tray icons can take a few seconds to come back."
+			return 0
+		fi
+	fi
+
+	# Fallback: the user service is missing or refused to restart.
+	if command -v kquitapp6 >/dev/null 2>&1; then
+		kquitapp6 plasmashell >/dev/null 2>&1 || true
+	else
+		pkill -u "$uid" -x plasmashell >/dev/null 2>&1 || true
+	fi
+	i=0
+	while [ "$i" -lt 40 ] && pgrep -u "$uid" -x plasmashell >/dev/null 2>&1; do
+		sleep 0.25
+		i=$((i + 1))
+	done
+	if pgrep -u "$uid" -x plasmashell >/dev/null 2>&1; then
+		pkill -u "$uid" -x plasmashell >/dev/null 2>&1 || true
+		sleep 1
+	fi
+	if command -v kstart >/dev/null 2>&1; then
+		kstart plasmashell >/dev/null 2>&1 &
+	else
+		nohup plasmashell >/dev/null 2>&1 &
+	fi
+	sleep 2
+	if pgrep -u "$uid" -x plasmashell >/dev/null 2>&1; then
+		notify "Plasma shell restarted with kquitapp6 and kstart.
+
+Running apps stay open. The panel and widgets reload, and tray icons can take a few seconds to come back."
+		return 0
+	fi
+	report_error "The Plasma shell did not come back. Open a terminal and run 'kstart plasmashell' or log out and back in."
+	return 1
+}
+
+root_action() {
+	# root_action ACTION [ARG...]
+	act=$1
+	shift
+	if [ "$(id -u)" = 0 ]; then
+		"$HELPER" "$act" "$@"
+		return $?
+	fi
+	if [ "$DRY" = 1 ]; then
+		"$HELPER" "$act" --dry-run "$@"
+		return $?
+	fi
+	if ! command -v pkexec >/dev/null 2>&1; then
+		report_error "pkexec is missing; run this action from an administrator terminal."
+		return 1
+	fi
+	out=$(pkexec "$HELPER" "$act" "$@" 2>&1)
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		if [ -n "$out" ]; then
+			report_error "$out"
+		else
+			report_error "Administrator authentication was cancelled or the action failed."
+		fi
+		return "$rc"
+	fi
+	return 0
+}
+
+run_level() {
+	level=$1
+	case $level in
+	plasma)
+		plasma_action
+		;;
+	sddm)
+		confirm sddm "Restart the login screen (SDDM)?
+
+You will be logged out and open apps will close.
+Other system services keep running." || return 1
+		root_action sddm
+		;;
+	userspace)
+		confirm userspace "Restart userspace (Soft Reboot Low)?
+
+All services and apps restart and you will be logged out.
+The kernel, drivers and firmware stay loaded." || return 1
+		root_action userspace
+		;;
+	kernel)
+		confirm kernel "Restart the kernel (Soft Reboot High)?
+
+kexec starts the installed kernel and initrd again.
+Apps and services close; firmware stays loaded.
+
+If kexec cannot load the kernel, the error is shown and
+nothing is restarted." || return 1
+		root_action kernel
+		;;
+	full)
+		confirm full "Do a full restart?
+
+Everything restarts: apps, services, kernel and firmware." || return 1
+		root_action reboot
+		;;
+	recovery)
+		# HOOK: disabled until the recovery work wires the installed GRUB entry.
+		msg="Celestial Recovery is a boot menu entry in the installed GRUB menu.
+Restart the computer and choose Celestial Recovery in the boot menu.
+This menu entry is reserved for it and does not start recovery yet."
+		if [ "$GUI_MODE" = 1 ] && have_gui; then
+			notify "$msg"
+		else
+			printf '%s\n' "$msg"
+		fi
+		;;
+	*)
+		usage >&2
+		return 2
+		;;
+	esac
+}
+
+gui_menu() {
+	set -- --title "Restart options" --geometry 680x460 \
+		--menu "Choose what to restart, from lightest to deepest." \
+		--cancel-label "Cancel"
+	while IFS='	' read -r id state label detail; do
+		case $id in
+		'' | '#'*) continue ;;
+		esac
+		# The recovery entry stays visible as a disabled placeholder; the
+		# root actions and the lighter ones are the real choices.
+		set -- "$@" "$id" "$label"
+	done <<EOF
+$(menu_entries)
+EOF
+	choice=$(kdialog "$@" 2>/dev/null) || return 0
+	[ -n "$choice" ] || return 0
+	GUI_MODE=1
+	run_level "$choice"
+}
+
+if [ $# -eq 0 ]; then
+	MODE=menu
+fi
+while [ $# -gt 0 ]; do
+	case $1 in
+	--list | list)
+		MODE=list
+		;;
+	--yes | -y) YES=1 ;;
+	--dry-run) DRY=1 ;;
+	-h | --help | help)
+		MODE=help
+		;;
+	--*)
+		die "unknown option: $1 (see --help)"
+		;;
+	*)
+		[ -z "$LEVEL" ] || die "more than one level given: $LEVEL and $1"
+		LEVEL=$1
+		MODE=run
+		;;
+	esac
+	shift
+done
+
+case $MODE in
+menu) gui_menu ;;
+list)
+	while IFS='	' read -r id state label detail; do
+		case $id in
+		'' | '#'*) continue ;;
+		esac
+		printf '%s\t%s\t%s\t%s\n' "$id" "$state" "$label" "$detail"
+	done <<EOF
+$(menu_entries)
+EOF
+	;;
+help) usage ;;
+run)
+	[ -n "$LEVEL" ] || die "no level given (see --help)"
+	run_level "$LEVEL"
+	;;
+esac

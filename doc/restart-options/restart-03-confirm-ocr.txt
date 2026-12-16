@@ -1,0 +1,10 @@
+Restart options
+
+Restart userspace (Soft Reboot LOW)?|
+
+A services and apps restartand you wil be logged out.
+The kernel, drivers and firmware stay loaded.
+
+O Cancel
+
+

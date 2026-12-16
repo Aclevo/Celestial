@@ -20,6 +20,10 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$HERE/.." && pwd)
 LIST=$REPO_ROOT/config/package-lists/calamares.list.chroot
+# Lists the rootless tree must install on top of the reference ISO. The root
+# build reads every config/package-lists/*.list.chroot itself; this script is
+# what puts the non-Calamares lists into the rootless tree.
+EXTRA_LISTS="$REPO_ROOT/config/package-lists/restart-options.list.chroot"
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
 
 die() {
@@ -29,6 +33,11 @@ die() {
 
 list_packages() {
 	awk '!/^[[:space:]]*#/ && NF { print $1 }' "$LIST"
+	local extra
+	for extra in $EXTRA_LISTS; do
+		[ -f "$extra" ] || continue
+		awk '!/^[[:space:]]*#/ && NF { print $1 }' "$extra"
+	done
 }
 
 # The gate renders dpkg-query -W from var/lib/dpkg/status; write the same list.
@@ -111,7 +120,7 @@ install_tree() {
 		grep -q "^Package: $pkg\$" "$rootfs/var/lib/dpkg/status" ||
 			die "$pkg is not installed in the tree"
 	done
-	echo "I: installed: calamares $(awk '/^Package: calamares$/{f=1} f&&/^Version: /{print $2; exit}' "$rootfs/var/lib/dpkg/status"), btrfs-progs, snapper, squashfs-tools, grub-pc-bin, grub-efi-amd64-bin, efibootmgr"
+	echo "I: installed: calamares $(awk '/^Package: calamares$/{f=1} f&&/^Version: /{print $2; exit}' "$rootfs/var/lib/dpkg/status"), btrfs-progs, snapper, squashfs-tools, grub-pc-bin, grub-efi-amd64-bin, efibootmgr, and the restart-options packages"
 }
 
 prepare_binary() {

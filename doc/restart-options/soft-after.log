@@ -1,0 +1,9 @@
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh userspace-after ; echo __RC=$?__
+[   77.909652] EXT4-fs (sdb): mounted filesystem 9e7c759e-e8c0-40b9-8641-de240dc3511c ro with ordered data mode. Quota mode: none.
+SOFT_LOG_BEGIN
+celestial-restart-helper: systemctl soft-reboot
+SOFT_LOG_END
+SOFT_BEFORE boot=6eecd447-7526-4161-9c75-6e424235bb03 uptime=46 kernel=6.12.118+deb13-amd64
+SOFT_AFTER boot=6eecd447-7526-4161-9c75-6e424235bb03 uptime=75 kernel=6.12.118+deb13-amd64
+SOFT_SDDM=active SOFT_PLASMA=2963
+SOFT_BOOTS=9

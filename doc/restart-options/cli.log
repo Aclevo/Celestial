@@ -1,0 +1,39 @@
+
+(live)celestial@celestial-standardpc:~ $ 
+(live)celestial@celestial-standardpc:~ $ echo celestial | sudo -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh cli ; echo __RC=$?__
+[?2004lLIST_BEGIN
+plasma	enabled	Restart Plasma - apps stay open	Restart only the Plasma desktop shell. Running apps stay open; the panel and widgets reload.
+sddm	enabled	Restart SDDM - apps close, services stay	Restart the login screen. The current session logs out and apps close; other system services stay running.
+userspace	enabled	Restart userspace (Soft Reboot Low) - kernel stays	Restart systemd and all services and user space. The kernel and drivers stay loaded.
+kernel	enabled	Restart kernel (Soft Reboot High) - firmware stays	Start the installed kernel and initrd again with kexec. Apps and services close; firmware stays loaded.
+full	enabled	Full restart - everything restarts	Normal reboot. Apps, services, kernel and firmware all restart.
+recovery	disabled	Celestial Recovery - boot menu only (not available yet)	Celestial Recovery is a GRUB boot menu entry. Restart the computer and choose Celestial Recovery in the boot menu.
+LIST_END
+DRY_PLASMA_BEGIN
+celestial-restart-options: would restart the Plasma shell: systemctl --user restart plasma-plasmashell.service
+celestial-restart-options: fallback if the user service is unavailable: kquitapp6 plasmashell; kstart plasmashell
+DRY_PLASMA_END
+DRY_SDDM_BEGIN
+celestial-restart-helper: would run: systemctl restart sddm
+DRY_SDDM_END
+DRY_USERSPACE_BEGIN
+celestial-restart-helper: would run: systemctl soft-reboot
+DRY_USERSPACE_END
+DRY_KERNEL_BEGIN
+celestial-restart-helper: would run: /usr/sbin/kexec -l /boot/vmlinuz-6.12.118+deb13-amd64 --initrd=/boot/initrd.img-6.12.118+deb13-amd64 --command-line="root=UUID=bbd1b966-c4a6-4fe5-acbc-20de896337b6 ro rootflags=subvol=@ rootflags=subvol=@ console=ttyS0,115200"
+celestial-restart-helper: would run: /usr/sbin/kexec -e
+DRY_KERNEL_END
+DRY_FULL_BEGIN
+celestial-restart-helper: would run: systemctl reboot
+DRY_FULL_END
+RECOVERY_BEGIN
+Celestial Recovery is a boot menu entry in the installed GRUB menu.
+Restart the computer and choose Celestial Recovery in the boot menu.
+This menu entry is reserved for it and does not start recovery yet.
+RECOVERY_END
+HELPER_NONROOT_BEGIN
+celestial-restart-helper: must run as root (start it from 'Restart options' or through pkexec)
+HELPER_NONROOT_RC=1
+HELPER_NONROOT_END
+__RC=0__
+[?2004h(live)[01;32mcelestial@celestial-standardpc[00m:[01;34m~ [00m$ 

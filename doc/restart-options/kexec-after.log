@@ -1,0 +1,15 @@
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh kernel-after ; echo __RC=$?__
+[   33.526396] EXT4-fs (sdb): mounted filesystem 9e7c759e-e8c0-40b9-8641-de240dc3511c ro with ordered data mode. Quota mode: none.
+KEXEC_LOG_BEGIN
+celestial-restart-helper: kexec loaded /boot/vmlinuz-6.12.118+deb13-amd64 (kernel 6.12.118+deb13-amd64)
+celestial-restart-helper: jumping to the loaded kernel with kexec -e
+KEXEC_LOG_END
+KEXEC_BOOT_BEFORE=55d86ead-347d-48a4-9559-e0e438bb19b2
+KEXEC_UPTIME_BEFORE=61
+KEXEC_BOOT_AFTER=84e8fa11-edde-4ed1-8dab-4216f6324375
+KEXEC_UPTIME_AFTER=33
+KEXEC_KERNEL_AFTER=6.12.118+deb13-amd64
+KEXEC_CMD_AFTER=root=UUID=bbd1b966-c4a6-4fe5-acbc-20de896337b6 ro rootflags=subvol=@ rootflags=subvol=@ console=ttyS0,115200
+KEXEC_CMD_HAS_BOOT_IMAGE=0
+KEXEC_CMDLINE_MATCH=yes
+KEXEC_SDDM=active KEXEC_PLASMA=1549

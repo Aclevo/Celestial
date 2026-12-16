@@ -27,4 +27,5 @@ lb build noauto "${@}" 2>&1 | tee build.log
 ./scripts/check-image-hygiene.sh binary/live/filesystem.squashfs
 ./scripts/check-desktop-entries.sh binary/live/filesystem.squashfs
 ./scripts/check-fast-startup.sh binary/live/filesystem.squashfs
+./scripts/check-restart-options.sh binary/live/filesystem.squashfs
 chmod a+r live-image*.iso

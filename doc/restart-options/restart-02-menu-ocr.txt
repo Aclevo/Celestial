@@ -1,0 +1,16 @@
+Restart options
+
+Choose what to restart, rom lightest to deepest.
+
+Restart Plasma - apps stay Open
+Restart SDDM - apps dose, services stay
+
+Restart userspace (Soft Reboo LOW) - kenel stays
+Restartkernel (Soft Reboo High) -fimware stays
+Fullrestart- everyhing restarts
+
+Celestial Recovery -boot menu only (not available yet)
+
+|Senl |
+
+

@@ -316,7 +316,7 @@ console-setup
 locales
 user-setup
 libpam-systemd
-#Alt: kexec-tools
+# kexec-tools is active in restart-options.list.chroot (Restart kernel).
 #Alt: kthresher
 
 #Section: Firmwares

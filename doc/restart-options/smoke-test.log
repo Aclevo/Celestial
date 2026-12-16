@@ -1,0 +1,258 @@
+===== install / disk =====
+===== boot the installed system =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh prep ; echo __RC=$?__
+[   49.173056] EXT4-fs (sdb): mounted filesystem 9e7c759e-e8c0-40b9-8641-de240dc3511c ro with ordered data mode. Quota mode: none.
+PREP=ok PLASMASHELL=1706
+PASS  the installed desktop started
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-01-desktop.png
+===== command-line mode and polkit policy =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh cli ; echo __RC=$?__
+[?2004lLIST_BEGIN
+plasma	enabled	Restart Plasma - apps stay open	Restart only the Plasma desktop shell. Running apps stay open; the panel and widgets reload.
+sddm	enabled	Restart SDDM - apps close, services stay	Restart the login screen. The current session logs out and apps close; other system services stay running.
+userspace	enabled	Restart userspace (Soft Reboot Low) - kernel stays	Restart systemd and all services and user space. The kernel and drivers stay loaded.
+kernel	enabled	Restart kernel (Soft Reboot High) - firmware stays	Start the installed kernel and initrd again with kexec. Apps and services close; firmware stays loaded.
+full	enabled	Full restart - everything restarts	Normal reboot. Apps, services, kernel and firmware all restart.
+recovery	disabled	Celestial Recovery - boot menu only (not available yet)	Celestial Recovery is a GRUB boot menu entry. Restart the computer and choose Celestial Recovery in the boot menu.
+LIST_END
+DRY_PLASMA_BEGIN
+celestial-restart-options: would restart the Plasma shell: systemctl --user restart plasma-plasmashell.service
+celestial-restart-options: fallback if the user service is unavailable: kquitapp6 plasmashell; kstart plasmashell
+DRY_PLASMA_END
+DRY_SDDM_BEGIN
+celestial-restart-helper: would run: systemctl restart sddm
+DRY_SDDM_END
+DRY_USERSPACE_BEGIN
+celestial-restart-helper: would run: systemctl soft-reboot
+DRY_USERSPACE_END
+DRY_KERNEL_BEGIN
+celestial-restart-helper: would run: /usr/sbin/kexec -l /boot/vmlinuz-6.12.118+deb13-amd64 --initrd=/boot/initrd.img-6.12.118+deb13-amd64 --command-line="root=UUID=bbd1b966-c4a6-4fe5-acbc-20de896337b6 ro rootflags=subvol=@ rootflags=subvol=@ console=ttyS0,115200"
+celestial-restart-helper: would run: /usr/sbin/kexec -e
+DRY_KERNEL_END
+DRY_FULL_BEGIN
+celestial-restart-helper: would run: systemctl reboot
+DRY_FULL_END
+RECOVERY_BEGIN
+Celestial Recovery is a boot menu entry in the installed GRUB menu.
+Restart the computer and choose Celestial Recovery in the boot menu.
+This menu entry is reserved for it and does not start recovery yet.
+RECOVERY_END
+HELPER_NONROOT_BEGIN
+celestial-restart-helper: must run as root (start it from 'Restart options' or through pkexec)
+HELPER_NONROOT_RC=1
+HELPER_NONROOT_END
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh polkit ; echo __RC=$?__
+[?2004lsddm:   description:       Restart the login screen (SDDM)
+sddm:   message:           Authentication is required to restart the login screen. You will be logged out and open apps will close.
+sddm:   implicit any:      auth_admin
+sddm:   implicit inactive: auth_admin
+sddm:   implicit active:   auth_admin_keep
+soft-reboot:   description:       Restart userspace (Soft Reboot Low)
+soft-reboot:   message:           Authentication is required to restart user space. All services and apps restart; the kernel stays loaded.
+soft-reboot:   implicit any:      auth_admin
+soft-reboot:   implicit inactive: auth_admin
+soft-reboot:   implicit active:   auth_admin_keep
+kexec:   description:       Restart the kernel (Soft Reboot High)
+kexec:   message:           Authentication is required to restart the kernel with kexec. Apps and services close; firmware stays loaded.
+kexec:   implicit any:      auth_admin
+kexec:   implicit inactive: auth_admin
+kexec:   implicit active:   auth_admin_keep
+reboot:   description:       Full restart
+reboot:   message:           Authentication is required to restart the computer. Everything restarts, including the kernel and firmware.
+reboot:   implicit any:      auth_admin
+reboot:   implicit inactive: auth_admin
+reboot:   implicit active:   auth_admin_keep
+RULE=1
+PASS  the menu lists all five levels
+PASS  the menu lists SDDM
+PASS  the menu lists userspace soft reboot
+PASS  the menu lists kernel kexec
+PASS  the menu lists full restart
+PASS  Celestial Recovery is a disabled entry
+PASS  Plasma dry-run names the user service
+PASS  Plasma dry-run names the fallback
+PASS  SDDM dry-run runs systemctl restart sddm
+PASS  userspace dry-run runs systemctl soft-reboot
+PASS  kernel dry-run loads the installed kernel
+PASS  kernel dry-run jumps with kexec -e
+PASS  the kernel dry-run command line has no BOOT_IMAGE
+PASS  full restart dry-run runs systemctl reboot
+PASS  the recovery hook explains the boot menu entry
+PASS  the helper refuses non-root actions
+PASS  pkaction lists sddm with auth_admin_keep
+PASS  pkaction lists soft-reboot with auth_admin_keep
+PASS  pkaction lists kexec with auth_admin_keep
+PASS  pkaction lists reboot with auth_admin_keep
+PASS  the polkit rule asks for AUTH_ADMIN_KEEP
+PASS  the polkit policy requires admin authentication
+===== GUI menu =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh ui ; echo __RC=$?__
+[?2004lUI_PID=2556
+wait: 'Restart options|Restart Plasma' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-02-menu.png
+PASS  the Restart options dialog opens
+PASS  the dialog shows the Plasma choice
+PASS  the dialog shows the SDDM choice
+PASS  the dialog shows the userspace choice
+PASS  the dialog shows the kernel choice
+PASS  the dialog shows the full restart choice
+wait: 'Restart userspace|Soft Reboo|All services|Cance' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-03-confirm.png
+PASS  the userspace confirmation dialog opens
+PASS  the confirmation says what stays loaded
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh kill-ui ; echo __RC=$?__
+[?2004lUI_KILLED
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh cli ; echo __RC=$?__
+[?2004lLIST_BEGIN
+plasma	enabled	Restart Plasma - apps stay open	Restart only the Plasma desktop shell. Running apps stay open; the panel and widgets reload.
+sddm	enabled	Restart SDDM - apps close, services stay	Restart the login screen. The current session logs out and apps close; other system services stay running.
+userspace	enabled	Restart userspace (Soft Reboot Low) - kernel stays	Restart systemd and all services and user space. The kernel and drivers stay loaded.
+kernel	enabled	Restart kernel (Soft Reboot High) - firmware stays	Start the installed kernel and initrd again with kexec. Apps and services close; firmware stays loaded.
+full	enabled	Full restart - everything restarts	Normal reboot. Apps, services, kernel and firmware all restart.
+recovery	disabled	Celestial Recovery - boot menu only (not available yet)	Celestial Recovery is a GRUB boot menu entry. Restart the computer and choose Celestial Recovery in the boot menu.
+LIST_END
+DRY_PLASMA_BEGIN
+celestial-restart-options: would restart the Plasma shell: systemctl --user restart plasma-plasmashell.service
+celestial-restart-options: fallback if the user service is unavailable: kquitapp6 plasmashell; kstart plasmashell
+DRY_PLASMA_END
+DRY_SDDM_BEGIN
+celestial-restart-helper: would run: systemctl restart sddm
+DRY_SDDM_END
+DRY_USERSPACE_BEGIN
+celestial-restart-helper: would run: systemctl soft-reboot
+DRY_USERSPACE_END
+DRY_KERNEL_BEGIN
+celestial-restart-helper: would run: /usr/sbin/kexec -l /boot/vmlinuz-6.12.118+deb13-amd64 --initrd=/boot/initrd.img-6.12.118+deb13-amd64 --command-line="root=UUID=bbd1b966-c4a6-4fe5-acbc-20de896337b6 ro rootflags=subvol=@ rootflags=subvol=@ console=ttyS0,115200"
+celestial-restart-helper: would run: /usr/sbin/kexec -e
+DRY_KERNEL_END
+DRY_FULL_BEGIN
+celestial-restart-helper: would run: systemctl reboot
+DRY_FULL_END
+RECOVERY_BEGIN
+Celestial Recovery is a boot menu entry in the installed GRUB menu.
+Restart the computer and choose Celestial Recovery in the boot menu.
+This menu entry is reserved for it and does not start recovery yet.
+RECOVERY_END
+HELPER_NONROOT_BEGIN
+celestial-restart-helper: must run as root (start it from 'Restart options' or through pkexec)
+HELPER_NONROOT_RC=1
+HELPER_NONROOT_END
+PASS  cancelling the confirmation did not restart the machine
+===== polkit authentication prompt =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh auth-start ; echo __RC=$?__
+[?2004lAUTH_STARTED
+wait: 'Authentication|Authenticate|password|Password|Cancel|super user' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-03a-polkit.png
+PASS  the root action asks for polkit authentication on the desktop
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh auth-check ; echo __RC=$?__
+[?2004lAUTH_BOOT_BEFORE=264e6d58-5512-497a-872f-3282ed52dd77
+AUTH_BOOT_AFTER=264e6d58-5512-497a-872f-3282ed52dd77
+AUTH_LOG_BEGIN
+Error executing command as another user: Not authorized
+
+This incident has been reported.
+AUTH_LOG_END
+AUTH_CHECKED
+PASS  cancelling the polkit prompt changed nothing
+===== restart Plasma =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh plasma ; echo __RC=$?__
+[   48.744301] EXT4-fs (sdb): mounted filesystem 9e7c759e-e8c0-40b9-8641-de240dc3511c ro with ordered data mode. Quota mode: none.
+PLASMA_BEFORE=1733 APP_BEFORE=2019
+PLASMA_RC=0
+celestial-restart-options: Plasma shell restarted.
+
+Running apps stay open. The panel and widgets reload, and tray icons can take a few seconds to come back.
+PLASMA_FALLBACK_BEGIN
+PLASMA_FALLBACK_RC=0
+celestial-restart-options: Plasma shell restarted with kquitapp6 and kstart.
+
+Running apps stay open. The panel and widgets reload, and tray icons can take a few seconds to come back.
+PLASMA_FALLBACK_END
+PLASMA_AFTER=2159 APP_AFTER=2019
+PASS  Plasma restart changes the plasmashell PID
+PASS  Plasma restart keeps the running app open
+PASS  Plasma restart via the user service succeeds
+PASS  Plasma fallback via kquitapp6/kstart succeeds
+PASS  Plasma fallback reports its limits
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-04-plasma.png
+===== restart SDDM =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh sddm ; echo __RC=$?__
+[?2004lSDDM_BEFORE=895 APP_BEFORE=2019 JOURNAL_BEFORE=375 BOOT_BEFORE=076193fc-b743-4a5d-80dd-82d8943ce96c PLASMA_BEFORE=2159
+celestial-restart-helper: systemctl restart sddm
+SDDM_RC=0
+[   73.638911] audit: type=1400 audit(1797440075.409:137): apparmor="ALLOWED" operation="open" class="file" profile="Xorg" name="/dev/udmabuf" pid=2349 comm="Xorg" requested_mask="wr" denied_mask="wr" fsuid=0 ouid=0
+[   74.121407] audit: type=1400 audit(1797440075.889:138): apparmor="ALLOWED" operation="capable" class="cap" profile="Xorg" pid=2349 comm="Xorg" capability=2  capname="dac_read_search"
+SDDM_AFTER=2333 APP_AFTER=gone JOURNAL_AFTER=375 BOOT_AFTER=076193fc-b743-4a5d-80dd-82d8943ce96c
+SDDM_ACTIVE=active PLASMASHELL_AFTER=2558
+PASS  SDDM restart changes the sddm PID
+PASS  SDDM restart logs the session out and keeps services and the kernel
+PASS  SDDM is active after the restart
+PASS  the desktop comes back after SDDM restart
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-05-sddm.png
+===== restart userspace (soft reboot) =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh userspace-start ; echo __RC=$?__
+[   49.295208] EXT4-fs (sdb): mounted filesystem 9e7c759e-e8c0-40b9-8641-de240dc3511c ro with ordered data mode. Quota mode: none.
+SOFT_BEFORE boot=6eecd447-7526-4161-9c75-6e424235bb03 uptime=46 kernel=6.12.118+deb13-amd64
+SOFT_STARTED
+PASS  soft reboot ran systemctl soft-reboot
+PASS  soft reboot kept the kernel boot id
+PASS  soft reboot kept the kernel and its uptime
+PASS  the desktop comes back after soft reboot
+PASS  SDDM is active after soft reboot
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-06-soft-reboot.png
+===== restart kernel (kexec) =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh kernel-fail ; echo __RC=$?__
+[   49.659746] EXT4-fs (sda): mounted filesystem 9e7c759e-e8c0-40b9-8641-de240dc3511c ro with ordered data mode. Quota mode: none.
+KFAIL_BOOT_BEFORE=55d86ead-347d-48a4-9559-e0e438bb19b2
+celestial-restart-helper: kexec could not load the kernel; nothing was restarted
+Cannot determine the file type of /etc/hostname
+celestial-restart-helper: kexec -l failed for /etc/hostname (initrd /boot/initrd.img-6.12.118+deb13-amd64); the system keeps running
+KFAIL_RC=1
+KFAIL_BOOT_AFTER=55d86ead-347d-48a4-9559-e0e438bb19b2
+PASS  kexec refusal names the failed load
+PASS  kexec refusal says nothing restarted
+PASS  a failed kexec load leaves the machine running
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh kernel-start ; echo __RC=$?__
+[?2004lKEXEC_BOOT_BEFORE=55d86ead-347d-48a4-9559-e0e438bb19b2
+KEXEC_UPTIME_BEFORE=61
+KEXEC_KERNEL_BEFORE=6.12.118+deb13-amd64
+KEXEC_CMD_BEFORE=BOOT_IMAGE=/@/boot/vmlinuz-6.12.118+deb13-amd64 root=UUID=bbd1b966-c4a6-4fe5-acbc-20de896337b6 ro rootflags=subvol=@ rootflags=subvol=@ console=ttyS0,115200
+KEXEC_STARTED
+PASS  kexec loaded before jumping
+PASS  kexec jumped with kexec -e
+PASS  kexec booted a new kernel instance
+PASS  kexec command line has no BOOT_IMAGE
+PASS  kexec kept every other command-line token
+PASS  the desktop comes back after kexec
+PASS  SDDM is active after kexec
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-07-kexec.png
+===== full restart =====
+o -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh full-start ; echo __RC=$?__
+[   49.579295] EXT4-fs (sdb): mounted filesystem 9e7c759e-e8c0-40b9-8641-de240dc3511c ro with ordered data mode. Quota mode: none.
+FULL_BOOT_BEFORE=a922cd1a-323a-4b61-bf0b-f2f0b78d9c87
+FULL_UPTIME_BEFORE=46
+FULL_STARTED
+PASS  full restart ran systemctl reboot
+PASS  full restart booted a new kernel instance
+PASS  the desktop comes back after full restart
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/celestial-restart-verify/restart-08-full-restart.png
+
+restart-options-smoke: OK (all checks passed)

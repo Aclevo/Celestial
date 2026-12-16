@@ -1,0 +1,26 @@
+
+(live)celestial@celestial-standardpc:~ $ 
+(live)celestial@celestial-standardpc:~ $ echo celestial | sudo -S sh -c 'mkdir -p /mnt; for i in $(seq 1 20); do [ -e /dev/disk/by-label/celestial-pay ] && break; sleep 1; done; mountpoint -q /mnt || mount -o ro LABEL=celestial-pay /mnt' 2>/dev/null; sh /mnt/guest.sh polkit ; echo __RC=$?__
+[?2004lsddm:   description:       Restart the login screen (SDDM)
+sddm:   message:           Authentication is required to restart the login screen. You will be logged out and open apps will close.
+sddm:   implicit any:      auth_admin
+sddm:   implicit inactive: auth_admin
+sddm:   implicit active:   auth_admin_keep
+soft-reboot:   description:       Restart userspace (Soft Reboot Low)
+soft-reboot:   message:           Authentication is required to restart user space. All services and apps restart; the kernel stays loaded.
+soft-reboot:   implicit any:      auth_admin
+soft-reboot:   implicit inactive: auth_admin
+soft-reboot:   implicit active:   auth_admin_keep
+kexec:   description:       Restart the kernel (Soft Reboot High)
+kexec:   message:           Authentication is required to restart the kernel with kexec. Apps and services close; firmware stays loaded.
+kexec:   implicit any:      auth_admin
+kexec:   implicit inactive: auth_admin
+kexec:   implicit active:   auth_admin_keep
+reboot:   description:       Full restart
+reboot:   message:           Authentication is required to restart the computer. Everything restarts, including the kernel and firmware.
+reboot:   implicit any:      auth_admin
+reboot:   implicit inactive: auth_admin
+reboot:   implicit active:   auth_admin_keep
+RULE=1
+__RC=0__
+[?2004h(live)[01;32mcelestial@celestial-standardpc[00m:[01;34m~ [00m$ 

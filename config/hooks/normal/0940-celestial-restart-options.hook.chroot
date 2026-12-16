@@ -1,0 +1,45 @@
+#!/bin/bash
+# Celestial Restart options: assert that the helper, the dialog and the root
+# actions have every tool and file they need in the sealed rootfs.
+set -e
+
+echo "I: running $0"
+
+for tool in kdialog kexec kquitapp6 kstart systemctl pkexec; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		echo "E: $tool is missing from the image; Restart options cannot work" >&2
+		exit 1
+	fi
+done
+
+[ -f /usr/lib/systemd/user/plasma-plasmashell.service ] || {
+	echo "E: plasma-plasmashell.service is missing; Restart Plasma cannot restart the user service" >&2
+	exit 1
+}
+
+main=/usr/bin/celestial-restart-options
+helper=/usr/libexec/celestial-restart-helper
+for f in "$main" "$helper"; do
+	[ -x "$f" ] || {
+		echo "E: $f is not installed or not executable" >&2
+		exit 1
+	}
+	sh -n "$f" || {
+		echo "E: $f has a syntax error" >&2
+		exit 1
+	}
+done
+
+for f in \
+	/usr/share/applications/celestial-restart-options.desktop \
+	/usr/share/polkit-1/actions/org.celestial.restart-options.policy \
+	/etc/polkit-1/rules.d/50-celestial-restart-options.rules; do
+	[ -f "$f" ] || {
+		echo "E: $f is missing" >&2
+		exit 1
+	}
+	chmod 644 "$f"
+done
+chmod 755 "$main" "$helper"
+
+echo "I: Restart options installed; helper $helper, menu $main"
