@@ -36,7 +36,12 @@ for f in /etc/default/grub.d/*.cfg; do
 done
 extra=$(printf '%s %s' "${GRUB_CMDLINE_LINUX_DEFAULT:-}" "${GRUB_CMDLINE_LINUX:-}" |
 	sed -E 's/(^|[[:space:]])(quiet|splash|rootflags=[^[:space:]]*)//g; s/[[:space:]]+/ /g; s/^ //; s/ $//')
-args="root=UUID=$UUID ro ${extra:+$extra }rootflags=subvol=@ systemd.unit=multi-user.target systemd.mask=sddm.service nomodeset celestial.safe=1"
+# Also mask celestial-recovery.service: it is wanted by multi-user.target and
+# declares Conflicts=getty@tty1.service. systemd applies that conflict before
+# evaluating the unit's celestial.recovery=1 condition, so its start job drops
+# getty@tty1 on every multi-user boot. Masking it here lets getty@tty1 start
+# for the local console login on machines without a serial console.
+args="root=UUID=$UUID ro ${extra:+$extra }rootflags=subvol=@ systemd.unit=multi-user.target systemd.mask=sddm.service systemd.mask=celestial-recovery.service nomodeset celestial.safe=1"
 args=$(printf '%s' "$args" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
 
 echo "menuentry 'Celestial (safe mode)' --id celestial-safe-mode --class celestial --class gnu-linux --class os {"
