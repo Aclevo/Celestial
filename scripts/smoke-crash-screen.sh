@@ -10,10 +10,13 @@
 #   -m RAM_MB           guest RAM (default 2048; 128 MB reservation tier)
 #   -o OUTDIR           screenshots and logs (default doc/crash-screen-verification)
 #
-# --live and --uefi log in on the serial console, trigger
-# `echo c > /proc/sysrq-trigger`, wait for the crash kernel screen, take a
-# screenshot of the main and details views, and check that the machine reboots
-# by itself (QEMU runs with -no-reboot, so an exit is the reboot).
+# --live and --uefi log in on the serial console and check both crash screen
+# paths: first the documented Crash Screen Command (celestial-crash-screen
+# --fb --vt 2), then `echo c > /proc/sysrq-trigger`. Both must show the same
+# dark Celestial screen (same palette, wording, stop code KERNEL_PANIC, keys
+# and QR help link). The script photographs the main, details and options
+# views and checks that the machine reboots by itself (QEMU runs with
+# -no-reboot, so an exit is the reboot).
 #
 # --installed boots the disk, triggers the panic, checks the crash screen and
 # the automatic reboot, then logs in again and checks the log file under
@@ -166,6 +169,87 @@ stop_reader() {
 	READER_PID=
 }
 
+ocr_png() { # ocr_png PNG OUT
+	local png=$1 out=$2 lang
+	lang=$(tesseract --list-langs 2>/dev/null | awk 'NR>1{print $1}' |
+		grep -x eng || tesseract --list-langs 2>/dev/null |
+		awk 'NR>1{print $1}' | head -1)
+	[ -n "$lang" ] || lang=eng
+	convert "$png" -negate -resize 200% "$WORK/ocr-neg.png" \
+		2>/dev/null || cp "$png" "$WORK/ocr-neg.png"
+	OMP_THREAD_LIMIT=1 tesseract "$WORK/ocr-neg.png" - --psm 3 -l "$lang" \
+		>"$out" 2>/dev/null || true
+}
+
+ocr_has() { # ocr_has FILE TEXT
+	local norm needle
+	norm=$(tr -cd '[:alnum:]' < "$1" | tr '[:upper:]' '[:lower:]')
+	needle=$(printf '%s' "$2" | tr -cd '[:alnum:]' |
+		tr '[:upper:]' '[:lower:]')
+	printf '%s' "$norm" | grep -Fq -- "$needle"
+}
+
+check_dark_palette() { # check_dark_palette PREFIX PNG
+	local prefix=$1 png=$2
+	if python3 - "$png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert('RGB')
+assert im.size == (1280, 800), im.size
+assert im.getpixel((10, 10)) == (20, 24, 29), im.getpixel((10, 10))
+assert im.getpixel((640, 2)) == (64, 64, 217), im.getpixel((640, 2))
+assert im.getpixel((400, 400)) == (35, 42, 51), im.getpixel((400, 400))
+PY
+	then
+		pass "$prefix: dark Celestial palette"
+	else
+		fail "$prefix: wrong screen palette"
+	fi
+}
+
+check_crash_ui_ocr() { # check_crash_ui_ocr PREFIX PNG [EXPECTED_BUTTON]
+	local prefix=$1 png=$2 expected=${3:-} ocr="$WORK/ocr-$1.txt" needle
+	ocr_png "$png" "$ocr"
+	for needle in 'Celestial ran into a problem' \
+		'The kernel stopped with a panic' 'STOP CODE' 'KERNEL PANIC' \
+		'Scan for help' 'Show details' 'Restart options'; do
+		if ocr_has "$ocr" "$needle"; then
+			pass "$prefix: OCR sees '$needle'"
+		else
+			fail "$prefix: OCR does not see '$needle'"
+		fi
+	done
+	if [ -n "$expected" ]; then
+		if ocr_has "$ocr" "$expected"; then
+			pass "$prefix: OCR sees '$expected'"
+		else
+			fail "$prefix: OCR does not see '$expected'"
+		fi
+	fi
+}
+
+check_same_screen() { # check_same_screen USER_PNG KERNEL_PNG
+	if python3 - "$1" "$2" <<'PY'
+import sys
+from PIL import Image, ImageChops
+a = Image.open(sys.argv[1]).convert('RGB')
+b = Image.open(sys.argv[2]).convert('RGB')
+assert a.size == b.size == (1280, 800), (a.size, b.size)
+# Header, face, title, stop-code card, QR card and key buttons must match.
+box = (0, 0, 1280, 550)
+d = ImageChops.difference(a.crop(box), b.crop(box))
+px = list(d.getdata())
+changed = sum(1 for p in px if max(p) > 16)
+ratio = changed / len(px)
+assert ratio < 0.10, 'screens differ: %.1f%% of pixels' % (ratio * 100)
+PY
+	then
+		pass "live: Crash Screen Command and SysRq screens match"
+	else
+		fail "live: Crash Screen Command and SysRq screens differ"
+	fi
+}
+
 live_run() { # live_run NAME ISO_OR_EMPTY
 	local name=$1
 	local kernel="$WORK/boot/live/vmlinuz" initrd="$WORK/boot/live/initrd.img"
@@ -194,14 +278,12 @@ live_run() { # live_run NAME ISO_OR_EMPTY
 	say "live: booting ($([ "$UEFI" -eq 1 ] && echo UEFI || echo BIOS), ${MEM} MB)"
 	start_qemu "$name" "${args[@]}"
 
-	printf '%s\n' '(sleep 3; echo c | /usr/bin/sudo -n tee /proc/sysrq-trigger >/dev/null) & echo TRIGGERED' \
-		>"$WORK/trigger.cmd"
 	python3 "$HERE/serial-run.py" --sock "$SERIAL_SOCK" --user user --pass live \
 		--boot-timeout 300 --log "$WORK/pre-$name.log" \
 		--cmd "grep -o 'crashkernel=[^ ]*' /proc/cmdline" \
 		--cmd "cat /sys/kernel/kexec_crash_size; cat /sys/kernel/kexec_crash_loaded; systemctl is-active celestial-crash-preload.service" \
-		--cmd "ls /sys/firmware/efi >/dev/null 2>&1 && echo FIRMWARE=UEFI || echo FIRMWARE=BIOS" \
-		--cmd-file "$WORK/trigger.cmd" || fail "serial login or trigger failed"
+		--cmd "ls /sys/firmware/efi >/dev/null 2>&1 && echo FIRMWARE=UEFI || echo FIRMWARE=BIOS" ||
+		fail "serial login failed"
 	cp "$WORK/pre-$name.log" "$OUT/live-pre-$name.log" 2>/dev/null
 	if grep -q 'crashkernel=512M-3G:128M,3G-:128M' "$WORK/pre-$name.log" &&
 	   grep -q '134217728' "$WORK/pre-$name.log" &&
@@ -215,13 +297,56 @@ live_run() { # live_run NAME ISO_OR_EMPTY
 			pass "live: booted under UEFI" || fail "live: UEFI firmware not seen"
 	fi
 
+	# Path 1: the documented Crash Screen Command (userspace screen).
+	say "live: showing the Crash Screen Command (userspace screen)"
+	printf '%s\n' "(sleep 2; /usr/bin/sudo -n /usr/local/bin/celestial-crash-screen --fb --vt 2 --stop-code KERNEL_PANIC --reason 'sysrq triggered crash' --no-journal >/var/tmp/user-crash-screen.log 2>&1) & echo STARTED" \
+		>"$WORK/user-screen.cmd"
+	python3 "$HERE/serial-run.py" --sock "$SERIAL_SOCK" --user user --pass live \
+		--boot-timeout 300 --log "$WORK/user-screen-start.log" \
+		--cmd-file "$WORK/user-screen.cmd" ||
+		fail "live: Crash Screen Command failed to start"
+	sleep 4
+	qmp shot:crash-user-main-$name || fail "live: userspace main screenshot failed"
+	check_dark_palette "live userspace" "$OUT/crash-user-main-$name.png"
+	check_crash_ui_ocr "live userspace" "$OUT/crash-user-main-$name.png" 'Close screen'
+	qmp key:esc sleep:1 || true
+	python3 "$HERE/serial-run.py" --sock "$SERIAL_SOCK" --user user --pass live \
+		--boot-timeout 300 --log "$WORK/user-screen-stop.log" \
+		--cmd "pkill -f 'celestial-crash-screen --fb' || true; sleep 1" || true
+
+	# Path 2: the real kernel panic through SysRq.
+	printf '%s\n' '(sleep 3; echo c | /usr/bin/sudo -n tee /proc/sysrq-trigger >/dev/null) & echo TRIGGERED' \
+		>"$WORK/trigger.cmd"
+	python3 "$HERE/serial-run.py" --sock "$SERIAL_SOCK" --user user --pass live \
+		--boot-timeout 300 --log "$WORK/trigger-$name.log" \
+		--cmd-file "$WORK/trigger.cmd" || fail "live: sysrq trigger failed"
+
 	start_reader 45
 	wait_serial "$WORK/crash-serial.log" 'crash screen up' 120 ||
 		fail "live: crash screen did not come up"
 	sleep 1
 	qmp shot:crash-main-$name || fail "live: main screenshot failed"
+	check_dark_palette "live sysrq" "$OUT/crash-main-$name.png"
+	check_crash_ui_ocr "live sysrq" "$OUT/crash-main-$name.png"
+	check_same_screen "$OUT/crash-user-main-$name.png" "$OUT/crash-main-$name.png"
 	qmp key:spc sleep:1 shot:crash-details-$name || fail "live: details screenshot failed"
+	ocr_png "$OUT/crash-details-$name.png" "$WORK/ocr-details-$name.txt"
+	if ocr_has "$WORK/ocr-details-$name.txt" 'Crash details' &&
+	   ocr_has "$WORK/ocr-details-$name.txt" 'KERNEL PANIC'; then
+		pass "live: details view matches the dark crash screen"
+	else
+		fail "live: details view is wrong"
+	fi
 	qmp key:spc sleep:1 || true
+	qmp key:o sleep:1 shot:crash-options-$name || fail "live: options screenshot failed"
+	ocr_png "$OUT/crash-options-$name.png" "$WORK/ocr-options-$name.txt"
+	if ocr_has "$WORK/ocr-options-$name.txt" 'Restart options' &&
+	   ocr_has "$WORK/ocr-options-$name.txt" 'Full restart'; then
+		pass "live: options view matches the dark crash screen"
+	else
+		fail "live: options view is wrong"
+	fi
+	qmp key:esc sleep:1 || true
 	for _ in $(seq 1 120); do
 		kill -0 "$QEMU_PID" 2>/dev/null || break
 		sleep 1
@@ -236,8 +361,8 @@ live_run() { # live_run NAME ISO_OR_EMPTY
 	QEMU_PID=
 	stop_reader
 	cp "$WORK/crash-serial.log" "$OUT/crash-serial-$name.log" 2>/dev/null
-	grep -q 'stop code: CELESTIAL_SYSRQ_TRIGGERED_CRASH' "$WORK/crash-serial.log" &&
-		pass "live: stop code derived from the panic" ||
+	grep -q 'stop code: KERNEL_PANIC' "$WORK/crash-serial.log" &&
+		pass "live: stop code matches the Crash Screen Command" ||
 		fail "live: wrong or missing stop code"
 	grep -q 'celestial-crash: rebooting now' "$WORK/crash-serial.log" &&
 		pass "live: crash kernel called reboot" ||
@@ -278,14 +403,16 @@ installed_run() {
 		fail "installed: crash screen did not come up"
 	sleep 1
 	qmp shot:crash-main-installed || fail "installed: main screenshot failed"
+	check_dark_palette "installed sysrq" "$OUT/crash-main-installed.png"
+	check_crash_ui_ocr "installed sysrq" "$OUT/crash-main-installed.png"
 	qmp key:spc sleep:1 shot:crash-details-installed || fail "installed: details screenshot failed"
 	qmp key:spc sleep:1 || true
 	wait_serial "$WORK/crash-serial.log" 'celestial-crash: rebooting now' 60 ||
 		fail "installed: crash kernel did not reboot"
 	stop_reader
 	cp "$WORK/crash-serial.log" "$OUT/crash-serial-installed.log" 2>/dev/null
-	grep -q 'stop code: CELESTIAL_SYSRQ_TRIGGERED_CRASH' "$WORK/crash-serial.log" &&
-		pass "installed: stop code derived from the panic" ||
+	grep -q 'stop code: KERNEL_PANIC' "$WORK/crash-serial.log" &&
+		pass "installed: stop code matches the Crash Screen Command" ||
 		fail "installed: wrong or missing stop code"
 	grep -qE 'log saved to /var/log/celestial-crash/crash-[0-9]{8}-[0-9]{6}\.log' "$WORK/crash-serial.log" &&
 		pass "installed: log saved to /var/log/celestial-crash/" ||
@@ -304,7 +431,7 @@ installed_run() {
 	local log=$OUT/installed-post-reboot.log
 	grep -q '^Format: 1' "$log" &&
 		pass "installed: log has Format: 1" || fail "installed: log has no Format header"
-	grep -q '^Stop-Code: CELESTIAL_SYSRQ_TRIGGERED_CRASH' "$log" &&
+	grep -q '^Stop-Code: KERNEL_PANIC' "$log" &&
 		pass "installed: log stop code matches" || fail "installed: log stop code wrong"
 	grep -q '^Panic-Reason: sysrq triggered crash' "$log" &&
 		pass "installed: log panic reason matches" || fail "installed: log panic reason wrong"

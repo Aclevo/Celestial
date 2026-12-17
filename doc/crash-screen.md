@@ -1,11 +1,16 @@
 # Celestial crash screen
 
-When the Celestial kernel panics, the machine shows a full-screen Celestial
-crash screen instead of a text panic or a frozen screen. The screen shows a sad
-face, the Celestial logo, a stop code derived from the panic, a QR code with the
-crash details, a countdown with a progress bar, keys to show the panic log and
-the **Restart options** page, and a key to restart now. It saves the panic log
-on a best-effort basis and reboots by itself after about 30 seconds.
+When the Celestial kernel panics, the machine shows the same dark Celestial
+crash screen as the Crash Screen Command (`celestial-crash-screen`): the
+Celestial logo, the sad face, **Celestial ran into a problem**, the **STOP
+CODE** card with `KERNEL_PANIC`, the help-link QR code, the key buttons (D
+Show details, O Restart options, R Restart now, Esc Restart now), a countdown
+with a progress bar and the log status. The SysRq panic
+(`echo c > /proc/sysrq-trigger`) and every other kernel panic use this screen.
+It saves the panic log on a best-effort basis and reboots by itself after about
+30 seconds. The userspace Crash Screen Command and the kernel crash screen
+share the same palette (`#14181d` background, `#4040d9` blue accent, `#f2d44c`
+yellow), wording, stop-code vocabulary and restart-option rows.
 
 The mechanism is the kexec crash kernel path. No Debian kernel patch is used:
 the stock trixie kernel `6.12.118+deb13-amd64` carries the whole feature.
@@ -65,7 +70,7 @@ The script:
    using `kexec -p`:
    `rdinit=/init console=ttyS0,115200 quiet loglevel=3 nr_cpus=1 reset_devices
    irqpoll panic=10 celestial.crash=1 celestial.crash_timeout=30
-   celestial.hostname=<hostname>`.
+   celestial.hostname=<hostname> celestial.help_url=<HELP_URL>`.
 4. Asserts `/sys/kernel/kexec_crash_loaded` is `1`.
 
 The crash kernel is the stock trixie kernel. `panic=10` in the crash kernel
@@ -80,8 +85,8 @@ ISO does not carry a second initrd. It contains:
 
 | Path | Content |
 |---|---|
-| `/init` | The crash screen renderer, a C program (`config/crash-screen/crash-screen.c`). It is static UI code with embedded bitmap fonts and logo, linked only against libc and libqrencode. |
-| `/usr/lib/celestial/crash/logo.ppm` | Celestial logo in light ice blue and yellow, composited on the screen's blue. |
+| `/init` | The crash screen renderer, a C program (`config/crash-screen/crash-screen.c`). It is static UI code with embedded bitmap fonts (generated from Noto Sans and DejaVu Sans Mono, the same fonts as the userspace screen) and logo, linked only against libc and libqrencode. |
+| `/usr/lib/celestial/crash/logo.ppm` | 72x72 Celestial logo in light ice blue and yellow, composited on the dark card background (`#232a33`). |
 | `/usr/bin/makedumpfile` | Extracts the crashed kernel's dmesg from `/proc/vmcore` (`--dump-dmesg`) for the stop code and the log file. |
 | `/lib/x86_64-linux-gnu/*`, `/lib64/ld-linux-x86-64.so.2` | The shared libraries of `makedumpfile` and the renderer (including `libqrencode.so.4`). |
 | `/lib/modules/<kver>/...` + `/modules.base`, `/modules.drm` | A small module set from the stock kernel. `modules.base`: btrfs, ext4, the ATA/AHCI/PIIX/SD/virtio_blk/NVMe block drivers, evdev, USB HID/xHCI/EHCI/OHCI/UHCI for keyboards. `modules.drm`: bochs, virtio-gpu, cirrus. |
@@ -120,69 +125,84 @@ any resolution.
 
 ### Reboot
 
-After the countdown (30 s) or on **Enter**, `/init` calls `sync()` and
-`reboot(RB_AUTOBOOT)`. The crash kernel is not loaded as a normal boot target,
-so the firmware boots the machine normally. If reboot fails, it retries and
-then powers off. The **Restart options** page keeps the same countdown and
-still defaults to this normal restart; choosing **Power off** calls
-`sync()` and `reboot(RB_POWER_OFF)` (with the same reboot fallback if poweroff
-fails).
+After the countdown (30 s), **R**, **Enter** on **Full restart**, or **Esc** on
+the main screen (or **Q** on any screen), `/init` calls `sync()` and
+`reboot(RB_AUTOBOOT)`. The crash kernel
+is not loaded as a normal boot target, so the firmware boots the machine
+normally. If reboot fails, it retries and then powers off. The **Restart
+options** page keeps the same countdown and three rows as the userspace screen:
+**Restart userspace (Soft Reboot Low)**, **Restart kernel (Soft Reboot High)**
+and **Full restart**. The panic crash kernel runs from a small initrd with only
+`/init`, `makedumpfile`, its libraries and a few modules, inside the fixed
+128 MB crash reservation; it has no systemd, no helper and no `kexec-tools`.
+Row 3 (**Full restart**, or **Enter** on it) reboots. Rows 1 and 2 show a yellow
+message, `<title> is not available from the kernel crash screen.`, and change
+nothing. The kernel screen also accepts **P** to power off (`sync()` and
+`reboot(RB_POWER_OFF)`, with the same reboot fallback if poweroff fails); the
+footer shows `P: Power off`. The userspace screen does not need that key
+because its options call the restart helper; see `doc/md/restart-options.md`.
 
 ## Screen
 
-The main screen has a deep Celestial blue background (`#0a2a66`), the Celestial
-logo, a large `:(`, the message **"Celestial ran into a problem and needs to
-restart."**, the text "We're just collecting some error info, and then we'll
-restart for you.", a countdown with a progress bar, the stop code, and a QR
-code with the crash details.
+The main screen has the same dark design as the userspace Crash Screen Command:
+background `#14181d`, top accent bar `#4040d9`, the Celestial logo and **Crash
+screen**, the title **"Celestial ran into a problem"**, the message **"The
+kernel stopped with a panic."** for `KERNEL_PANIC`, the **STOP CODE** card with
+the yellow stop code and the panic reason, a **Scan for help** QR code, key
+buttons **D Show details**, **O Restart options**, **R Restart now** and **Esc
+Restart now**, and the note **"Saved locally. Nothing is uploaded."** The userspace
+Crash Screen Command keeps **Esc Close screen** because its Esc really closes
+the screen. The
+kernel screen adds a countdown with a progress bar (`Restarting in N seconds`)
+between the STOP CODE card and the buttons, and a log status line at the bottom
+left (`Log saved: ...` or `Log not saved: ...`). The header, cards, buttons,
+fonts, colors and text are the same as the userspace screen.
 
 Keys:
 
 | Key | Action |
 |---|---|
-| **Space** | Show the details screen (same screen: Space returns; Esc also returns) |
+| **D** / **Enter** / **F1** | Show the details screen from the main screen (**Space** is kept as an alias for older tests) |
 | **O** | Open the Restart options page (also from the details screen) |
-| **Up / Down** | On the Restart options page: move the highlight (keys 1 and 2 also select) |
-| **Enter** | Restart now from the main or details screen; on the options page run the selected choice |
-| **Esc** | On the Restart options page: go back to the main screen |
+| **R** | Restart now from the main, details or options screen |
+| **Esc** / **Q** | Kernel screen: **Esc** and **Q** restart now from the main screen (same as **R**); **Q** also restarts now from details and options. The userspace Crash Screen Command closes its screen with **Esc** or **Q**. |
+| **Up / Down** | On the details screen: scroll the panic log. On the Restart options page: move the highlight (keys 1, 2 and 3 also select) |
+| **PgUp / PgDn** | On the details screen: scroll one page |
+| **Enter** | On the details screen: go back to the main screen. On the Restart options page: run the selected row |
+| **Esc** | On the Restart options page: go back to the main screen. On the details screen: go back to the main screen |
 
-The details screen shows the stop code, panic reason, task, kernel, timestamp,
-hostname, log path and the tail of the crashed kernel's dmesg. It keeps the
-countdown running and shows the remaining seconds.
+The details screen shows the stop code, reason, unit, task, time, kernel,
+hostname, help URL and log path, then the tail of the crashed kernel's dmesg.
+It keeps the countdown running and shows the remaining seconds.
 
-The Restart options page lists plain-word choices and keeps the countdown
-running:
+The Restart options page lists the same three plain-word rows as the userspace
+screen and keeps the countdown running:
 
-- **Full restart (normal boot)** - the same action as Enter: normal reboot.
-- **Power off** - powers the machine off.
+- **Restart userspace (Soft Reboot Low)** - not available from the kernel crash screen (yellow message).
+- **Restart kernel (Soft Reboot High)** - not available from the kernel crash screen (yellow message).
+- **Full restart** - normal reboot, the same action as R.
 
-It does not list **Restart userspace (Soft Reboot Low)** or **Restart kernel
-(Soft Reboot High)**, and the page says why: those actions need the running
-Celestial system (systemd and `/usr/libexec/celestial-restart-helper`). The
-panic crash kernel runs from a small initrd with only `/init`, `makedumpfile`,
-its libraries and a few modules, inside the fixed 128 MB crash reservation; it
-has no systemd, no helper and no `kexec-tools`. The userspace crash screen
-(not the panic screen) has all three levels; see `doc/md/restart-options.md`.
+**P** powers the machine off from the options page (kernel screen only; shown
+in the footer). Rows 1 and 2 need the running Celestial system (systemd and
+`/usr/libexec/celestial-restart-helper`), which the panic crash initrd does not
+have.
 
-Serial input on `/dev/ttyS0` also accepts Space, O, 1, 2 and Enter (and Esc as
-byte 27), so the screen and its options page can be driven from the serial
+Serial input on `/dev/ttyS0` also accepts D, O, R, P, Q, 1, 2, Enter, Space and
+Esc (byte 27), so the screen and its options page can be driven from the serial
 console. Serial output gets a line per stage (`celestial-crash: stop code:
 ...`, `log saved to ...`, `crash screen up`, `restart options view`).
 
-The QR code encodes the crash details as text: stop code, kernel, task,
-timestamp and the saved log path (or `Log: not saved`).
+The **Scan for help** QR code encodes the help URL with the stop code:
+`<HELP_URL>?stop=KERNEL_PANIC` (the default `HELP_URL` is the Celestial issue
+tracker; set it in `/etc/celestial/crash-screen.conf`). The panic crash kernel
+receives it on its command line (`celestial.help_url=<HELP_URL>`).
 
-The stop code is derived from the panic reason, for example:
-
-| Panic reason | Stop code |
-|---|---|
-| `sysrq triggered crash` | `CELESTIAL_SYSRQ_TRIGGERED_CRASH` |
-| no panic line in the dmesg | `CELESTIAL_KERNEL_PANIC` |
-
-Rule: the reason is uppercased, runs of non-alphanumeric characters become one
-`_`, trailing `_` is removed, at most 36 characters are kept, and
-`CELESTIAL_` is prepended. The task name from the dmesg (`Comm:` / `task:`) is
-kept in the log metadata and on the details screen.
+The kernel panic stop code is always `KERNEL_PANIC`, the same code as the
+userspace screen's kernel-panic message. The panic reason (`sysrq triggered
+crash` for a SysRq crash, or the text after `Kernel panic - not syncing:`) stays
+in the details screen and in the log metadata (`Panic-Reason`). The task name
+from the dmesg (`Comm:` / `task:`) is kept in the log metadata and on the
+details screen.
 
 ## Panic log
 
@@ -223,7 +243,7 @@ dmesg from `makedumpfile --dump-dmesg /proc/vmcore`. Example:
 ```
 Format: 1
 Timestamp: 2026-12-16T06:45:12Z
-Stop-Code: CELESTIAL_SYSRQ_TRIGGERED_CRASH
+Stop-Code: KERNEL_PANIC
 Kernel: 6.12.118+deb13-amd64
 Task: bash
 Panic-Reason: sysrq triggered crash
@@ -266,11 +286,10 @@ Exact numbers from the test build are recorded in
 
 - Added Debian packages: `kexec-tools` and `makedumpfile` (plus their
   dependencies), in `config/package-lists/calamares.list.chroot`.
-- Added files in the image: the compiled renderer (188,648 bytes after the
-  Restart options page; 184,392 bytes before), the logo
-  (98,294 bytes), the setup script (7,891 bytes), the systemd unit, the sysctl
-  drop-in and the config file. The crash initrd is built at boot and not
-  stored in the image.
+- Added files in the image: the compiled renderer (384,528 bytes with the
+  unified dark screen and fonts), the generated logo (15,565 bytes), the setup
+  script (about 7.9 KB), the systemd unit, the sysctl drop-in and the config
+  file. The crash initrd is built at boot and not stored in the image.
 - Added packages: 12 packages (packages and versions are in
   `doc/crash-screen-verification/README.md`).
 - ISO size increase: **0 bytes**. The built ISO is 2,113,929,216 bytes, the
@@ -291,8 +310,11 @@ In short:
 - `doc/login-restart/README.md` records the Restart options rebuild and QEMU
   checks for this kernel crash screen and the userspace crash screen.
 - `scripts/smoke-crash-screen.sh --live ISO` boots the ISO live in QEMU, logs
-  in on serial, triggers `echo c > /proc/sysrq-trigger`, photographs the crash
-  screen and the details view, and checks that the machine reboots.
+  in on serial, shows the Crash Screen Command (`celestial-crash-screen --fb
+  --vt 2 ...`) and photographs it, closes it, then triggers `echo c >
+  /proc/sysrq-trigger`, photographs the main, details and options views, checks
+  that both screens use the same dark palette and wording and match each other,
+  and checks that the machine reboots.
 - `scripts/smoke-crash-screen.sh --installed DISK` boots an already installed
   Celestial disk, triggers the panic, checks the crash screen, the log file
   under `/var/log/celestial-crash/` after the automatic reboot, and the reboot
@@ -313,10 +335,11 @@ In short:
   firmware is loaded in the crash kernel.
 - **Keyboard**: PS/2 (`atkbd`/`i8042`) is built in; USB keyboards rely on the
   USB HID/xHCI/EHCI/OHCI modules in the crash initrd and work after those
-  load. The serial console accepts Space and Enter as a fallback.
+  load. The serial console accepts D, O, R, P, Q, 1, 2, Enter, Space and Esc as
+  a fallback.
 - **`makedumpfile`**: if `/proc/vmcore` is missing or `--dump-dmesg` fails, the
-  log is still written (empty dmesg) and the stop code falls back to
-  `CELESTIAL_KERNEL_PANIC`.
+  log is still written (empty dmesg) and the stop code is `KERNEL_PANIC` with
+  reason `kernel panic`.
 - **kexec under lockdown/Secure Boot**: `celestial-crash-setup` uses the
   classic `kexec_load` syscall (`kexec -c -p`). A kernel running with lockdown
   may refuse it; the preload unit then fails and the machine keeps the

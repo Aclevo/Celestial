@@ -169,10 +169,19 @@ else
 fi
 
 # ---- the kernel panic crash screen ----------------------------------------
+# The SysRq kernel crash screen must show the same screen as the userspace
+# Crash Screen Command (celestial-crash-screen): same palette, wording, stop
+# code, keys, details page and options page.
 ksrc=$REPO_ROOT/config/crash-screen/crash-screen.c
-for needle in 'Restart options' 'Full restart (normal boot)' 'Power off' \
-	'VIEW_OPTIONS' 'handle_key' 'restart_option_title' \
-	'not available from the kernel crash screen'; do
+for needle in 'Celestial ran into a problem' 'The kernel stopped with a panic.' \
+	'STOP CODE' 'Show details' 'Restart options' 'Restart now' \
+	'Esc", "Restart now' 'Scan for help' 'Saved locally.' 'Nothing is uploaded.' \
+	'Crash details' 'Restart userspace (Soft Reboot Low)' \
+	'Restart kernel (Soft Reboot High)' 'Full restart' 'Power off' \
+	'KERNEL_PANIC' 'VIEW_OPTIONS' 'handle_key' 'restart_option_title' \
+	'is not available from the kernel crash screen' 'help_url_stop' \
+	'COL_BG = {20, 24, 29}' 'COL_BLUE = {64, 64, 217}' \
+	'COL_YELLOW = {242, 212, 76}'; do
 	if grep -Fq -- "$needle" "$ksrc" 2>/dev/null; then
 		pass "the kernel crash screen source handles '$needle'"
 	else
@@ -184,18 +193,49 @@ if [ -n "$SQUASHFS" ]; then
 else
 	kstrings=$(strings "$TREE/usr/lib/celestial/crash/crash-screen" 2>/dev/null)
 fi
-for needle in 'Restart options' 'Full restart (normal boot)' 'Power off' \
-	'not available from the kernel crash screen'; do
+for needle in 'Celestial ran into a problem' 'The kernel stopped with a panic.' \
+	'STOP CODE' 'Show details' 'Restart options' 'Restart now' \
+	'Scan for help' 'Saved locally.' 'Nothing is uploaded.' \
+	'Crash details' 'Restart userspace (Soft Reboot Low)' \
+	'Restart kernel (Soft Reboot High)' 'Full restart' 'Power off' \
+	'KERNEL_PANIC' 'is not available from the kernel crash screen'; do
 	if printf '%s' "$kstrings" | grep -Fq -- "$needle"; then
 		pass "the kernel crash screen binary carries '$needle'"
 	else
 		fail "the kernel crash screen binary does not carry '$needle'"
 	fi
 done
-if printf '%s' "$kstrings" | grep -Fq 'O: restart options'; then
-	pass "the kernel crash screen main hint names O: restart options"
+# Both crash screens share the same wording and palette.
+for needle in 'Celestial ran into a problem' 'STOP CODE' 'Show details' \
+	'Restart options' 'Restart now' 'Scan for help' \
+	'Saved locally.' 'Nothing is uploaded.' 'Crash details' \
+	'Restart userspace (Soft Reboot Low)' \
+	'Restart kernel (Soft Reboot High)' 'Full restart'; do
+	if printf '%s' "$ui" | grep -Fq -- "$needle" &&
+	   printf '%s' "$kstrings" | grep -Fq -- "$needle"; then
+		pass "both crash screens show '$needle'"
+	else
+		fail "the userspace and kernel crash screens differ on '$needle'"
+	fi
+done
+if printf '%s' "$ui" | grep -Fq 'BG = (20, 24, 29)' &&
+   grep -Fq 'COL_BG = {20, 24, 29}' "$ksrc" 2>/dev/null &&
+   printf '%s' "$ui" | grep -Fq 'BLUE = (64, 64, 217)' &&
+   grep -Fq 'COL_BLUE = {64, 64, 217}' "$ksrc" 2>/dev/null; then
+	pass "both crash screens use the same dark palette"
 else
-	fail "the kernel crash screen main hint does not name O: restart options"
+	fail "the userspace and kernel crash screens use different palettes"
+fi
+if printf '%s' "$kstrings" | grep -Fq 'KERNEL_PANIC' &&
+   printf '%s' "$ui" | grep -Fq 'KERNEL_PANIC'; then
+	pass "both crash screens use the KERNEL_PANIC stop code"
+else
+	fail "the crash screens do not share the KERNEL_PANIC stop code"
+fi
+if printf '%s' "$kstrings" | grep -Fq 'O: restart options'; then
+	fail "the kernel crash screen still uses the old blue-screen hint"
+else
+	pass "the kernel crash screen no longer uses the old blue-screen hint"
 fi
 
 # ---- the report reader and window ----------------------------------------
@@ -237,6 +277,11 @@ with open(os.path.join(root, "epsilon.log"), "w") as f:
     f.write("json meta\n")
 with open(os.path.join(root, "epsilon.json"), "w") as f:
     f.write('{"timestamp": "2026-12-13T07:00:00Z", "stop_code": "BOOT_FAILURE", "kernel": "6.12.0"}\n')
+with open(os.path.join(root, "zeta.log"), "w") as f:
+    f.write("Format: 1\nTimestamp: 2026-12-12T06:00:00Z\n"
+            "Stop-Code: KERNEL_PANIC\nKernel: 6.12.118+deb13-amd64\n"
+            "Task: tee\nPanic-Reason: sysrq triggered crash\n"
+            "Hostname: celestial\n--- dmesg ---\n")
 
 reports = cr.discover_reports(root)
 codes = {r["name"]: r["stop_code"] for r in reports}
@@ -245,7 +290,10 @@ assert codes.get("beta.log") == "DISPLAY_MANAGER_FAILED", codes
 assert codes.get("gamma.log") == "UNKNOWN", codes
 assert codes.get("delta.bin") == "UNIT_FAILED", codes
 assert codes.get("epsilon.log") == "BOOT_FAILURE", codes
-assert len(reports) == 5, [r["name"] for r in reports]
+assert codes.get("zeta.log") == "KERNEL_PANIC", codes
+zeta = [r for r in reports if r["name"] == "zeta.log"][0]
+assert zeta["reason"] == "sysrq triggered crash", zeta
+assert len(reports) == 6, [r["name"] for r in reports]
 first = reports[0]
 assert not cr.is_seen(first)
 cr.mark_seen(first)

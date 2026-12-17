@@ -1,41 +1,52 @@
-[   71.157714] sysrq: Trigger a crash
-[   71.166242] Kernel panic - not syncing: sysrq triggered crash
-[   71.182254] CPU: 0 UID: 0 PID: 1696 Comm: tee Kdump: loaded Not tainted 6.12.118+deb13-amd64 #1  Debian 6.12.118-1
-[   71.190104] Hardware name: QEMU Standard PC (Q35 + ICH9, 2009), BIOS unknown 02/02/2022
-[   71.196502] Call Trace:
-[   71.197839]  <TASK>
-[   71.199210]  dump_stack_lvl+0x5d/0x80
-[   71.210225]  vpanic+0xc5/0x283
-[   71.211541]  panic+0x6c/0x6c
-[   71.212631]  sysrq_handle_crash+0x1a/0x20
-[   71.214622]  __handle_sysrq.cold+0x9f/0xe6
-[   71.216178]  write_sysrq_trigger+0x59/0x80
-[   71.217937]  proc_reg_write+0x5a/0xa0
-[   71.219888]  vfs_write+0xf8/0x440
-[   71.221712]  ? vfs_write+0x313/0x440
-[   71.223062]  ? vfs_write+0x313/0x440
-[   71.224510]  ksys_write+0x6d/0xf0
-[   71.225895]  do_syscall_64+0x87/0x1b0
-[   71.227059]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
-[   71.232553]  ? syscall_exit_to_user_mode+0x37/0x1b0
-[   71.234236]  ? do_syscall_64+0x93/0x1b0
-[   71.235711]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
-[   71.240214]  entry_SYSCALL_64_after_hwframe+0x76/0x7e
-[   71.243176] RIP: 0033:0x7fc6ef3a13a7
-[   71.244967] Code: 48 89 fa 4c 89 df e8 78 b3 00 00 8b 93 08 03 00 00 59 5e 48 83 f8 fc 74 1a 5b c3 0f 1f 84 00 00 00 00 00 48 8b 44 24 10 0f 05 <5b> c3 0f 1f 80 00 00 00 00 83 e2 39 83 fa 08 75 de e8 23 ff ff ff
-[   71.277253] RSP: 002b:00007ffe8f63a3c0 EFLAGS: 00000202 ORIG_RAX: 0000000000000001
-[   71.286551] RAX: ffffffffffffffda RBX: 00007fc6ef30f740 RCX: 00007fc6ef3a13a7
-[   71.300493] RDX: 0000000000000002 RSI: 00007ffe8f63a560 RDI: 0000000000000003
-[   71.307932] RBP: 00007ffe8f63a560 R08: 0000000000000000 R09: 0000000000000000
-[   71.314677] R10: 0000000000000000 R11: 0000000000000202 R12: 0000000000000002
-[   71.317111] R13: 000055a01c1774c0 R14: 00007fc6ef4f5ee0 R15: 0000000000000002
-[   71.321066]  </TASK>
+[   99.037914] sysrq: Trigger a crash
+[   99.038940] Kernel panic - not syncing: sysrq triggered crash
+[   99.040471] CPU: 0 UID: 0 PID: 1847 Comm: tee Kdump: loaded Not tainted 6.12.118+deb13-amd64 #1  Debian 6.12.118-1
+[   99.043059] Hardware name: QEMU Standard PC (Q35 + ICH9, 2009), BIOS unknown 02/02/2022
+[   99.045092] Call Trace:
+[   99.045903]  <TASK>
+[   99.046528]  dump_stack_lvl+0x5d/0x80
+[   99.047986]  vpanic+0xc5/0x283
+[   99.048899]  panic+0x6c/0x6c
+[   99.049655]  sysrq_handle_crash+0x1a/0x20
+[   99.050955]  __handle_sysrq.cold+0x9f/0xe6
+[   99.052093]  write_sysrq_trigger+0x59/0x80
+[   99.053119]  proc_reg_write+0x5a/0xa0
+[   99.054308]  vfs_write+0xf8/0x440
+[   99.055316]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[   99.056930]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[   99.058207]  ? do_syscall_64+0x93/0x1b0
+[   99.059182]  ksys_write+0x6d/0xf0
+[   99.060034]  do_syscall_64+0x87/0x1b0
+[   99.060958]  ? vfs_write+0x313/0x440
+[   99.061864]  ? vfs_write+0x313/0x440
+[   99.062788]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[   99.064225]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[   99.065438]  ? do_syscall_64+0x93/0x1b0
+[   99.066452]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[   99.067663]  ? do_syscall_64+0x93/0x1b0
+[   99.068620]  ? do_sys_openat2+0x9c/0xe0
+[   99.069628]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[   99.071092]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[   99.072303]  ? do_syscall_64+0x93/0x1b0
+[   99.073269]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[   99.074738]  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+[   99.076192] RIP: 0033:0x7f08d21c13a7
+[   99.077115] Code: 48 89 fa 4c 89 df e8 78 b3 00 00 8b 93 08 03 00 00 59 5e 48 83 f8 fc 74 1a 5b c3 0f 1f 84 00 00 00 00 00 48 8b 44 24 10 0f 05 <5b> c3 0f 1f 80 00 00 00 00 83 e2 39 83 fa 08 75 de e8 23 ff ff ff
+[   99.081727] RSP: 002b:00007ffcd1ab0ac0 EFLAGS: 00000202 ORIG_RAX: 0000000000000001
+[   99.083791] RAX: ffffffffffffffda RBX: 00007f08d212f740 RCX: 00007f08d21c13a7
+[   99.085131] RDX: 0000000000000002 RSI: 00007ffcd1ab0c60 RDI: 0000000000000003
+[   99.086449] RBP: 00007ffcd1ab0c60 R08: 0000000000000000 R09: 0000000000000000
+[   99.087722] R10: 0000000000000000 R11: 0000000000000202 R12: 0000000000000002
+[   99.089015] R13: 000055f1684364c0 R14: 00007f08d2315ee0 R15: 0000000000000002
+[   99.090347]  </TASK>
 celestial-crash: starting
-celestial-crash: stop code: CELESTIAL_SYSRQ_TRIGGERED_CRASH (reason: sysrq triggered crash, task: tee, kernel: 6.12.118+deb13-amd64)
+celestial-crash: stop code: KERNEL_PANIC (reason: sysrq triggered crash, task: tee, kernel: 6.12.118+deb13-amd64)
 celestial-crash: log not saved (no writable Celestial filesystem)
 celestial-crash: framebuffer 1280x800 32bpp
 celestial-crash: crash screen up, reboot in 30 s
 celestial-crash: details view
 celestial-crash: main view
+celestial-crash: restart options view
+celestial-crash: main view
 celestial-crash: rebooting now
-[   35.194633] reboot: Restarting system
+[   33.002982] reboot: Restarting system

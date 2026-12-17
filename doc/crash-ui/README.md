@@ -14,6 +14,11 @@ No upload and no network are used.
 
 ## The crash screen
 
+Note: the SysRq kernel panic crash screen was unified with this userspace
+screen in the `fix-crash-sysrq` change. Both now show the same dark layout,
+text, stop code `KERNEL_PANIC`, help QR code and restart-options rows; see
+`doc/crash-screen.md`.
+
 `celestial-crash-screen` draws directly to the kernel framebuffer
 (`/dev/fb0`) on a free virtual terminal (VT 2 for the service). It needs no
 desktop, no X server and no window manager. It switches the VT to graphics
@@ -43,8 +48,10 @@ three plain-word choices: **Restart userspace (Soft Reboot Low)**,
 restart, and Esc goes back. The screen runs as root, so it calls
 `/usr/libexec/celestial-restart-helper` directly with `userspace`, `kernel` or
 `reboot` (no polkit prompt). If the helper fails, the page shows its error and
-keeps running. The separate kernel panic crash screen has its own Restart
-options page with the choices that work from the panic crash initrd; see
+keeps running. The kernel panic crash screen (the SysRq/kexec crash kernel)
+shows the same dark screen, wording, stop code vocabulary, keys and Restart
+options rows; rows 1 and 2 show `... is not available from the kernel crash
+screen.` because the panic crash initrd has no systemd or restart helper. See
 `doc/crash-screen.md`.
 
 The palette matches the recovery screen (`#14181d` background, `#232a33`
