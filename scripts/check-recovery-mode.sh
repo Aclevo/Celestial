@@ -101,6 +101,26 @@ if printf '%s' "$ui" | grep -q "gi.require_version('Vte', '2.91')"; then
 else
 	fail "the screen does not use Vte"
 fi
+printf '%s' "$ui" | grep -Fq 'Vte.PtyFlags.DEFAULT' &&
+	pass "the terminal spawn asks VTE for a pty" ||
+	fail "the terminal spawn does not use Vte.PtyFlags.DEFAULT"
+printf '%s' "$ui" | grep -Fq 'Gio.Cancellable()' &&
+	pass "the terminal spawn passes a cancellable" ||
+	fail "the terminal spawn has no Gio.Cancellable"
+if printf '%s' "$ui" | grep -Fq 'spawn_async(None'; then
+	fail "the terminal uses the old spawn_async signature"
+else
+	pass "the terminal uses the VTE 0.80 spawn_async signature"
+fi
+printf '%s' "$ui" | grep -Fq 'set_mouse_autohide(False)' &&
+	pass "the terminal keeps the pointer visible" ||
+	fail "the terminal can hide the pointer"
+for needle in \
+	'gtk-cursor-theme-name' 'left_ptr' 'xset' 'noblank' "'-dpms'"; do
+	printf '%s' "$ui" | grep -Fq -- "$needle" &&
+		pass "the screen keeps the cursor visible ($needle)" ||
+		fail "the screen does not handle '$needle'"
+done
 tmp=$(mktemp -d)
 printf '%s' "$ui" >"$tmp/celestial-recovery"
 if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2])' \
@@ -141,6 +161,15 @@ printf '%s' "$unit" | grep -qx 'ConditionKernelCommandLine=celestial.recovery=1'
 printf '%s' "$unit" | grep -q 'xinit /usr/local/bin/celestial-recovery' &&
 	pass "the recovery unit starts the screen under xinit" ||
 	fail "the recovery unit does not start the screen"
+printf '%s' "$unit" | grep -q 'vt1 -nolisten tcp -s 0 -dpms' &&
+	pass "the recovery unit disables X blanking and DPMS" ||
+	fail "the recovery unit leaves X blanking or DPMS on"
+printf '%s' "$unit" | grep -qx 'Environment=XCURSOR_THEME=Adwaita' &&
+	pass "the recovery unit sets the cursor theme" ||
+	fail "the recovery unit does not set XCURSOR_THEME"
+printf '%s' "$unit" | grep -qx 'Environment=XCURSOR_SIZE=24' &&
+	pass "the recovery unit sets the cursor size" ||
+	fail "the recovery unit does not set XCURSOR_SIZE"
 printf '%s' "$unit" | grep -q 'Conflicts=getty@tty1.service' &&
 	pass "the recovery unit takes tty1 from the getty" ||
 	fail "the recovery unit does not conflict with getty@tty1"

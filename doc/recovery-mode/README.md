@@ -181,7 +181,8 @@ installed system. Only its `/boot` changes.
 The terminal and the root shell are in the recovery window. The terminal uses
 the live account when there is one; the root shell is root. The screen is one
 window because there is no window manager: a second window has no reliable
-keyboard focus.
+keyboard focus. The screen sets the Adwaita cursor and turns off X screen
+blanking and DPMS, so the pointer stays visible after idle.
 
 The log list has:
 
