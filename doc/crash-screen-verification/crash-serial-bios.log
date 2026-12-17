@@ -1,49 +1,49 @@
-[   60.264464] sysrq: Trigger a crash
-[   60.265214] Kernel panic - not syncing: sysrq triggered crash
-[   60.266363] CPU: 0 UID: 0 PID: 1675 Comm: tee Kdump: loaded Not tainted 6.12.118+deb13-amd64 #1  Debian 6.12.118-1
-[   60.269033] Hardware name: QEMU Standard PC (i440FX + PIIX, 1996), BIOS Arch Linux 1.17.0-2-2 04/01/2014
-[   60.271415] Call Trace:
-[   60.272320]  <TASK>
-[   60.272904]  dump_stack_lvl+0x5d/0x80
-[   60.274534]  vpanic+0xc5/0x283
-[   60.275538]  panic+0x6c/0x6c
-[   60.276237]  sysrq_handle_crash+0x1a/0x20
-[   60.278014]  __handle_sysrq.cold+0x9f/0xe6
-[   60.279353]  write_sysrq_trigger+0x59/0x80
-[   60.280407]  proc_reg_write+0x5a/0xa0
-[   60.281752]  vfs_write+0xf8/0x440
-[   60.282845]  ? inode_update_timestamps+0x15c/0x190
-[   60.284128]  ksys_write+0x6d/0xf0
-[   60.284976]  do_syscall_64+0x87/0x1b0
-[   60.285897]  ? aa_file_perm+0x122/0x4d0
-[   60.287050]  ? vfs_write+0x313/0x440
-[   60.287975]  ? vfs_write+0x313/0x440
-[   60.288886]  ? do_syscall_64+0x93/0x1b0
-[   60.289846]  ? __rseq_handle_notify_resume+0xa2/0x490
-[   60.291448]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
-[   60.293442]  ? syscall_exit_to_user_mode+0x37/0x1b0
-[   60.294759]  ? do_syscall_64+0x93/0x1b0
-[   60.295708]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
-[   60.297115]  ? syscall_exit_to_user_mode+0x37/0x1b0
-[   60.298292]  ? do_syscall_64+0x93/0x1b0
-[   60.299239]  ? do_user_addr_fault+0x367/0x650
-[   60.300880]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
-[   60.302366]  entry_SYSCALL_64_after_hwframe+0x76/0x7e
-[   60.304038] RIP: 0033:0x7fa4a6f963a7
-[   60.305117] Code: 48 89 fa 4c 89 df e8 78 b3 00 00 8b 93 08 03 00 00 59 5e 48 83 f8 fc 74 1a 5b c3 0f 1f 84 00 00 00 00 00 48 8b 44 24 10 0f 05 <5b> c3 0f 1f 80 00 00 00 00 83 e2 39 83 fa 08 75 de e8 23 ff ff ff
-[   60.309791] RSP: 002b:00007ffff2ee4e00 EFLAGS: 00000202 ORIG_RAX: 0000000000000001
-[   60.311862] RAX: ffffffffffffffda RBX: 00007fa4a6f04740 RCX: 00007fa4a6f963a7
-[   60.313676] RDX: 0000000000000002 RSI: 00007ffff2ee4fa0 RDI: 0000000000000003
-[   60.315410] RBP: 00007ffff2ee4fa0 R08: 0000000000000000 R09: 0000000000000000
-[   60.317352] R10: 0000000000000000 R11: 0000000000000202 R12: 0000000000000002
-[   60.318656] R13: 000055975b8904c0 R14: 00007fa4a70eaee0 R15: 0000000000000002
-[   60.319916]  </TASK>
+[   97.517256] sysrq: Trigger a crash
+[   97.520413] Kernel panic - not syncing: sysrq triggered crash
+[   97.526156] CPU: 1 UID: 0 PID: 1814 Comm: tee Kdump: loaded Not tainted 6.12.118+deb13-amd64 #1  Debian 6.12.118-1
+[   97.535911] Hardware name: QEMU Standard PC (i440FX + PIIX, 1996), BIOS Arch Linux 1.17.0-2-2 04/01/2014
+[   97.543332] Call Trace:
+[   97.545653]  <TASK>
+[   97.547064]  dump_stack_lvl+0x5d/0x80
+[   97.549626]  vpanic+0xc5/0x283
+[   97.550400]  panic+0x6c/0x6c
+[   97.550999]  sysrq_handle_crash+0x1a/0x20
+[   97.552048]  __handle_sysrq.cold+0x9f/0xe6
+[   97.552944]  write_sysrq_trigger+0x59/0x80
+[   97.553699]  proc_reg_write+0x5a/0xa0
+[   97.554945]  vfs_write+0xf8/0x440
+[   97.555767]  ? vfs_write+0x313/0x440
+[   97.556455]  ? vfs_write+0x313/0x440
+[   97.557128]  ksys_write+0x6d/0xf0
+[   97.557755]  do_syscall_64+0x87/0x1b0
+[   97.558443]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[   97.559728]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[   97.560665]  ? do_syscall_64+0x93/0x1b0
+[   97.561390]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[   97.562451]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[   97.563511]  ? do_syscall_64+0x93/0x1b0
+[   97.564225]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[   97.565127]  ? do_syscall_64+0x93/0x1b0
+[   97.565906]  ? do_syscall_64+0x93/0x1b0
+[   97.566629]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[   97.567730]  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+[   97.569805] RIP: 0033:0x7fe9500ce3a7
+[   97.571150] Code: 48 89 fa 4c 89 df e8 78 b3 00 00 8b 93 08 03 00 00 59 5e 48 83 f8 fc 74 1a 5b c3 0f 1f 84 00 00 00 00 00 48 8b 44 24 10 0f 05 <5b> c3 0f 1f 80 00 00 00 00 83 e2 39 83 fa 08 75 de e8 23 ff ff ff
+[   97.577769] RSP: 002b:00007ffff5945ad0 EFLAGS: 00000202 ORIG_RAX: 0000000000000001
+[   97.580475] RAX: ffffffffffffffda RBX: 00007fe95003c740 RCX: 00007fe9500ce3a7
+[   97.582912] RDX: 0000000000000002 RSI: 00007ffff5945c70 RDI: 0000000000000003
+[   97.585303] RBP: 00007ffff5945c70 R08: 0000000000000000 R09: 0000000000000000
+[   97.587795] R10: 0000000000000000 R11: 0000000000000202 R12: 0000000000000002
+[   97.589423] R13: 000055c4e33b34c0 R14: 00007fe950222ee0 R15: 0000000000000002
+[   97.591068]  </TASK>
 celestial-crash: starting
-celestial-crash: stop code: CELESTIAL_SYSRQ_TRIGGERED_CRASH (reason: sysrq triggered crash, task: tee, kernel: 6.12.118+deb13-amd64)
+celestial-crash: stop code: KERNEL_PANIC (reason: sysrq triggered crash, task: tee, kernel: 6.12.118+deb13-amd64)
 celestial-crash: log not saved (no writable Celestial filesystem)
 celestial-crash: framebuffer 1280x800 32bpp
 celestial-crash: crash screen up, reboot in 30 s
 celestial-crash: details view
 celestial-crash: main view
+celestial-crash: restart options view
+celestial-crash: main view
 celestial-crash: rebooting now
-[   32.621250] reboot: Restarting system
+[   32.432540] reboot: Restarting system

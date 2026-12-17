@@ -1,0 +1,45 @@
+[   93.509592] sysrq: Trigger a crash
+[   93.512577] Kernel panic - not syncing: sysrq triggered crash
+[   93.516119] CPU: 0 UID: 0 PID: 1868 Comm: tee Kdump: loaded Not tainted 6.12.118+deb13-amd64 #1  Debian 6.12.118-1
+[   93.522212] Hardware name: QEMU Standard PC (i440FX + PIIX, 1996), BIOS Arch Linux 1.17.0-2-2 04/01/2014
+[   93.528983] Call Trace:
+[   93.531519]  <TASK>
+[   93.533437]  dump_stack_lvl+0x5d/0x80
+[   93.536930]  vpanic+0xc5/0x283
+[   93.538609]  panic+0x6c/0x6c
+[   93.540229]  sysrq_handle_crash+0x1a/0x20
+[   93.542029]  __handle_sysrq.cold+0x9f/0xe6
+[   93.544383]  write_sysrq_trigger+0x59/0x80
+[   93.547188]  proc_reg_write+0x5a/0xa0
+[   93.549171]  vfs_write+0xf8/0x440
+[   93.550988]  ? vfs_write+0x313/0x440
+[   93.553267]  ? vfs_write+0x313/0x440
+[   93.555471]  ? do_syscall_64+0x93/0x1b0
+[   93.557865]  ? do_syscall_64+0x93/0x1b0
+[   93.560246]  ksys_write+0x6d/0xf0
+[   93.562299]  do_syscall_64+0x87/0x1b0
+[   93.564514]  ? do_syscall_64+0x93/0x1b0
+[   93.566715]  ? do_syscall_64+0x93/0x1b0
+[   93.568126]  ? do_user_addr_fault+0x367/0x650
+[   93.569449]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[   93.571169]  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+[   93.572337] RIP: 0033:0x7ff8b22df3a7
+[   93.573310] Code: 48 89 fa 4c 89 df e8 78 b3 00 00 8b 93 08 03 00 00 59 5e 48 83 f8 fc 74 1a 5b c3 0f 1f 84 00 00 00 00 00 48 8b 44 24 10 0f 05 <5b> c3 0f 1f 80 00 00 00 00 83 e2 39 83 fa 08 75 de e8 23 ff ff ff
+[   93.577816] RSP: 002b:00007ffd38e2ec80 EFLAGS: 00000202 ORIG_RAX: 0000000000000001
+[   93.579683] RAX: ffffffffffffffda RBX: 00007ff8b224d740 RCX: 00007ff8b22df3a7
+[   93.581381] RDX: 0000000000000002 RSI: 00007ffd38e2ee20 RDI: 0000000000000003
+[   93.583119] RBP: 00007ffd38e2ee20 R08: 0000000000000000 R09: 0000000000000000
+[   93.585072] R10: 0000000000000000 R11: 0000000000000202 R12: 0000000000000002
+[   93.587583] R13: 000055cf2e8824c0 R14: 00007ff8b2433ee0 R15: 0000000000000002
+[   93.590157]  </TASK>
+celestial-crash: starting
+celestial-crash: stop code: KERNEL_PANIC (reason: sysrq triggered crash, task: tee, kernel: 6.12.118+deb13-amd64)
+celestial-crash: log saved to /var/log/celestial-crash/crash-20261217-181925.log
+celestial-crash: framebuffer 1280x800 32bpp
+celestial-crash: crash screen up, reboot in 30 s
+celestial-crash: details view
+celestial-crash: main view
+celestial-crash: restart options view
+celestial-crash: main view
+celestial-crash: rebooting now
+[   32.909710] reboot: Restarting system

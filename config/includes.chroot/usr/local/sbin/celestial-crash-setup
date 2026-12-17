@@ -22,6 +22,7 @@ set -eu
 CONF=/etc/celestial/crash-screen.conf
 ENABLED=yes
 TIMEOUT=30
+HELP_URL=https://github.com/Aclevo/Celestial/issues
 if [ -r "$CONF" ]; then
 	# shellcheck disable=SC1090
 	. "$CONF"
@@ -230,7 +231,7 @@ preload() {
 	build_initrd "$out"
 	initrd_size=$(stat -c %s "$out")
 	host=$(cat /proc/sys/kernel/hostname 2>/dev/null || echo localhost)
-	cmdline="rdinit=/init console=ttyS0,115200 quiet loglevel=3 nr_cpus=1 reset_devices irqpoll panic=10 celestial.crash=1 celestial.crash_timeout=$TIMEOUT celestial.hostname=$host"
+	cmdline="rdinit=/init console=ttyS0,115200 quiet loglevel=3 nr_cpus=1 reset_devices irqpoll panic=10 celestial.crash=1 celestial.crash_timeout=$TIMEOUT celestial.hostname=$host celestial.help_url=$HELP_URL"
 	kexec -p -u >/dev/null 2>&1 || true
 	if ! kexec -c -p "$kernel" --initrd="$out" --command-line="$cmdline"; then
 		rm -f "$out"

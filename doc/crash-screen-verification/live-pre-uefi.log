@@ -1,96 +1,98 @@
-[=3h
-ACPI: IRQ 4 override to edge(!), high(!)
-ata3.00: LPM support broken, forcing max_power
-ata3.00: LPM support broken, forcing max_power
-ata1.00: LPM support broken, forcing max_power
-ata1.00: LPM support broken, forcing max_power[0m
-[!p[   14.061812] systemd-ssh-generator[441]: Failed to query local AF_VSOCK CID: Cannot assign requested address
-[   14.074831] (sd-exec-[431]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
-systemd-ssh-generator[441]: Failed to query local AF_VSOCK CID: Cannot assign requested address
-[0;21;31m(sd-exec-[431]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
-[  OK  ] Found device dev-ttyS0.device - /dev/ttyS0.
-[  OK  ] Started systemd-ask-password-plymo…quests to Plymouth Directory Watch.
-         Mounting proc-sys-fs-binfmt_misc.m…cutable File Formats File System...
-[  OK  ] Mounted proc-sys-fs-binfmt_misc.mo…xecutable File Formats File System.
-[  OK  ] Finished systemd-binfmt.service - Set Up Additional Binary Formats.
-[  OK  [0m] Finished systemd-tmpfiles-setup.se…reate System Files and Directories.
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;042;160t[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001H[0;21;33mACPI: IRQ 4 override to edge(!), high(!)[0m
+[0;21;33mata1.00: LPM support broken, forcing max_power[0m
+[0;21;33mata1.00: LPM support broken, forcing max_power[0m
+[0;21;33mata3.00: LPM support broken, forcing max_power[0m
+[0;21;33mata3.00: LPM support broken, forcing max_power[0m
+[!p[    6.531856] systemd-ssh-generator[443]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+[    6.534262] (sd-exec-[432]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+systemd-ssh-generator[443]: Failed to query local AF_VSOCK CID: Cannot assign requested address
+(sd-exec-[432]: /usr/lib/systemd/system-generators/systemd-ssh-generator failed with exit status 1.
+[  OK  ] Finished [0;1;39mplymouth-read-write.servi���[0mPlymouth To Write Out Runtime Data.
+         Mounting [0;1;39mproc-sys-fs-binfmt_misc.m���[0mcutable File Formats File System...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-tmpfiles-setup.se���[0mreate System Files and Directories.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-random-seed.service[0m - Load/Save OS Random Seed.
          Starting [0;1;39mldconfig.service[0m - Rebuild Dynamic Linker Cache...
-         Starting live-config.service - liv…e boot process (late userspace)....
-         Starting systemd-journal-catalog-u…ervice - Rebuild Journal Catalog...
-[[0;32m  OK  [0m] Finished [0;1;39msystemd-journal-catalog-u….service - Rebuild Journal Catalog.
+         Starting live-config.service[0m - liv���e boot process (late userspace)....
+         Starting systemd-journal-catalog-u…ervice[0m - Rebuild Journal Catalog...
+[[0;32m  OK  [0m] Mounted [0;1;39mproc-sys-fs-binfmt_misc.mo…xecutable File Formats File System.
+[  OK  [0m] Finished systemd-binfmt.service - Set Up Additional Binary Formats.
+[  OK  ] Finished systemd-journal-catalog-u….service - Rebuild Journal Catalog.
+         Starting modprobe@efi_pstore.servi… - Load Kernel Module efi_pstore...
+[  OK  ] Finished modprobe@efi_pstore.service - Load Kernel Module efi_pstore.
 [  OK  ] Finished ufw.service - Uncomplicated firewall.
-[  OK  ] Reached target network-pre.target - Preparation for Network.
+[  OK  [0m] Reached target network-pre.target - Preparation for Network.
          Starting networking.service - Raise network interfaces...
-[  OK  [0m] Finished [0;1;39mnetworking.service - Raise network interfaces.
-[  OK  ] Finished console-setup.service - Set console font and keymap.
+[  OK  ] Finished [0;1;39mnetworking.service - Raise network interfaces.
+[  OK  ] Finished [0;1;39mconsole-setup.service[0m - Set console font and keymap.
 [  OK  ] Finished live-config.service - liv…the boot process (late userspace)..
 [  OK  ] Finished ldconfig.service - Rebuild Dynamic Linker Cache.
          Starting systemd-update-done.service - Update is Completed...
-[[0;32m  OK  ] Finished [0;1;39msystemd-update-done.service[0m - Update is Completed.
+[  OK  ] Finished systemd-update-done.service[0m - Update is Completed.
 [  OK  ] Reached target sysinit.target - System Initialization.
-[  OK  ] Started acpid.path - ACPI Events Check.
-[  OK  ] Started cups.path - CUPS Scheduler.
-[  OK  ] Started [0;1;39mapt-daily.timer - Daily apt download activities.
-[  OK  ] Started apt-daily-upgrade.timer - …y apt upgrade and clean activities.
-[  OK  ] Started [0;1;39mapt-listchanges.timer[0m - Tr…e apt-listchanges database for APT.
-[  OK  ] Started dpkg-db-backup.timer[0m - Daily dpkg database backup timer.
-[  OK  ] Started e2scrub_all.timer - Period…Metadata Check for All Filesystems.
-[  OK  ] Started [0;1;39mfstrim.timer - Discard unused filesystem blocks once a week.
-[[0;32m  OK  [0m] Started [0;1;39mfwupd-refresh.timer[0m - Refresh fwupd metadata regularly.
-[[0;32m  OK  [0m] Started [0;1;39mlogrotate.timer[0m - Daily rotation of log files.
-[  OK  ] Started [0;1;39mman-db.timer - Daily man-db regeneration.
-[[0;32m  OK  [0m] Started [0;1;39mplocate-updatedb.timer - Update the plocate database daily.
-[  OK  [0m] Started snapper-boot.timer - Take snapper snapshot of root on boot.
-[  OK  [0m] Started [0;1;39msnapper-cleanup.timer - Daily Cleanup of Snapper Snapshots.
-[[0;32m  OK  [0m] Started [0;1;39msnapper-timeline.timer - Timeline of Snapper Snapshots.
-[[0;32m  OK  [0m] Started systemd-tmpfiles-clean.tim���[0my Cleanup of Temporary Directories.
-[  OK  ] Reached target [0;1;39mpaths.target - Path Units.
-[  OK  ] Reached target timers.target - Timer Units.
-[  OK  ] Listening on [0;1;39macpid.socket[0m - ACPID Listen Socket.
-[  OK  ] Listening on [0;1;39mcups.socket[0m - CUPS Scheduler.
-[[0;32m  OK  ] Listening on dbus.socket[0m - D-Bus System Message Bus Socket.
-[  OK  ] Listening on [0;1;39msshd-unix-local.socke…[0mtemd-ssh-generator, AF_UNIX Local).
-[  OK  [0m] Listening on systemd-hostnamed.socket - Hostname Service Socket.
-[  OK  ] Reached target sockets.target - Socket Units.
-[[0;32m  OK  [0m] Reached target basic.target[0m - Basic System.
-[  OK  [0m] Started acpid.service - ACPI event daemon.
-         Starting [0;1;39mcelestial-crash-preload.s…[0m(preload the kexec crash kernel)...
-         Starting chrony.service[0m - chrony, an NTP client/server...
-[[0;32m  OK  ] Started [0;1;39mcron.service - Regular background program processing daemon.
-         Starting [0;1;39mdbus.service - D-Bus System Message Bus...
-         Starting e2scrub_reap.service - Re…ne ext4 Metadata Check Snapshots...
-         Starting lm-sensors.service[0m - Init…lize hardware monitoring sensors...
-         Starting snapperd.service - DBus interface for snapper...
-         Starting [0;1;39msystemd-logind.service - User Login Management...
-         Starting zramswap.service - Linux zramswap setup...
-[[0;32m  OK  ] Finished [0;1;39me2scrub_reap.service[0m - Re��line ext4 Metadata Check Snapshots.
-[  OK  ] Started [0;1;39mchrony.service[0m - chrony, an NTP client/server.
-[  OK  ] Started dbus.service[0m - D-Bus System Message Bus.
-         Starting [0;1;39mNetworkManager.service - Network Manager...
-         Starting [0;1;39mwpa_supplicant.service - WPA supplicant...
-[  OK  ] Started snapperd.service[0m - DBus interface for snapper.
-[  OK  ] Started systemd-logind.service[0m - User Login Management.
-[[0;32m  OK  [0m] Finished [0;1;39mzramswap.service[0m - Linux zramswap setup.
+[[0;32m  OK  ] Started [0;1;39macpid.path - ACPI Events Check.
+[  OK  ] Started [0;1;39mcups.path - CUPS Scheduler.
+[  OK  ] Started apt-daily.timer - Daily apt download activities.
+[  OK  [0m] Started apt-daily-upgrade.timer[0m - …y apt upgrade and clean activities.
+[[0;32m  OK  [0m] Started apt-listchanges.timer[0m - Tr…e apt-listchanges database for APT.
+[  OK  ] Started [0;1;39mdpkg-db-backup.timer[0m - Daily dpkg database backup timer.
+[  OK  ] Started e2scrub_all.timer[0m - Period…Metadata Check for All Filesystems.
+[[0;32m  OK  [0m] Started fstrim.timer - Discard unused filesystem blocks once a week.
+[  OK  [0m] Started fwupd-refresh.timer[0m - Refresh fwupd metadata regularly.
+[  OK  ] Started logrotate.timer - Daily rotation of log files.
+[  OK  [0m] Started man-db.timer - Daily man-db regeneration.
+[[0;32m  OK  [0m] Started plocate-updatedb.timer[0m - Update the plocate database daily.
+[  OK  ] Started [0;1;39msnapper-boot.timer - Take snapper snapshot of root on boot.
+[  OK  ] Started snapper-cleanup.timer[0m - Daily Cleanup of Snapper Snapshots.
+[[0;32m  OK  [0m] Started snapper-timeline.timer[0m - Timeline of Snapper Snapshots.
+[  OK  ] Started systemd-tmpfiles-clean.tim���[0my Cleanup of Temporary Directories.
+[  OK  ] Reached target paths.target - Path Units.
+[  OK  ] Reached target [0;1;39mtimers.target - Timer Units.
+[  OK  ] Listening on [0;1;39macpid.socket - ACPID Listen Socket.
+[  OK  ] Listening on [0;1;39mcups.socket - CUPS Scheduler.
+[  OK  [0m] Listening on [0;1;39mdbus.socket - D-Bus System Message Bus Socket.
+[  OK  [0m] Listening on sshd-unix-local.socke…temd-ssh-generator, AF_UNIX Local).
+[[0;32m  OK  ] Listening on [0;1;39msystemd-hostnamed.socket - Hostname Service Socket.
+[[0;32m  OK  ] Reached target [0;1;39msockets.target - Socket Units.
+[[0;32m  OK  [0m] Reached target basic.target - Basic System.
+[[0;32m  OK  ] Started acpid.service - ACPI event daemon.
+[[0;32m  OK  ] Started celestial-crash-monitor.se…[0mCelestial critical service monitor.
+         Starting celestial-crash-preload.s���[0m(preload the kexec crash kernel)...
+         Starting [0;1;39mchrony.service[0m - chrony, an NTP client/server...
+[  OK  [0m] Started [0;1;39mcron.service[0m - Regular background program processing daemon.
+         Starting dbus.service[0m - D-Bus System Message Bus...
+         Starting [0;1;39me2scrub_reap.service[0m - Re…ne ext4 Metadata Check Snapshots...
+         Starting lm-sensors.service - Init…lize hardware monitoring sensors...
+         Starting [0;1;39msnapperd.service[0m - DBus interface for snapper...
+         Starting systemd-logind.service[0m - User Login Management...
+         Starting zramswap.service[0m - Linux zramswap setup...
+[  OK  ] Finished [0;1;39me2scrub_reap.service - Re…line ext4 Metadata Check Snapshots.
+[  OK  [0m] Started chrony.service - chrony, an NTP client/server.
+[  OK  [0m] Started dbus.service - D-Bus System Message Bus.
+         Starting NetworkManager.service - Network Manager...
+         Starting wpa_supplicant.service[0m - WPA supplicant...
+[  OK  ] Started [0;1;39msnapperd.service - DBus interface for snapper.
+[  OK  [0m] Started [0;1;39msystemd-logind.service[0m - User Login Management.
+[  OK  [0m] Finished zramswap.service - Linux zramswap setup.
 [  OK  ] Finished lm-sensors.service - Initialize hardware monitoring sensors.
-[[0;32m  OK  ] Started wpa_supplicant.service - WPA supplicant.
-         Starting systemd-hostnamed.service[0m - Hostname Service...
-[[0;32m  OK  [0m] Started systemd-hostnamed.service[0m - Hostname Service.
-         Starting [0;1;39mNetworkManager-dispatcher…anager Script Dispatcher Service...
-[  OK  [0m] Started [0;1;39mNetworkManager.service - Network Manager.
-[  OK  [0m] Reached target network.target - Network.
-         Starting cups.service[0m - CUPS Scheduler...
-         Starting [0;1;39msystemd-user-sessions.service - Permit User Sessions...
-[  OK  ] Started unattended-upgrades.service - Unattended Upgrades Shutdown.
-[  OK  ] Started NetworkManager-dispatcher.… Manager Script Dispatcher Service.
-[  OK  ] Finished systemd-user-sessions.service - Permit User Sessions.
+[  OK  ] Started wpa_supplicant.service - WPA supplicant.
+         Starting systemd-hostnamed.service - Hostname Service...
+[[0;32m  OK  ] Started [0;1;39msystemd-hostnamed.service - Hostname Service.
+         Starting NetworkManager-dispatcher…[0manager Script Dispatcher Service...
+[[0;32m  OK  [0m] Started NetworkManager.service - Network Manager.
+[[0;32m  OK  [0m] Reached target [0;1;39mnetwork.target[0m - Network.
+         Starting cups.service - CUPS Scheduler...
+         Starting [0;1;39msystemd-user-sessions.service[0m - Permit User Sessions...
+[[0;32m  OK  [0m] Started unattended-upgrades.service[0m - Unattended Upgrades Shutdown.
+[[0;32m  OK  ] Started NetworkManager-dispatcher.…[0m Manager Script Dispatcher Service.
+[[0;32m  OK  [0m] Finished systemd-user-sessions.service - Permit User Sessions.
          Starting plymouth-quit-wait.servic…d until boot process finishes up...
-         Starting plymouth-quit.service - Terminate Plymouth Boot Screen...
+         Starting plymouth-quit.service[0m - Terminate Plymouth Boot Screen...
 [!p[!p
-Celestial Linux 5.0.0 (Debian 13.8) 
+Celestial Linux 5.2 (Debian 13.8)
  ttyS0
 
 debian login: user
-Password: 
+Password:
 Linux debian 6.12.118+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1 (2026-11-20) x86_64
 
 The programs included with the Debian GNU/Linux system are free software;
@@ -99,19 +101,15 @@ individual files in /usr/share/doc/*/copyright.
 
 Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
 permitted by applicable law.
-[?2004h(live)user@debian[00m:[01;34m~ $ grep -o 'crashkernel=[^ ]*' /proc/cmdline ; echo __RC=$?__ [C_
+(live)[01;32muser@debian:~ $ grep -o 'crashkernel=[^ ]*' /proc/cmdline ; echo __RC=$?__ [C_
 crashkernel=512M-3G:128M,3G-:128M
 __RC=0__
-[?2004h(live)[01;32muser@debian[00m:[01;34m~ [00m$ cat /sys/kernel/kexec_crash_size; cat /sys/kernel/kexec_crash_loaded; systemctl is-active celestial-crash-preload.service ; echo __RC=$?__ [C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[K_
+(live)user@debian:~ $ cat /sys/kernel/kexec_crash_size; cat /sys/kernel/kexec_crash_loaded; systemctl is-active celestial-crash-preload.service ; echo __RC=$?__ [C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[K_
 [?2004l134217728
 1
 active
 __RC=0__
-[?2004h(live)[01;32muser@debian[00m:[01;34m~ [00m$ ls /sys/firmware/efi >/dev/null 2>&1 && echo FIRMWARE=UEFI || echo FIRMWARE=BIOS ; echo __RC=$?__
+(live)user@debian:[01;34m~ $ ls /sys/firmware/efi >/dev/null 2>&1 && echo FIRMWARE=UEFI || echo FIRMWARE=BIOS ; echo __RC=$?__
 FIRMWARE=UEFI
 __RC=0__
-(live)user@debian:~ $ (sleep 3; echo c | /usr/bin/sudo -n tee /proc/sysrq-trigger >/dev/null) & echo TRIGGERED ; echo __RC=$?__
-[1] 1683
-TRIGGERED
-__RC=0__
-(live)user@debian:~ $ 
+(live)user@debian:~ $

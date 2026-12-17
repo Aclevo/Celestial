@@ -2,27 +2,47 @@
 """Generate crash-font.h for the Celestial crash screen renderer.
 
 The crash screen runs in the crash kernel, so it cannot use fontconfig or
-TrueType. This script renders the DejaVu Sans glyphs the screen needs into
-8-bit alpha bitmaps and writes them as C arrays.
+TrueType. This script renders the glyphs the screen needs into 8-bit alpha
+bitmaps and writes them as C arrays.
+
+The fonts and pixel sizes match the userspace crash screen
+(/usr/local/bin/celestial-crash-screen): Noto Sans for body, bold and titles,
+DejaVu Sans Mono for the monospace text and the stop code.
 
 usage: gen-font.py OUT.h
-Needs Pillow and the DejaVu fonts (fonts-dejavu-core on Debian, ttf-dejavu on
-Arch).
+Needs Pillow and the Noto Sans / DejaVu fonts (fonts-noto-core and
+fonts-dejavu-core on Debian, noto-fonts and ttf-dejavu on Arch).
 """
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
+# (name, font file, pixel size)
 FONTS = [
-    ("body", "DejaVuSans.ttf", 24, range(32, 127)),
-    ("bold", "DejaVuSans-Bold.ttf", 25, range(32, 127)),
-    ("title", "DejaVuSans-Bold.ttf", 38, range(32, 127)),
-    ("mono", "DejaVuSansMono.ttf", 15, range(32, 127)),
-    ("huge", "DejaVuSans-Bold.ttf", 92, [ord(':'), ord('('), ord(')')]),
+    ("regular12", "NotoSans-Regular.ttf", 12),
+    ("regular13", "NotoSans-Regular.ttf", 13),
+    ("regular15", "NotoSans-Regular.ttf", 15),
+    ("regular16", "NotoSans-Regular.ttf", 16),
+    ("regular20", "NotoSans-Regular.ttf", 20),
+    ("bold12", "NotoSans-Bold.ttf", 12),
+    ("bold16", "NotoSans-Bold.ttf", 16),
+    ("bold18", "NotoSans-Bold.ttf", 18),
+    ("bold22", "NotoSans-Bold.ttf", 22),
+    ("bold24", "NotoSans-Bold.ttf", 24),
+    ("bold34", "NotoSans-Bold.ttf", 34),
+    ("bold38", "NotoSans-Bold.ttf", 38),
+    ("mono13", "DejaVuSansMono.ttf", 13),
+    ("mono_bold15", "DejaVuSansMono-Bold.ttf", 15),
+    ("mono_bold20", "DejaVuSansMono-Bold.ttf", 20),
+    ("mono_bold22", "DejaVuSansMono-Bold.ttf", 22),
+    ("mono_bold28", "DejaVuSansMono-Bold.ttf", 28),
 ]
+CHARS = list(range(32, 127)) + [0xB7]  # ASCII plus the middle dot "·"
 DIRS = [
-    "/usr/share/fonts/TTF",
+    "/usr/share/fonts/truetype/noto",
+    "/usr/share/fonts/noto",
     "/usr/share/fonts/truetype/dejavu",
+    "/usr/share/fonts/TTF",
     "/usr/share/fonts/dejavu",
 ]
 
@@ -45,6 +65,7 @@ def render(font, ch):
     w = max(0, x1 - x0)
     h = max(0, y1 - y0)
     if w == 0 or h == 0:
+        # Keep the advance of whitespace (the space character).
         return 0, 0, 0, 0, adv, b""
     # Draw on a canvas big enough for the ascent line and the glyph.
     ascent, descent = font.getmetrics()
@@ -66,15 +87,17 @@ def emit(out, name, ttf, size, chars):
     glyphs = []
     pool = bytearray()
     mapping = [0] * 128
+    middot = 0
     for ch in chars:
         w, h, xoff, yoff, adv, data = render(font, ch)
-        if w == 0 or h == 0:
-            mapping[ch] = 0
-            continue
         off = len(pool)
         pool += data
-        mapping[ch] = len(glyphs) + 1
+        idx = len(glyphs) + 1
         glyphs.append((w, h, adv, xoff, yoff, off))
+        if ch < 128:
+            mapping[ch] = idx
+        else:
+            middot = idx
     line = ascent + descent + 4
     out.write(f"/* {name}: {ttf} {size}px, {len(glyphs)} glyphs */\n")
     out.write(f"static const CrashGlyph crash_glyphs_{name}[] = {{\n")
@@ -102,7 +125,7 @@ def emit(out, name, ttf, size, chars):
     out.write(
         f"static const CrashFont crash_font_{name} = {{\n"
         f"  crash_glyphs_{name}, {len(glyphs)}, crash_map_{name}, "
-        f"{line}, crash_pixels_{name}\n"
+        f"{middot}, {line}, crash_pixels_{name}\n"
         f"}};\n\n"
     )
 
@@ -124,12 +147,13 @@ def main():
             "  const CrashGlyph *glyphs;\n"
             "  int nglyphs;\n"
             "  const unsigned short *map;\n"
+            "  unsigned short middot;\n"
             "  int line_height;\n"
             "  const unsigned char *pixels;\n"
             "} CrashFont;\n\n"
         )
-        for name, ttf, size, chars in FONTS:
-            emit(out, name, ttf, size, chars)
+        for name, ttf, size in FONTS:
+            emit(out, name, ttf, size, CHARS)
         out.write("#endif\n")
 
 

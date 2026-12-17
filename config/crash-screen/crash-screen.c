@@ -4,13 +4,16 @@
  * This is /init of the dedicated kexec crash initrd. It runs as PID 1 in the
  * crash kernel after a kernel panic, extracts the panic message from the
  * crashed kernel's /proc/vmcore with makedumpfile, saves a log on a best-effort
- * basis to the installed system's @log subvolume, draws a full-screen Celestial
- * crash screen on /dev/fb0 (efifb/vesafb built in, or bochs/virtio DRM loaded
- * from the initrd) and reboots after the countdown expires or on Enter.
- * O opens the keyboard Restart options page: Full restart (normal boot) and
- * Power off. Userspace soft reboot and kexec kernel restart need the running
- * system (systemd and /usr/libexec/celestial-restart-helper), which the panic
- * crash kernel does not have; the page says so.
+ * basis to the installed system's @log subvolume, draws the same Celestial
+ * crash screen as the userspace crash screen command (/usr/local/bin/
+ * celestial-crash-screen) on /dev/fb0 and reboots after the countdown expires
+ * or on R/Enter.
+ *
+ * The screen layout, palette, fonts, wording and keys match the userspace
+ * crash screen: dark surface #14181d, Celestial blue #4040d9, the stop code
+ * KERNEL_PANIC, the help-link QR code, D details, O Restart options, R restart
+ * and Esc close. The kernel-specific countdown/progress bar and the saved log
+ * status sit below the stop-code card and at the bottom left.
  *
  * It needs no shell, no udev, no systemd and no GPU driver beyond the
  * framebuffer.
@@ -25,6 +28,7 @@
 #include <linux/input.h>
 #include <linux/kd.h>
 #include <linux/module.h>
+#include <math.h>
 #include <qrencode.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -48,31 +52,53 @@
 
 #include "crash-font.h"
 
-#define BG_R 10
-#define BG_G 42
-#define BG_B 102
-#define FG_R 245
-#define FG_G 248
-#define FG_B 255
-#define DIM_R 170
-#define DIM_G 190
-#define DIM_B 225
 #define LOGO_PATH "/usr/lib/celestial/crash/logo.ppm"
 #define LOG_DIR "/var/log/celestial-crash"
+#define DEFAULT_HELP_URL "https://github.com/Aclevo/Celestial/issues"
+#define DOT "\xC2\xB7" /* UTF-8 middle dot */
+
+/* Kept in .rodata so the binary strings carry the shared stop code. */
+const char *kernel_stop_code = "KERNEL_PANIC";
+
+struct rgb {
+	uint8_t r, g, b;
+};
+
+/* Palette shared with the userspace crash screen and the recovery screen. */
+static const struct rgb COL_BG = {20, 24, 29};
+static const struct rgb COL_PANEL = {35, 42, 51};
+static const struct rgb COL_BORDER = {51, 64, 78};
+static const struct rgb COL_WHITE = {255, 255, 255};
+static const struct rgb COL_BODY = {207, 216, 227};
+static const struct rgb COL_MUTED = {147, 160, 174};
+static const struct rgb COL_YELLOW = {242, 212, 76};
+static const struct rgb COL_BLUE = {64, 64, 217};
+static const struct rgb COL_BLUE_LIGHT = {92, 92, 238};
+static const struct rgb COL_DETAIL_PANEL = {15, 19, 23};
+static const struct rgb COL_DETAIL_TEXT = {215, 224, 234};
+static const struct rgb COL_CAP_BLUE = {48, 48, 160};
+static const struct rgb COL_SELECTED = {40, 48, 130};
+static const struct rgb COL_BAR_TRACK = {35, 42, 51};
+static const struct rgb COL_BAR_FILL = {92, 92, 238};
 
 struct crash_info {
 	char timestamp_iso[32];
+	char timestamp_display[32];
 	char timestamp_file[24];
 	char stop_code[64];
 	char kernel[96];
 	char task[96];
 	char reason[256];
 	char hostname[128];
+	char message[160];
+	char help_url[512];
+	char help_url_stop[600];
 	char log_file[128];
-	char log_path[320]; /* /var/log/celestial-crash/... or "not saved: ..." */
+	char log_path[320]; /* /var/log/celestial-crash/... or "no writable ..." */
 	int log_saved;
 	char *dmesg;
 	size_t dmesg_len;
+	char *details;
 	int timeout;
 };
 
@@ -93,16 +119,27 @@ struct fbdev {
 #define VIEW_MAIN 0
 #define VIEW_DETAILS 1
 #define VIEW_OPTIONS 2
-#define RESTART_OPTION_COUNT 2
+#define RESTART_OPTION_COUNT 3
 
 static const char *const restart_option_title[RESTART_OPTION_COUNT] = {
-	"Full restart (normal boot)",
-	"Power off",
+	"Restart userspace (Soft Reboot Low)",
+	"Restart kernel (Soft Reboot High)",
+	"Full restart",
 };
 
 static const char *const restart_option_detail[RESTART_OPTION_COUNT] = {
-	"Restart the whole computer normally. Everything starts again.",
-	"Turn the computer off.",
+	"Restart systemd, all services and apps. The kernel, drivers and firmware stay loaded.",
+	"Start the installed kernel and initrd again with kexec. Apps close; firmware stays loaded.",
+	"Normal reboot. Apps, services, kernel and firmware all restart.",
+};
+
+struct ui_state {
+	int view;
+	int options_choice;
+	int scroll;
+	char options_message[256];
+	int reboot_now;
+	int power_off_now;
 };
 
 /* ---------------------------------------------------------------- helpers */
@@ -327,8 +364,7 @@ static int load_module_list(const char *listpath)
 
 /* ------------------------------------------------------------- canvas */
 
-static void sput(struct screen *s, int x, int y, uint8_t r, uint8_t g,
-		 uint8_t b, uint8_t a)
+static void sput(struct screen *s, int x, int y, struct rgb c, uint8_t a)
 {
 	uint8_t *d;
 
@@ -336,22 +372,22 @@ static void sput(struct screen *s, int x, int y, uint8_t r, uint8_t g,
 		return;
 	d = &s->px[((size_t)y * (size_t)s->w + (size_t)x) * 3];
 	if (a == 255) {
-		d[0] = r;
-		d[1] = g;
-		d[2] = b;
+		d[0] = c.r;
+		d[1] = c.g;
+		d[2] = c.b;
 		return;
 	}
 	{
 		unsigned int ia = 255 - a;
 
-		d[0] = (uint8_t)((r * a + d[0] * ia + 127) / 255);
-		d[1] = (uint8_t)((g * a + d[1] * ia + 127) / 255);
-		d[2] = (uint8_t)((b * a + d[2] * ia + 127) / 255);
+		d[0] = (uint8_t)((c.r * a + d[0] * ia + 127) / 255);
+		d[1] = (uint8_t)((c.g * a + d[1] * ia + 127) / 255);
+		d[2] = (uint8_t)((c.b * a + d[2] * ia + 127) / 255);
 	}
 }
 
 static void fill_rect(struct screen *s, int x, int y, int w, int h,
-		      uint8_t r, uint8_t g, uint8_t b)
+		      struct rgb c)
 {
 	int x0 = x < 0 ? 0 : x;
 	int y0 = y < 0 ? 0 : y;
@@ -360,119 +396,468 @@ static void fill_rect(struct screen *s, int x, int y, int w, int h,
 
 	for (int yy = y0; yy < y1; yy++)
 		for (int xx = x0; xx < x1; xx++)
-			sput(s, xx, yy, r, g, b, 255);
+			sput(s, xx, yy, c, 255);
 }
 
-static int text_width(const CrashFont *f, const char *text, int scale)
+static int rr_inside(int x, int y, int x0, int y0, int x1, int y1, int r)
 {
-	int w = 0;
+	int cx, cy, dx, dy;
 
-	for (; *text; text++) {
-		unsigned char ch = (unsigned char)*text;
-		unsigned short m;
+	if (x < x0 || x > x1 || y < y0 || y > y1)
+		return 0;
+	cx = x < x0 + r ? x0 + r : (x > x1 - r ? x1 - r : -1);
+	cy = y < y0 + r ? y0 + r : (y > y1 - r ? y1 - r : -1);
+	if (cx < 0 || cy < 0)
+		return 1;
+	dx = x - cx;
+	dy = y - cy;
+	return dx * dx + dy * dy <= r * r;
+}
 
-		if (ch >= 128)
-			ch = '?';
-		if (ch < 32)
-			ch = ' ';
-		m = f->map[ch];
-		if (m) {
-			const CrashGlyph *gl = &f->glyphs[m - 1];
-			w += gl->adv * scale;
-		} else {
-			w += 4 * scale;
+static void fill_round_rect(struct screen *s, int x0, int y0, int x1, int y1,
+			    int r, struct rgb c)
+{
+	if (x1 < x0 || y1 < y0)
+		return;
+	if (r < 0)
+		r = 0;
+	if (r * 2 > x1 - x0 + 1)
+		r = (x1 - x0 + 1) / 2;
+	if (r * 2 > y1 - y0 + 1)
+		r = (y1 - y0 + 1) / 2;
+	for (int y = y0; y <= y1; y++)
+		for (int x = x0; x <= x1; x++)
+			if (rr_inside(x, y, x0, y0, x1, y1, r))
+				sput(s, x, y, c, 255);
+}
+
+static void draw_round_rect(struct screen *s, int x0, int y0, int x1, int y1,
+			    int r, struct rgb fill, struct rgb outline, int width)
+{
+	if (width <= 0) {
+		fill_round_rect(s, x0, y0, x1, y1, r, fill);
+		return;
+	}
+	fill_round_rect(s, x0, y0, x1, y1, r, outline);
+	if (x1 - x0 > 2 * width && y1 - y0 > 2 * width) {
+		int nr = r - width;
+
+		if (nr < 0)
+			nr = 0;
+		fill_round_rect(s, x0 + width, y0 + width, x1 - width,
+				y1 - width, nr, fill);
+	}
+}
+
+static void fill_ellipse(struct screen *s, double cx, double cy, double rx,
+			 double ry, struct rgb c)
+{
+	int x0 = (int)floor(cx - rx - 1);
+	int x1 = (int)ceil(cx + rx + 1);
+	int y0 = (int)floor(cy - ry - 1);
+	int y1 = (int)ceil(cy + ry + 1);
+
+	for (int y = y0; y <= y1; y++) {
+		for (int x = x0; x <= x1; x++) {
+			double dx = (x + 0.5 - cx) / rx;
+			double dy = (y + 0.5 - cy) / ry;
+
+			if (dx * dx + dy * dy <= 1.0)
+				sput(s, x, y, c, 255);
 		}
+	}
+}
+
+static void draw_ellipse_ring(struct screen *s, double cx, double cy,
+			      double r, double thickness, struct rgb c)
+{
+	int x0 = (int)floor(cx - r - 1);
+	int x1 = (int)ceil(cx + r + 1);
+	int y0 = (int)floor(cy - r - 1);
+	int y1 = (int)ceil(cy + r + 1);
+
+	for (int y = y0; y <= y1; y++) {
+		for (int x = x0; x <= x1; x++) {
+			double dx = x + 0.5 - cx;
+			double dy = y + 0.5 - cy;
+			double d = sqrt(dx * dx + dy * dy);
+
+			if (d <= r && d >= r - thickness)
+				sput(s, x, y, c, 255);
+		}
+	}
+}
+
+static void draw_line_thick(struct screen *s, double x1, double y1,
+			    double x2, double y2, double width, struct rgb c)
+{
+	double minx = fmin(x1, x2) - width - 1;
+	double maxx = fmax(x1, x2) + width + 1;
+	double miny = fmin(y1, y2) - width - 1;
+	double maxy = fmax(y1, y2) + width + 1;
+	double vx = x2 - x1, vy = y2 - y1;
+	double len2 = vx * vx + vy * vy;
+	double hw = width / 2.0;
+
+	for (int y = (int)floor(miny); y <= (int)ceil(maxy); y++) {
+		for (int x = (int)floor(minx); x <= (int)ceil(maxx); x++) {
+			double px = x + 0.5 - x1, py = y + 0.5 - y1;
+			double t = len2 > 0 ? (px * vx + py * vy) / len2 : 0;
+			double dx, dy;
+
+			if (t < 0)
+				t = 0;
+			else if (t > 1)
+				t = 1;
+			dx = px - t * vx;
+			dy = py - t * vy;
+			if (dx * dx + dy * dy <= hw * hw)
+				sput(s, x, y, c, 255);
+		}
+	}
+}
+
+static void draw_arc_thick(struct screen *s, double cx, double cy, double rx,
+			   double ry, double start, double end, double width,
+			   struct rgb c)
+{
+	double prev_x = 0, prev_y = 0;
+	int have_prev = 0;
+
+	for (double a = start; a <= end + 0.001; a += 0.5) {
+		double rad = a * M_PI / 180.0;
+		double x = cx + rx * cos(rad);
+		double y = cy + ry * sin(rad);
+
+		if (have_prev)
+			draw_line_thick(s, prev_x, prev_y, x, y, width, c);
+		prev_x = x;
+		prev_y = y;
+		have_prev = 1;
+	}
+}
+
+static unsigned int utf8_next(const char **pp)
+{
+	const unsigned char *p = (const unsigned char *)*pp;
+	unsigned int c = *p;
+
+	if (c == 0)
+		return 0;
+	if (c == 0xC2 && p[1] == 0xB7) {
+		*pp += 2;
+		return 0xB7;
+	}
+	(*pp)++;
+	return c;
+}
+
+static const CrashGlyph *font_glyph(const CrashFont *f, unsigned int cp)
+{
+	unsigned short m = 0;
+
+	if (cp < 128)
+		m = f->map[cp];
+	else if (cp == 0xB7)
+		m = f->middot;
+	if (!m || m > f->nglyphs)
+		return NULL;
+	return &f->glyphs[m - 1];
+}
+
+static double text_width_scaled(const CrashFont *f, double scale,
+				const char *text)
+{
+	double w = 0;
+
+	while (text && *text) {
+		unsigned int cp = utf8_next(&text);
+		const CrashGlyph *gl = font_glyph(f, cp);
+
+		if (gl)
+			w += gl->adv * scale;
+		else
+			w += 4 * scale;
 	}
 	return w;
 }
 
-static int draw_text(struct screen *s, const CrashFont *f, int x, int y,
-		     int scale, const char *text, uint8_t r, uint8_t g,
-		     uint8_t b)
+static int draw_text_scaled(struct screen *s, const CrashFont *f, int x, int y,
+			    double scale, const char *text, struct rgb c)
 {
 	int pen = x;
 
-	for (; *text; text++) {
-		unsigned char ch = (unsigned char)*text;
-		unsigned short m;
-		const CrashGlyph *gl;
-		const unsigned char *bm;
+	while (text && *text) {
+		unsigned int cp = utf8_next(&text);
+		const CrashGlyph *gl = font_glyph(f, cp);
 
-		if (ch >= 128)
-			ch = '?';
-		if (ch < 32)
-			ch = ' ';
-		m = f->map[ch];
-		if (!m) {
-			pen += 4 * scale;
+		if (!gl) {
+			pen += (int)lround(4 * scale);
 			continue;
 		}
-		gl = &f->glyphs[m - 1];
-		bm = f->pixels + gl->off;
-		for (int gy = 0; gy < gl->h; gy++) {
-			for (int gx = 0; gx < gl->w; gx++) {
-				unsigned char a = bm[gy * gl->w + gx];
-				int px0, py0;
+		if (gl->w && gl->h) {
+			const unsigned char *bm = f->pixels + gl->off;
+			int dw = (int)lround(gl->w * scale);
+			int dh = (int)lround(gl->h * scale);
+			int ox = (int)lround(gl->xoff * scale);
+			int oy = (int)lround(gl->yoff * scale);
 
-				if (!a)
-					continue;
-				px0 = pen + gl->xoff * scale + gx * scale;
-				py0 = y + gl->yoff * scale + gy * scale;
-				for (int sy = 0; sy < scale; sy++)
-					for (int sx = 0; sx < scale; sx++)
-						sput(s, px0 + sx, py0 + sy,
-						     r, g, b, a);
+			if (dw < 1)
+				dw = 1;
+			if (dh < 1)
+				dh = 1;
+			for (int dy = 0; dy < dh; dy++) {
+				int sy = (int)((dy + 0.5) / scale);
+
+				if (sy >= gl->h)
+					sy = gl->h - 1;
+				for (int dx = 0; dx < dw; dx++) {
+					int sx = (int)((dx + 0.5) / scale);
+					unsigned char a;
+
+					if (sx >= gl->w)
+						sx = gl->w - 1;
+					a = bm[sy * gl->w + sx];
+					if (a)
+						sput(s, pen + ox + dx,
+						     y + oy + dy, c, a);
+				}
 			}
 		}
-		pen += gl->adv * scale;
+		pen += (int)lround(gl->adv * scale);
 	}
 	return pen;
 }
 
-static int wrap_text(struct screen *s, const CrashFont *f, int x, int y,
-		     int maxw, int scale, int linegap, const char *text,
-		     uint8_t r, uint8_t g, uint8_t b, int maxlines)
+#define ALIGN_LEFT 0
+#define ALIGN_CENTER 1
+#define ALIGN_RIGHT 2
+#define VALIGN_TOP 0
+#define VALIGN_MIDDLE 1
+
+static void draw_text_at(struct screen *s, const CrashFont *f, int x, int y,
+			 double scale, const char *text, struct rgb c,
+			 int halign, int valign)
 {
-	int cur_y = y;
-	int pen_x = x;
+	double w = text_width_scaled(f, scale, text);
+	int dx = x, dy = y;
+
+	if (halign == ALIGN_CENTER)
+		dx = x - (int)lround(w / 2.0);
+	else if (halign == ALIGN_RIGHT)
+		dx = x - (int)lround(w);
+	if (valign == VALIGN_MIDDLE)
+		dy = y - (int)lround((f->line_height - 4) * scale / 2.0);
+	draw_text_scaled(s, f, dx, dy, scale, text, c);
+}
+
+struct painter {
+	struct screen *s;
+	double scale;
+	int ox, oy;
+};
+
+static struct painter make_painter(struct screen *s)
+{
+	struct painter p;
+	double dw, dh;
+
+	p.s = s;
+	p.scale = fmin((double)s->w / 1280.0, (double)s->h / 800.0);
+	if (p.scale <= 0)
+		p.scale = 1.0;
+	dw = 1280.0 * p.scale;
+	dh = 800.0 * p.scale;
+	p.ox = (int)((s->w - dw) / 2.0);
+	p.oy = (int)((s->h - dh) / 2.0);
+	return p;
+}
+
+static int pX(const struct painter *p, double v)
+{
+	return p->ox + (int)lround(v * p->scale);
+}
+
+static int pY(const struct painter *p, double v)
+{
+	return p->oy + (int)lround(v * p->scale);
+}
+
+static int pS(const struct painter *p, double v)
+{
+	int r = (int)lround(v * p->scale);
+
+	return r < 1 ? 1 : r;
+}
+
+struct line_list {
+	char **items;
+	int count;
+	int cap;
+};
+
+static void lines_free(struct line_list *l)
+{
+	for (int i = 0; i < l->count; i++)
+		free(l->items[i]);
+	free(l->items);
+	l->items = NULL;
+	l->count = 0;
+	l->cap = 0;
+}
+
+static void lines_add(struct line_list *l, const char *s, size_t len)
+{
+	char *copy;
+
+	if (l->count == l->cap) {
+		int nc = l->cap ? l->cap * 2 : 16;
+		char **ni = realloc(l->items, (size_t)nc * sizeof(*ni));
+
+		if (!ni)
+			return;
+		l->items = ni;
+		l->cap = nc;
+	}
+	copy = malloc(len + 1);
+	if (!copy)
+		return;
+	memcpy(copy, s, len);
+	copy[len] = 0;
+	l->items[l->count++] = copy;
+}
+
+static void wrap_paragraph(const CrashFont *f, double scale, int maxw,
+			   const char *start, size_t plen, struct line_list *out)
+{
+	const char *q = start, *end = start + plen;
+	char current[1024];
+	double curw = 0;
 	int line_start = 1;
-	int lines = 0;
-	const char *p = text;
 
-	while (*p && lines < maxlines) {
+	current[0] = 0;
+	if (plen == 0) {
+		lines_add(out, "", 0);
+		return;
+	}
+	while (q < end) {
 		const char *ws;
-		int wl, sp, ww;
-		char word[220];
+		char word[1024];
+		size_t wl;
+		double sp, ww;
 
-		while (*p == ' ' || *p == '\t' || *p == '\n')
-			p++;
-		if (!*p)
+		while (q < end && (*q == ' ' || *q == '\t'))
+			q++;
+		if (q >= end)
 			break;
-		ws = p;
-		while (*p && *p != ' ' && *p != '\t' && *p != '\n')
-			p++;
-		wl = (int)(p - ws);
-		if (wl > (int)sizeof(word) - 1)
-			wl = (int)sizeof(word) - 1;
-		memcpy(word, ws, (size_t)wl);
+		ws = q;
+		while (q < end && *q != ' ' && *q != '\t')
+			q++;
+		wl = (size_t)(q - ws);
+		if (wl > sizeof(word) - 1)
+			wl = sizeof(word) - 1;
+		memcpy(word, ws, wl);
 		word[wl] = 0;
-		sp = line_start ? 0 : text_width(f, " ", scale);
-		ww = text_width(f, word, scale);
-		if (!line_start && (pen_x - x) + sp + ww > maxw) {
-			cur_y += f->line_height * scale + linegap;
-			lines++;
-			if (lines >= maxlines)
-				break;
-			pen_x = x;
+		sp = line_start ? 0 : text_width_scaled(f, scale, " ");
+		ww = text_width_scaled(f, scale, word);
+		if (!line_start && curw + sp + ww > maxw) {
+			lines_add(out, current, strlen(current));
+			current[0] = 0;
+			curw = 0;
 			line_start = 1;
 			sp = 0;
 		}
-		if (!line_start)
-			pen_x += sp;
-		pen_x = draw_text(s, f, pen_x, cur_y, scale, word, r, g, b);
-		line_start = 0;
+		if (line_start && ww > maxw) {
+			/* A word wider than the line: split it by characters. */
+			const char *wp = word;
+			char part[1024];
+			int pl = 0;
+			double pw = 0;
+
+			part[0] = 0;
+			while (*wp) {
+				const char *save = wp;
+				unsigned int cp = utf8_next(&wp);
+				char tmp[8];
+				int tl = 0;
+				double cw;
+
+				if (cp < 0x80) {
+					tmp[0] = (char)cp;
+					tl = 1;
+				} else if (cp == 0xB7) {
+					tmp[0] = (char)0xC2;
+					tmp[1] = (char)0xB7;
+					tl = 2;
+				} else {
+					tmp[0] = '?';
+					tl = 1;
+				}
+				tmp[tl] = 0;
+				cw = text_width_scaled(f, scale, tmp);
+				if (pl > 0 && pw + cw > maxw) {
+					lines_add(out, part, (size_t)pl);
+					pl = 0;
+					pw = 0;
+					part[0] = 0;
+				}
+				if (pl + tl < (int)sizeof(part) - 1) {
+					memcpy(part + pl, tmp, (size_t)tl);
+					pl += tl;
+					part[pl] = 0;
+					pw += cw;
+				}
+				(void)save;
+			}
+			if (pl > 0)
+				lines_add(out, part, (size_t)pl);
+			line_start = 1;
+			curw = 0;
+			current[0] = 0;
+			continue;
+		}
+		if (line_start) {
+			snprintf(current, sizeof(current), "%s", word);
+			curw = ww;
+			line_start = 0;
+		} else {
+			size_t cl = strlen(current);
+
+			if (cl + 1 + strlen(word) < sizeof(current)) {
+				current[cl] = ' ';
+				current[cl + 1] = 0;
+				strcat(current, word);
+				curw += sp + ww;
+			} else {
+				lines_add(out, current, cl);
+				snprintf(current, sizeof(current), "%s",
+					 word);
+				curw = ww;
+			}
+		}
 	}
-	return cur_y + f->line_height * scale;
+	if (!line_start && current[0])
+		lines_add(out, current, strlen(current));
+}
+
+static void wrap_text_lines(const CrashFont *f, double scale, int maxw,
+			    const char *text, struct line_list *out)
+{
+	const char *p = text ? text : "";
+
+	if (!*p) {
+		lines_add(out, "", 0);
+		return;
+	}
+	for (;;) {
+		const char *nl = strchr(p, '\n');
+		size_t plen = nl ? (size_t)(nl - p) : strlen(p);
+
+		wrap_paragraph(f, scale, maxw, p, plen, out);
+		if (!nl)
+			break;
+		p = nl + 1;
+	}
 }
 
 static int draw_logo(struct screen *s, const char *path, int x, int y,
@@ -533,9 +918,9 @@ static int draw_logo(struct screen *s, const char *path, int x, int y,
 				const unsigned char *src =
 					(const unsigned char *)p +
 					((size_t)sy * (size_t)iw + (size_t)sx) * 3;
+				struct rgb c = {src[0], src[1], src[2]};
 
-				sput(s, x + dx, y + dy, src[0], src[1], src[2],
-				     255);
+				sput(s, x + dx, y + dy, c, 255);
 			}
 		}
 	}
@@ -546,7 +931,8 @@ fail:
 	return 0;
 }
 
-static int draw_qr(struct screen *s, int x, int y, int box, const char *text)
+static int draw_qr_box(struct screen *s, int x, int y, int box,
+		       const char *text)
 {
 	QRcode *q = QRcode_encodeString(text, 0, QR_ECLEVEL_M, QR_MODE_8, 1);
 	int n, mod, size, ox, oy;
@@ -555,12 +941,12 @@ static int draw_qr(struct screen *s, int x, int y, int box, const char *text)
 		return 0;
 	n = q->width + 8; /* 4 module quiet zone on each side */
 	mod = box / n;
-	if (mod < 2)
-		mod = 2;
+	if (mod < 1)
+		mod = 1;
 	size = mod * n;
 	if (size < box)
 		size = box;
-	fill_rect(s, x, y, size, size, 255, 255, 255);
+	fill_rect(s, x, y, size, size, COL_WHITE);
 	ox = x + (size - q->width * mod) / 2;
 	oy = y + (size - q->width * mod) / 2;
 	for (int qy = 0; qy < q->width; qy++) {
@@ -570,7 +956,8 @@ static int draw_qr(struct screen *s, int x, int y, int box, const char *text)
 			for (int dy = 0; dy < mod; dy++)
 				for (int dx = 0; dx < mod; dx++)
 					sput(s, ox + qx * mod + dx,
-					     oy + qy * mod + dy, 0, 0, 0, 255);
+					     oy + qy * mod + dy, COL_BG,
+					     255);
 		}
 	}
 	QRcode_free(q);
@@ -803,9 +1190,9 @@ static void extract_panic(struct crash_info *ci)
 				tmp[al] = 0;
 				trim_inplace(tmp);
 				if (tmp[0]) {
-											snprintf(ci->reason,
-							 sizeof(ci->reason), "%.255s",
-							 tmp);
+					snprintf(ci->reason,
+						 sizeof(ci->reason), "%.255s",
+						 tmp);
 				}
 			}
 		}
@@ -844,41 +1231,9 @@ static void extract_panic(struct crash_info *ci)
 		snprintf(ci->task, sizeof(ci->task), "unknown");
 	if (uname(&uts) == 0 && !ci->kernel[0])
 		snprintf(ci->kernel, sizeof(ci->kernel), "%s", uts.release);
-
-	memset(ci->stop_code, 0, sizeof(ci->stop_code));
-	{
-		char tmp[64];
-		int j = 0, last_us = 0;
-		const char *src = ci->reason;
-
-		for (const char *q = src; *q && j < 52; q++) {
-			unsigned char c = (unsigned char)*q;
-
-			if (isalnum(c)) {
-				tmp[j++] = (char)toupper(c);
-				last_us = 0;
-			} else if (!last_us && j > 0) {
-				tmp[j++] = '_';
-				last_us = 1;
-			}
-		}
-		while (j > 0 && tmp[j - 1] == '_')
-			j--;
-		if (j == 0) {
-			strcpy(tmp, "PANIC");
-			j = 5;
-		}
-		if (j > 36) {
-			j = 36;
-			while (j > 0 && tmp[j - 1] == '_')
-				j--;
-			tmp[j] = 0;
-		} else {
-			tmp[j] = 0;
-		}
-		snprintf(ci->stop_code, sizeof(ci->stop_code),
-			 "CELESTIAL_%s", tmp);
-	}
+	/* One stop-code vocabulary with the userspace crash screen. */
+	snprintf(ci->stop_code, sizeof(ci->stop_code), "%s",
+		 kernel_stop_code);
 }
 
 static int celestial_root(const char *root)
@@ -995,7 +1350,8 @@ static int save_crash_log(struct crash_info *ci, const char *meta,
 						   ci->dmesg_len) == 0) {
 					snprintf(ci->log_path,
 						 sizeof(ci->log_path),
-						 LOG_DIR "/%s", ci->log_file);
+						 LOG_DIR "/%s",
+						 ci->log_file);
 					ci->log_saved = 1;
 					sync();
 					umount("/mnt");
@@ -1019,7 +1375,8 @@ static int save_crash_log(struct crash_info *ci, const char *meta,
 						   ci->dmesg_len) == 0) {
 					snprintf(ci->log_path,
 						 sizeof(ci->log_path),
-						 LOG_DIR "/%s", ci->log_file);
+						 LOG_DIR "/%s",
+						 ci->log_file);
 					ci->log_saved = 1;
 					sync();
 					umount("/mnt");
@@ -1101,72 +1458,118 @@ static void scan_inputs(void)
 	}
 }
 
-/* Handles one key event. Returns 1 if the view changed, sets reboot or
- * power_off. O opens the Restart options page, Esc goes back, Up/Down selects
- * and Enter runs the selected choice. */
-static int handle_key(int code, int *view, int *options_choice,
-		      int *reboot_now, int *power_off_now)
+#define KEY_P_KEY 25
+#define KEY_PGUP 104
+#define KEY_PGDN 109
+
+/* Handles one key event (the same keys as the userspace crash screen). */
+static int handle_key(int code, struct ui_state *ui)
 {
-	switch (*view) {
+	switch (ui->view) {
 	case VIEW_MAIN:
-		if (code == KEY_SPACE) {
-			*view = VIEW_DETAILS;
+		if (code == KEY_D || code == KEY_ENTER ||
+		    code == KEY_KPENTER || code == KEY_F1 ||
+		    code == KEY_SPACE) {
+			ui->view = VIEW_DETAILS;
+			ui->scroll = 0;
 			return 1;
 		}
 		if (code == KEY_O) {
-			*view = VIEW_OPTIONS;
-			*options_choice = 0;
+			ui->view = VIEW_OPTIONS;
+			ui->options_choice = 0;
+			ui->options_message[0] = 0;
 			return 1;
 		}
-		if (code == KEY_ENTER || code == KEY_KPENTER) {
-			*reboot_now = 1;
+		if (code == KEY_R) {
+			ui->reboot_now = 1;
+			return 0;
+		}
+		if (code == KEY_ESC || code == KEY_Q) {
+			/* Close the crash screen: reboot (there is no shell). */
+			ui->reboot_now = 1;
 			return 0;
 		}
 		break;
 	case VIEW_DETAILS:
-		if (code == KEY_SPACE || code == KEY_ESC) {
-			*view = VIEW_MAIN;
+		if (code == KEY_D || code == KEY_ESC || code == KEY_ENTER ||
+		    code == KEY_KPENTER || code == KEY_SPACE) {
+			ui->view = VIEW_MAIN;
 			return 1;
 		}
 		if (code == KEY_O) {
-			*view = VIEW_OPTIONS;
-			*options_choice = 0;
+			ui->view = VIEW_OPTIONS;
+			ui->options_choice = 0;
+			ui->options_message[0] = 0;
 			return 1;
 		}
-		if (code == KEY_ENTER || code == KEY_KPENTER) {
-			*reboot_now = 1;
+		if (code == KEY_R) {
+			ui->reboot_now = 1;
 			return 0;
+		}
+		if (code == KEY_Q) {
+			ui->reboot_now = 1;
+			return 0;
+		}
+		if (code == KEY_UP) {
+			if (ui->scroll > 0)
+				ui->scroll--;
+			return 1;
+		}
+		if (code == KEY_DOWN) {
+			ui->scroll++;
+			return 1;
+		}
+		if (code == KEY_PGUP) {
+			ui->scroll = ui->scroll > 12 ? ui->scroll - 12 : 0;
+			return 1;
+		}
+		if (code == KEY_PGDN) {
+			ui->scroll += 12;
+			return 1;
 		}
 		break;
 	case VIEW_OPTIONS:
 		if (code == KEY_ESC) {
-			*view = VIEW_MAIN;
+			ui->view = VIEW_MAIN;
 			return 1;
 		}
 		if (code == KEY_UP) {
-			*options_choice = (*options_choice +
-					   RESTART_OPTION_COUNT - 1) %
-					  RESTART_OPTION_COUNT;
+			ui->options_choice =
+				(ui->options_choice + RESTART_OPTION_COUNT - 1) %
+				RESTART_OPTION_COUNT;
 			return 1;
 		}
 		if (code == KEY_DOWN) {
-			*options_choice = (*options_choice + 1) %
-					  RESTART_OPTION_COUNT;
+			ui->options_choice =
+				(ui->options_choice + 1) %
+				RESTART_OPTION_COUNT;
 			return 1;
 		}
-		if (code == KEY_1) {
-			*options_choice = 0;
-			return 1;
-		}
-		if (code == KEY_2) {
-			*options_choice = 1;
+		if (code == KEY_1 || code == KEY_2 || code == KEY_3) {
+			ui->options_choice = code - KEY_1;
 			return 1;
 		}
 		if (code == KEY_ENTER || code == KEY_KPENTER) {
-			if (*options_choice == 0)
-				*reboot_now = 1;
-			else
-				*power_off_now = 1;
+			if (ui->options_choice == 2) {
+				ui->reboot_now = 1;
+				return 0;
+			}
+			snprintf(ui->options_message,
+				 sizeof(ui->options_message),
+				 "%s is not available from the kernel crash screen.",
+				 restart_option_title[ui->options_choice]);
+			return 1;
+		}
+		if (code == KEY_R) {
+			ui->reboot_now = 1;
+			return 0;
+		}
+		if (code == KEY_P_KEY) {
+			ui->power_off_now = 1;
+			return 0;
+		}
+		if (code == KEY_Q) {
+			ui->reboot_now = 1;
 			return 0;
 		}
 		break;
@@ -1176,8 +1579,7 @@ static int handle_key(int code, int *view, int *options_choice,
 	return 0;
 }
 
-static int poll_input(int *view, int *options_choice, int *reboot_now,
-		      int *power_off_now)
+static int poll_input(struct ui_state *ui)
 {
 	fd_set rfds;
 	int maxfd = -1;
@@ -1214,15 +1616,23 @@ static int poll_input(int *view, int *options_choice, int *reboot_now,
 					key = KEY_ENTER;
 				else if (buf[k] == 'o' || buf[k] == 'O')
 					key = KEY_O;
+				else if (buf[k] == 'd' || buf[k] == 'D')
+					key = KEY_D;
+				else if (buf[k] == 'r' || buf[k] == 'R')
+					key = KEY_R;
+				else if (buf[k] == 'p' || buf[k] == 'P')
+					key = KEY_P_KEY;
+				else if (buf[k] == 'q' || buf[k] == 'Q')
+					key = KEY_Q;
 				else if (buf[k] == '1')
 					key = KEY_1;
 				else if (buf[k] == '2')
 					key = KEY_2;
+				else if (buf[k] == '3')
+					key = KEY_3;
 				else if (buf[k] == 27)
 					key = KEY_ESC;
-				if (key >= 0 &&
-				    handle_key(key, view, options_choice,
-					       reboot_now, power_off_now))
+				if (key >= 0 && handle_key(key, ui))
 					changed = 1;
 			}
 		} else {
@@ -1235,13 +1645,11 @@ static int poll_input(int *view, int *options_choice, int *reboot_now,
 					   (size_t)n;
 			     k += sizeof(struct input_event)) {
 				const struct input_event *ev =
-					(const struct input_event *)((const char *)evs + k);
+					(const struct input_event *)
+						((const char *)evs + k);
 
 				if (ev->type == EV_KEY && ev->value == 1) {
-					if (handle_key((int)ev->code, view,
-						       options_choice,
-						       reboot_now,
-						       power_off_now))
+					if (handle_key((int)ev->code, ui))
 						changed = 1;
 				}
 			}
@@ -1252,333 +1660,363 @@ static int poll_input(int *view, int *options_choice, int *reboot_now,
 
 /* ------------------------------------------------------------- rendering */
 
-static int draw_progress(struct screen *s, int x, int y, int w, int elapsed,
-			 int timeout)
+static void draw_face(const struct painter *p)
 {
-	int h = 10;
-	int fill;
+	struct screen *s = p->s;
+	int cx = pX(p, 176), cy = pY(p, 278);
+	int rad = pS(p, 76);
+	int eye_y = pY(p, 278 - 76 * 0.24);
+	int eye_dx = (int)lround(76 * 0.38 * p->scale);
+	int eye_r = pS(p, 76 * 0.11);
+	double mouth_rx = 76 * 0.46 * p->scale;
+	double mouth_ry = 76 * 0.37 * p->scale;
+	double mouth_cy = cy + 76 * 0.35 * p->scale;
 
-	if (w < 10)
-		w = 10;
-	fill_rect(s, x, y, w, h, 28, 64, 138);
-	if (timeout <= 0)
-		timeout = 1;
-	fill = (int)((long)w * elapsed / timeout);
-	if (fill < 0)
-		fill = 0;
-	if (fill > w)
-		fill = w;
-	if (fill > 0)
-		fill_rect(s, x, y, fill, h, 245, 248, 255);
-	return y + h;
-}
+	fill_ellipse(s, cx + 0.5, cy + 0.5, rad, rad, COL_BLUE);
+	draw_ellipse_ring(s, cx + 0.5, cy + 0.5, rad, 3 * p->scale,
+			  COL_BLUE_LIGHT);
+	for (int sign = -1; sign <= 1; sign += 2) {
+		int ex = cx + sign * eye_dx;
 
-static void render_details(struct screen *sc, struct crash_info *ci,
-			   int remaining, int timeout)
-{
-	int w = sc->w, h = sc->h;
-	int mx = w / 20;
-	int y;
-	int maxw = w - 2 * mx;
-
-	if (mx < 36)
-		mx = 36;
-	if (mx > 110)
-		mx = 110;
-	maxw = w - 2 * mx;
-	fill_rect(sc, 0, 0, w, h, BG_R, BG_G, BG_B);
-	y = h / 20;
-	if (y < 28)
-		y = 28;
-	draw_text(sc, &crash_font_title, mx, y, 1,
-		  "Celestial crash details", FG_R, FG_G, FG_B);
-	y += crash_font_title.line_height + 12;
-	{
-		char line[512];
-
-		snprintf(line, sizeof(line), "Stop code: %s", ci->stop_code);
-		y = wrap_text(sc, &crash_font_bold, mx, y, maxw, 1, 2, line,
-			      FG_R, FG_G, FG_B, 2);
-	}
-	{
-		char line[512];
-
-		snprintf(line, sizeof(line), "Panic reason: %s", ci->reason);
-		y = wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2, line,
-			      DIM_R, DIM_G, DIM_B, 2);
-		snprintf(line, sizeof(line), "Task: %s   |   Kernel: %s",
-			 ci->task, ci->kernel);
-		y = wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2, line,
-			      DIM_R, DIM_G, DIM_B, 2);
-		snprintf(line, sizeof(line), "Time: %s   |   Host: %s",
-			 ci->timestamp_iso, ci->hostname);
-		y = wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2, line,
-			      DIM_R, DIM_G, DIM_B, 2);
-		snprintf(line, sizeof(line), "Log: %s", ci->log_path);
-		y = wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2, line,
-			      DIM_R, DIM_G, DIM_B, 2);
-	}
-	y += 8;
-	fill_rect(sc, mx, y, maxw, 1, 70, 110, 190);
-	y += 12;
-	draw_text(sc, &crash_font_bold, mx, y, 1, "Panic log (tail):",
-		  FG_R, FG_G, FG_B);
-	y += crash_font_bold.line_height + 6;
-	{
-		int bottom = h - 70;
-		int lh = crash_font_mono.line_height + 1;
-		int avail = bottom - y;
-		int nlines = avail > 0 ? avail / lh : 0;
-		int cols = maxw / 9;
-		int total = 0;
-		int start = 0;
-		const char *p = ci->dmesg;
-
-		/* Count lines in the dmesg copy. */
-		if (ci->dmesg) {
-			while (*p) {
-				if (*p == '\n')
-					total++;
-				p++;
-			}
-			if (ci->dmesg_len && ci->dmesg[ci->dmesg_len - 1] != '\n')
-				total++;
-		}
-		if (total > nlines)
-			start = total - nlines;
-		if (ci->dmesg && nlines > 0 && cols > 4) {
-			int idx = 0;
-			p = ci->dmesg;
-			while (*p && y + lh <= bottom) {
-				const char *nl = strchr(p, '\n');
-				size_t ll = nl ? (size_t)(nl - p) : strlen(p);
-				char buf[220];
-				size_t use = ll;
-
-				if (idx >= start) {
-					if ((int)use > cols)
-						use = (size_t)cols;
-					if (use > sizeof(buf) - 1)
-						use = sizeof(buf) - 1;
-					memcpy(buf, p, use);
-					buf[use] = 0;
-					draw_text(sc, &crash_font_mono, mx, y,
-						  1, buf, DIM_R, DIM_G,
-						  DIM_B);
-					y += lh;
-				}
-				idx++;
-				p = nl ? nl + 1 : p + ll;
-			}
-			if (total == 0) {
-				draw_text(sc, &crash_font_mono, mx, y, 1,
-					  "(no panic log available)",
-					  DIM_R, DIM_G, DIM_B);
-			}
-		} else {
-			draw_text(sc, &crash_font_mono, mx, y, 1,
-				  "(no panic log available)", DIM_R, DIM_G,
-				  DIM_B);
-		}
-	}
-	{
-		char hint[256];
-
-		snprintf(hint, sizeof(hint),
-			 "Space: back  -  O: restart options  -  Enter: restart now  -  Restarting in %d s",
-			 remaining);
-		draw_text(sc, &crash_font_body, mx, h - 58, 1, hint, FG_R,
-			  FG_G, FG_B);
-	}
-	(void)timeout;
-}
-
-static void render_options(struct screen *sc, int remaining, int choice)
-{
-	int w = sc->w, h = sc->h;
-	int mx = w / 20;
-	int y;
-	int maxw;
-
-	if (mx < 36)
-		mx = 36;
-	if (mx > 110)
-		mx = 110;
-	maxw = w - 2 * mx;
-	fill_rect(sc, 0, 0, w, h, BG_R, BG_G, BG_B);
-	y = h / 20;
-	if (y < 24)
-		y = 24;
-	draw_text(sc, &crash_font_title, mx, y, 1, "Restart options",
-		  FG_R, FG_G, FG_B);
-	y += crash_font_title.line_height + 8;
-	y = wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2,
-		      "Choose what to do now. Up and Down select; Enter runs the choice. Esc goes back.",
-		      DIM_R, DIM_G, DIM_B, 2);
-	y += 14;
-	for (int i = 0; i < RESTART_OPTION_COUNT; i++) {
-		int row_h = 112;
-		int selected = i == choice;
-		uint8_t bg_r = selected ? 34 : 18;
-		uint8_t bg_g = selected ? 82 : 58;
-		uint8_t bg_b = selected ? 170 : 126;
-		int tx = mx + 76;
-		int ty;
-
-		fill_rect(sc, mx, y, maxw, row_h, bg_r, bg_g, bg_b);
-		if (selected) {
-			fill_rect(sc, mx, y, maxw, 3, 245, 248, 255);
-			fill_rect(sc, mx, y + row_h - 3, maxw, 3,
-				  245, 248, 255);
-		}
-		fill_rect(sc, mx + 16, y + 28, 48, 48,
-			  selected ? 242 : 18,
-			  selected ? 212 : 58,
-			  selected ? 76 : 126);
+		fill_ellipse(s, ex + 0.5, eye_y + 0.5, eye_r, eye_r,
+			     COL_WHITE);
 		{
-			char num[8];
+			double x1 = ex - sign * 76 * 0.12 * p->scale;
+			double x2 = ex + sign * 76 * 0.16 * p->scale;
+			double y1 = (278 - 76 * 0.24 - 76 * 0.24) * p->scale +
+				    p->oy;
+			double y2 = (278 - 76 * 0.24 - 76 * 0.18) * p->scale +
+				    p->oy;
 
-			snprintf(num, sizeof(num), "%d", i + 1);
-			draw_text(sc, &crash_font_bold, mx + 30, y + 40, 1,
-				  num, selected ? BG_R : FG_R,
-				  selected ? BG_G : FG_G,
-				  selected ? BG_B : FG_B);
+			draw_line_thick(s, x1, y1, x2, y2,
+					fmax(2.0, 4.0 * p->scale), COL_WHITE);
 		}
-		ty = y + 20;
-		draw_text(sc, &crash_font_bold, tx, ty, 1,
-			  restart_option_title[i], FG_R, FG_G, FG_B);
-		ty += crash_font_bold.line_height + 8;
-		wrap_text(sc, &crash_font_body, tx, ty, maxw - 100, 1, 2,
-			  restart_option_detail[i], DIM_R, DIM_G, DIM_B, 2);
-		y += row_h + 14;
 	}
-	y += 6;
-	wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2,
-		  "Userspace and kernel restart need the running Celestial system and the restart helper; they are not available from the kernel crash screen.",
-		  DIM_R, DIM_G, DIM_B, 3);
-	{
-		char hint[256];
+	draw_arc_thick(s, cx + 0.5, mouth_cy, mouth_rx, mouth_ry, 200, 340,
+		       fmax(2.0, 7.0 * p->scale), COL_WHITE);
+}
 
-		snprintf(hint, sizeof(hint),
-			 "Up/Down: select  -  Enter: run  -  Esc: back  -  Restarting in %d s",
-			 remaining);
-		draw_text(sc, &crash_font_body, mx, h - 58, 1, hint, FG_R,
-			  FG_G, FG_B);
+static void draw_key_button(const struct painter *p, double x, double y,
+			    double w, double h, const char *key,
+			    const char *label, struct rgb fill,
+			    struct rgb outline, struct rgb text_color)
+{
+	struct screen *s = p->s;
+	int bx = pX(p, x), by = pY(p, y);
+	int ex = pX(p, x + w), ey = pY(p, y + h);
+	int pad = pS(p, 12), cap_w = pS(p, 44);
+	int cx0 = bx + pad, cx1 = cx0 + cap_w;
+	int cy0 = by + pad, cy1 = ey - pad;
+	struct rgb cap_fill = COL_BG;
+	struct rgb key_color = COL_YELLOW;
+
+	if (fill.r == COL_BLUE.r && fill.g == COL_BLUE.g &&
+	    fill.b == COL_BLUE.b) {
+		cap_fill = COL_CAP_BLUE;
+		key_color = COL_WHITE;
 	}
+	draw_round_rect(s, bx, by, ex, ey, pS(p, 8), fill, outline,
+			pS(p, 1));
+	draw_round_rect(s, cx0, cy0, cx1, cy1, pS(p, 5), cap_fill, outline,
+			pS(p, 1));
+	draw_text_at(s, &crash_font_mono_bold15, (cx0 + cx1) / 2,
+		     (cy0 + cy1) / 2, p->scale, key, key_color, ALIGN_CENTER,
+		     VALIGN_MIDDLE);
+	draw_text_at(s, &crash_font_bold16, cx1 + pS(p, 12), (by + ey) / 2,
+		     p->scale, label, text_color, ALIGN_LEFT, VALIGN_MIDDLE);
 }
 
 static void render_main(struct screen *sc, struct crash_info *ci,
-			int remaining, int timeout, int elapsed)
+			const struct ui_state *ui, int remaining, int timeout,
+			int elapsed)
 {
-	int w = sc->w, h = sc->h;
-	int mx = w / 20;
-	int qrbox, maxw, y, qr_y;
-	int logow;
+	struct painter p = make_painter(sc);
+	int bxx = pX(&p, 72), byy = pY(&p, 660);
+	int bh = pS(&p, 64);
+	char meta[256], line[1024];
+	struct line_list lines = {0};
+	int card_w = pX(&p, 860) - pX(&p, 292);
+	int bar_w = card_w;
+	int bar_fill;
 
-	if (mx < 36)
-		mx = 36;
-	if (mx > 110)
-		mx = 110;
-	qrbox = h * 11 / 40;
-	if (qrbox < 150)
-		qrbox = 150;
-	if (qrbox > 240)
-		qrbox = 240;
-	if (qrbox > w / 4 && w / 4 >= 150)
-		qrbox = w / 4;
-	maxw = w - 2 * mx - qrbox - 28;
-	if (maxw < 300)
-		maxw = w - 2 * mx;
+	fill_rect(sc, 0, 0, sc->w, sc->h, COL_BG);
+	fill_rect(sc, p.ox, p.oy, pS(&p, 1280), pS(&p, 6), COL_BLUE);
 
-	fill_rect(sc, 0, 0, w, h, BG_R, BG_G, BG_B);
-	y = h / 20;
-	if (y < 24)
-		y = 24;
-	logow = w * 28 / 100;
-	if (logow > 320)
-		logow = 320;
-	if (logow < 200)
-		logow = 200;
-	{
-		int lh = draw_logo(sc, LOGO_PATH, mx, y, logow);
+	draw_logo(sc, LOGO_PATH, pX(&p, 72), pY(&p, 44), pS(&p, 72));
+	draw_text_scaled(sc, &crash_font_bold24, pX(&p, 160), pY(&p, 46),
+			 p.scale, "Celestial Linux", COL_WHITE);
+	draw_text_scaled(sc, &crash_font_regular13, pX(&p, 160), pY(&p, 78),
+			 p.scale, "Crash screen", COL_MUTED);
 
-		y += (lh > 0 ? lh : 54) + h / 90;
+	snprintf(meta, sizeof(meta), "%s  " DOT "  kernel %s", ci->hostname,
+		 ci->kernel);
+	draw_text_at(sc, &crash_font_regular12, pX(&p, 1208), pY(&p, 56),
+		     p.scale, meta, COL_MUTED, ALIGN_RIGHT, VALIGN_TOP);
+
+	draw_face(&p);
+
+	draw_text_scaled(sc, &crash_font_bold38, pX(&p, 292), pY(&p, 196),
+			 p.scale, "Celestial ran into a problem", COL_WHITE);
+
+	wrap_text_lines(&crash_font_regular20, p.scale, pS(&p, 540),
+			ci->message, &lines);
+	for (int i = 0; i < lines.count && i < 3; i++)
+		draw_text_scaled(sc, &crash_font_regular20, pX(&p, 292),
+				 pY(&p, 268) + i * pS(&p, 29), p.scale,
+				 lines.items[i], COL_BODY);
+	lines_free(&lines);
+
+	draw_round_rect(sc, pX(&p, 292), pY(&p, 360), pX(&p, 860),
+			pY(&p, 548), pS(&p, 10), COL_PANEL, COL_BORDER,
+			pS(&p, 1));
+	draw_text_scaled(sc, &crash_font_bold12, pX(&p, 316), pY(&p, 378),
+			 p.scale, "STOP CODE", COL_MUTED);
+	draw_text_scaled(sc, &crash_font_mono_bold28, pX(&p, 316),
+			 pY(&p, 400), p.scale, ci->stop_code, COL_YELLOW);
+
+	wrap_text_lines(&crash_font_regular16, p.scale, pS(&p, 512),
+			ci->reason, &lines);
+	for (int i = 0; i < lines.count && i < 3; i++)
+		draw_text_scaled(sc, &crash_font_regular16, pX(&p, 316),
+				 pY(&p, 454) + i * pS(&p, 23), p.scale,
+				 lines.items[i], COL_BODY);
+	lines_free(&lines);
+
+	/* Kernel-specific countdown and progress bar, in the same palette. */
+	if (remaining == 1)
+		snprintf(line, sizeof(line), "Restarting in 1 second");
+	else
+		snprintf(line, sizeof(line), "Restarting in %d seconds",
+			 remaining);
+	draw_text_scaled(sc, &crash_font_bold16, pX(&p, 292), pY(&p, 574),
+			 p.scale, line, COL_WHITE);
+	fill_rect(sc, pX(&p, 292), pY(&p, 604), bar_w, pS(&p, 8),
+		  COL_BAR_TRACK);
+	if (timeout <= 0)
+		timeout = 1;
+	bar_fill = (int)((long)bar_w * elapsed / timeout);
+	if (bar_fill < 0)
+		bar_fill = 0;
+	if (bar_fill > bar_w)
+		bar_fill = bar_w;
+	if (bar_fill > 0)
+		fill_rect(sc, pX(&p, 292), pY(&p, 604), bar_fill,
+			  pS(&p, 8), COL_BAR_FILL);
+
+	if (ci->log_saved)
+		snprintf(line, sizeof(line), "Log saved: %s", ci->log_path);
+	else
+		snprintf(line, sizeof(line), "Log not saved: %s",
+			 ci->log_path);
+	draw_text_scaled(sc, &crash_font_mono13, pX(&p, 72), pY(&p, 746),
+			 p.scale, line, COL_MUTED);
+
+	/* Help QR card, same content as the userspace screen: HELP_URL?stop=CODE */
+	draw_round_rect(sc, pX(&p, 920), pY(&p, 190), pX(&p, 1176),
+			pY(&p, 446), pS(&p, 12), COL_WHITE, COL_WHITE, 0);
+	draw_qr_box(sc, pX(&p, 930), pY(&p, 200),
+		    pS(&p, 256) - 2 * pS(&p, 10), ci->help_url_stop);
+	draw_text_scaled(sc, &crash_font_bold18, pX(&p, 920), pY(&p, 466),
+			 p.scale, "Scan for help", COL_WHITE);
+	wrap_text_lines(&crash_font_regular12, p.scale, pS(&p, 256),
+			ci->help_url_stop, &lines);
+	for (int i = 0; i < lines.count && i < 3; i++)
+		draw_text_scaled(sc, &crash_font_regular12, pX(&p, 920),
+				 pY(&p, 496) + i * pS(&p, 17), p.scale,
+				 lines.items[i], COL_MUTED);
+	lines_free(&lines);
+
+	draw_key_button(&p, 72, 660, 230, 64, "D", "Show details", COL_PANEL,
+			COL_BORDER, COL_WHITE);
+	draw_key_button(&p, 314, 660, 250, 64, "O", "Restart options",
+			COL_PANEL, COL_BORDER, COL_WHITE);
+	draw_key_button(&p, 576, 660, 220, 64, "R", "Restart now", COL_BLUE,
+			COL_BLUE_LIGHT, COL_WHITE);
+	draw_key_button(&p, 808, 660, 210, 64, "Esc", "Close screen",
+			COL_PANEL, COL_BORDER, COL_BODY);
+	(void)bxx;
+	(void)byy;
+	(void)bh;
+	draw_text_scaled(sc, &crash_font_regular13, pX(&p, 1038),
+			 pY(&p, 668), p.scale, "Saved locally.", COL_MUTED);
+	draw_text_scaled(sc, &crash_font_regular12, pX(&p, 1038),
+			 pY(&p, 688), p.scale, "Nothing is uploaded.", COL_MUTED);
+	(void)ui;
+}
+
+static void render_details(struct screen *sc, struct crash_info *ci,
+			   struct ui_state *ui, int remaining)
+{
+	struct painter p = make_painter(sc);
+	struct line_list lines = {0};
+	char line[1024];
+	int panel_x0 = pX(&p, 48), panel_y0 = pY(&p, 212);
+	int panel_x1 = pX(&p, 1232), panel_y1 = pY(&p, 688);
+	int text_x = pX(&p, 66);
+	int text_y = pY(&p, 228);
+	int line_h = pS(&p, 19);
+	int max_lines = (panel_y1 - text_y) / line_h;
+	int scroll;
+
+	fill_rect(sc, 0, 0, sc->w, sc->h, COL_BG);
+	fill_rect(sc, p.ox, p.oy, pS(&p, 1280), pS(&p, 6), COL_BLUE);
+
+	draw_text_scaled(sc, &crash_font_bold34, pX(&p, 56), pY(&p, 40),
+			 p.scale, "Crash details", COL_WHITE);
+	draw_text_scaled(sc, &crash_font_mono_bold20, pX(&p, 56), pY(&p, 94),
+			 p.scale, ci->stop_code, COL_YELLOW);
+	wrap_text_lines(&crash_font_regular15, p.scale, pS(&p, 1130),
+			ci->reason, &lines);
+	for (int i = 0; i < lines.count && i < 2; i++)
+		draw_text_scaled(sc, &crash_font_regular15, pX(&p, 56),
+				 pY(&p, 128) + i * pS(&p, 21), p.scale,
+				 lines.items[i], COL_BODY);
+	lines_free(&lines);
+
+	snprintf(line, sizeof(line), "Time %s   " DOT "   Kernel %s   " DOT
+		 "   %s", ci->timestamp_display, ci->kernel, ci->hostname);
+	draw_text_scaled(sc, &crash_font_regular12, pX(&p, 56), pY(&p, 180),
+			 p.scale, line, COL_MUTED);
+
+	draw_round_rect(sc, panel_x0, panel_y0, panel_x1, panel_y1,
+			pS(&p, 8), COL_DETAIL_PANEL, COL_BORDER, pS(&p, 1));
+
+	if (max_lines < 1)
+		max_lines = 1;
+	wrap_text_lines(&crash_font_mono13, p.scale,
+			pX(&p, 1232) - pX(&p, 66) - pS(&p, 4),
+			ci->details ? ci->details : "", &lines);
+	scroll = ui->scroll;
+	if (scroll < 0)
+		scroll = 0;
+	if (scroll > lines.count - max_lines)
+		scroll = lines.count - max_lines;
+	if (scroll < 0)
+		scroll = 0;
+	ui->scroll = scroll;
+	for (int i = 0; i < max_lines && scroll + i < lines.count; i++)
+		draw_text_scaled(sc, &crash_font_mono13, text_x,
+				 text_y + i * line_h, p.scale,
+				 lines.items[scroll + i], COL_DETAIL_TEXT);
+	if (lines.count > max_lines) {
+		int last = scroll + max_lines;
+
+		if (last > lines.count)
+			last = lines.count;
+		snprintf(line, sizeof(line),
+			 "lines %d-%d of %d  " DOT "  Up/Down to scroll",
+			 scroll + 1, last, lines.count);
+		draw_text_at(sc, &crash_font_regular12, pX(&p, 1232),
+			     pY(&p, 186), p.scale, line, COL_MUTED,
+			     ALIGN_RIGHT, VALIGN_TOP);
 	}
-	draw_text(sc, &crash_font_huge, mx, y, 1, ":(", FG_R, FG_G, FG_B);
-	y += crash_font_huge.line_height + h / 90;
-	y = wrap_text(sc, &crash_font_title, mx, y, maxw, 1, 4,
-		      "Celestial ran into a problem and needs to restart.",
-		      FG_R, FG_G, FG_B, 2);
-	y += h / 80;
-	y = wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2,
-		      "We're just collecting some error info, and then we'll restart for you.",
-		      FG_R, FG_G, FG_B, 3);
-	y += h / 45;
-	{
-		char count[128];
+	lines_free(&lines);
 
-		if (remaining == 1)
-			snprintf(count, sizeof(count),
-				 "Restarting in 1 second");
-		else
-			snprintf(count, sizeof(count),
-				 "Restarting in %d seconds", remaining);
-		draw_text(sc, &crash_font_bold, mx, y, 1, count, FG_R,
-			  FG_G, FG_B);
-		y += crash_font_bold.line_height + 8;
-		y = draw_progress(sc, mx, y, maxw < 460 ? maxw : 460,
-				  elapsed, timeout);
-		y += h / 35;
-	}
-	{
-		char line[256];
+	draw_key_button(&p, 72, 712, 210, 56, "D", "Back", COL_PANEL,
+			COL_BORDER, COL_WHITE);
+	draw_key_button(&p, 292, 712, 250, 56, "O", "Restart options",
+			COL_PANEL, COL_BORDER, COL_WHITE);
+	draw_key_button(&p, 552, 712, 220, 56, "R", "Restart now", COL_BLUE,
+			COL_BLUE_LIGHT, COL_WHITE);
+	draw_key_button(&p, 782, 712, 210, 56, "Esc", "Close screen",
+			COL_PANEL, COL_BORDER, COL_BODY);
+	draw_text_at(sc, &crash_font_regular13, pX(&p, 1210), pY(&p, 740),
+		     p.scale, "Up/Down scroll", COL_MUTED, ALIGN_RIGHT,
+		     VALIGN_MIDDLE);
+	if (remaining == 1)
+		snprintf(line, sizeof(line), "Restarting in 1 second");
+	else
+		snprintf(line, sizeof(line), "Restarting in %d seconds",
+			 remaining);
+	draw_text_scaled(sc, &crash_font_regular12, pX(&p, 56), pY(&p, 784),
+			 p.scale, line, COL_MUTED);
+}
 
-		snprintf(line, sizeof(line), "Stop code: %s", ci->stop_code);
-		y = wrap_text(sc, &crash_font_bold, mx, y, maxw, 1, 2, line,
-			      FG_R, FG_G, FG_B, 2);
-	}
-	y += h / 50;
-	draw_text(sc, &crash_font_body, mx, y, 1,
-		  "Space: details   -   O: restart options   -   Enter: restart now",
-		  FG_R, FG_G, FG_B);
-	y += crash_font_body.line_height + h / 45;
-	{
-		char qrtext[512];
-		char caption[64];
+static void render_options(struct screen *sc, struct ui_state *ui,
+			   int remaining)
+{
+	struct painter p = make_painter(sc);
+	struct line_list lines = {0};
+	char line[512];
+	int y = 150;
+	int choice = ui->options_choice;
 
-		snprintf(qrtext, sizeof(qrtext),
-			 "Celestial Linux crash\nStop code: %s\nKernel: %s\nTask: %s\nTime: %s\nLog: %s",
-			 ci->stop_code, ci->kernel, ci->task,
-			 ci->timestamp_iso,
-			 ci->log_saved ? ci->log_path : "not saved");
-		qr_y = h - 52 - 28 - qrbox;
-		if (qr_y < y + 8)
-			qr_y = y + 8;
-		draw_qr(sc, w - mx - qrbox, qr_y, qrbox, qrtext);
-		snprintf(caption, sizeof(caption), "Scan for crash details");
-		draw_text(sc, &crash_font_mono, w - mx - qrbox, qr_y + qrbox + 6,
-			  1, caption, DIM_R, DIM_G, DIM_B);
-	}
-	/* Log status and version line at the bottom left. */
-	{
-		char status[512];
-		int leftw = w - 2 * mx;
+	if (choice < 0 || choice >= RESTART_OPTION_COUNT)
+		choice = 0;
+	fill_rect(sc, 0, 0, sc->w, sc->h, COL_BG);
+	fill_rect(sc, p.ox, p.oy, pS(&p, 1280), pS(&p, 6), COL_BLUE);
 
-		if (leftw > maxw)
-			leftw = maxw;
-		if (ci->log_saved)
-			snprintf(status, sizeof(status), "Log saved: %s",
-				 ci->log_path);
-		else
-			snprintf(status, sizeof(status),
-				 "Log not saved: %s", ci->log_path);
-		draw_text(sc, &crash_font_mono, mx, h - 76, 1, status, DIM_R,
-			  DIM_G, DIM_B);
-		snprintf(status, sizeof(status),
-			 "Celestial Linux crash kernel - %s", ci->kernel);
-		draw_text(sc, &crash_font_mono, mx, h - 48, 1, status, DIM_R,
-			  DIM_G, DIM_B);
+	draw_text_scaled(sc, &crash_font_bold34, pX(&p, 56), pY(&p, 40),
+			 p.scale, "Restart options", COL_WHITE);
+	draw_text_scaled(sc, &crash_font_regular16, pX(&p, 56), pY(&p, 94),
+			 p.scale,
+			 "Choose what to restart. Use Up and Down, then Enter. The normal restart is still R.",
+			 COL_BODY);
+
+	for (int i = 0; i < RESTART_OPTION_COUNT; i++) {
+		int selected = i == choice;
+		int row_h = 132;
+		int ry = y;
+		int rx0 = pX(&p, 56), rx1 = pX(&p, 1224);
+		int rry0 = pY(&p, ry), rry1 = pY(&p, ry + row_h);
+		struct rgb fill = selected ? COL_SELECTED : COL_PANEL;
+		struct rgb outline = selected ? COL_YELLOW : COL_BORDER;
+		int ncx0 = pX(&p, 80), ncx1 = pX(&p, 136);
+		int ncy0 = pY(&p, ry + 26), ncy1 = pY(&p, ry + 82);
+		char num[8];
+
+		draw_round_rect(sc, rx0, rry0, rx1, rry1, pS(&p, 12), fill,
+				outline, pS(&p, selected ? 2 : 1));
+		draw_round_rect(sc, ncx0, ncy0, ncx1, ncy1, pS(&p, 8),
+				selected ? COL_YELLOW : COL_BG, outline,
+				pS(&p, 1));
+		snprintf(num, sizeof(num), "%d", i + 1);
+		draw_text_at(sc, &crash_font_mono_bold22, (ncx0 + ncx1) / 2,
+			     (ncy0 + ncy1) / 2, p.scale, num,
+			     selected ? COL_BG : COL_YELLOW, ALIGN_CENTER,
+			     VALIGN_MIDDLE);
+		draw_text_scaled(sc, &crash_font_bold22, pX(&p, 164),
+				 pY(&p, ry + 34), p.scale,
+				 restart_option_title[i],
+				 selected ? COL_WHITE : COL_BODY);
+		wrap_text_lines(&crash_font_regular16, p.scale, pS(&p, 1000),
+				restart_option_detail[i], &lines);
+		for (int k = 0; k < lines.count && k < 2; k++)
+			draw_text_scaled(sc, &crash_font_regular16,
+					 pX(&p, 164),
+					 pY(&p, ry + 76) + k * pS(&p, 22),
+					 p.scale, lines.items[k], COL_BODY);
+		lines_free(&lines);
+		y += row_h + 14;
 	}
+	if (ui->options_message[0]) {
+		int my = y + 8;
+
+		wrap_text_lines(&crash_font_bold16, p.scale, pS(&p, 1100),
+				ui->options_message, &lines);
+		for (int i = 0; i < lines.count && i < 3; i++)
+			draw_text_scaled(sc, &crash_font_bold16, pX(&p, 56),
+					 pY(&p, my) + i * pS(&p, 22),
+					 p.scale, lines.items[i], COL_YELLOW);
+		lines_free(&lines);
+	}
+
+	draw_key_button(&p, 56, 716, 210, 56, "Esc", "Back", COL_PANEL,
+			COL_BORDER, COL_BODY);
+	draw_key_button(&p, 286, 716, 250, 56, "Enter", "Restart", COL_BLUE,
+			COL_BLUE_LIGHT, COL_WHITE);
+	draw_text_at(sc, &crash_font_regular13, pX(&p, 1200), pY(&p, 744),
+		     p.scale,
+		     "1 2 3 choose  " DOT "  R normal restart  " DOT
+		     "  P: Power off",
+		     COL_MUTED, ALIGN_RIGHT, VALIGN_MIDDLE);
+	if (remaining == 1)
+		snprintf(line, sizeof(line), "Restarting in 1 second");
+	else
+		snprintf(line, sizeof(line), "Restarting in %d seconds",
+			 remaining);
+	draw_text_scaled(sc, &crash_font_regular12, pX(&p, 56), pY(&p, 784),
+			 p.scale, line, COL_MUTED);
 }
 
 /* ------------------------------------------------------------- lifecycle */
@@ -1611,23 +2049,21 @@ static void do_poweroff(void)
 
 static void serial_fallback(struct crash_info *ci)
 {
+	struct ui_state ui;
 	int64_t start = now_ms();
 	int last = -1;
 
+	memset(&ui, 0, sizeof(ui));
 	csay("no framebuffer; crash details on the serial console");
 	csay("stop code: %s", ci->stop_code);
 	csay("panic reason: %s", ci->reason);
 	csay("task: %s  kernel: %s  time: %s", ci->task, ci->kernel,
-	     ci->timestamp_iso);
+	     ci->timestamp_display);
 	csay("log: %s", ci->log_path);
 	scan_inputs();
 	for (;;) {
 		int elapsed = (int)((now_ms() - start) / 1000);
 		int remaining = ci->timeout - elapsed;
-		int reboot_now = 0;
-		int power_off_now = 0;
-		int view = VIEW_MAIN;
-		int options_choice = 0;
 
 		if (remaining <= 0)
 			do_reboot();
@@ -1635,14 +2071,73 @@ static void serial_fallback(struct crash_info *ci)
 			csay("restarting in %d s", remaining);
 			last = remaining;
 		}
-		(void)poll_input(&view, &options_choice, &reboot_now,
-				 &power_off_now);
-		if (reboot_now)
+		ui.reboot_now = 0;
+		ui.power_off_now = 0;
+		(void)poll_input(&ui);
+		if (ui.reboot_now)
 			do_reboot();
-		if (power_off_now)
+		if (ui.power_off_now)
 			do_poweroff();
 		scan_inputs();
 	}
+}
+
+static char *build_details(struct crash_info *ci)
+{
+	const char *dmesg = ci->dmesg ? ci->dmesg : "";
+	size_t start = 0, tail_len, header_len;
+	char *out;
+	const char *p;
+	const int keep = 80;
+	{
+		int nl_count = 0;
+
+		for (p = dmesg; *p; p++)
+			if (*p == '\n')
+				nl_count++;
+		if (nl_count > keep) {
+			int seen = 0;
+
+			for (p = dmesg; *p; p++) {
+				if (*p == '\n') {
+					seen++;
+					if (seen == nl_count - keep) {
+						start = (size_t)(p - dmesg) + 1;
+						break;
+					}
+				}
+			}
+		}
+	}
+	tail_len = strlen(dmesg + start);
+	header_len = strlen("Celestial Linux crash details\n")
+		     + 64 + strlen(ci->reason) + 256 + strlen(ci->task)
+		     + strlen(ci->timestamp_display) + strlen(ci->kernel)
+		     + strlen(ci->hostname) + strlen(ci->help_url_stop)
+		     + strlen(ci->log_path) + 512;
+	out = malloc(header_len + tail_len + 2);
+	if (!out)
+		return NULL;
+	snprintf(out, header_len + tail_len + 2,
+		 "Celestial Linux crash details\n"
+		 "Stop code: %s\n"
+		 "Reason: %s\n"
+		 "Unit: (none)\n"
+		 "Task: %s\n"
+		 "Time: %s\n"
+		 "Kernel: %s\n"
+		 "Hostname: %s\n"
+		 "Help: %s\n"
+		 "Log: %s\n"
+		 "\n"
+		 "Panic log (tail):\n"
+		 "%s",
+		 ci->stop_code, ci->reason, ci->task,
+		 ci->timestamp_display, ci->kernel, ci->hostname,
+		 ci->help_url_stop,
+		 ci->log_saved ? ci->log_path : "not saved",
+		 dmesg + start);
+	return out;
 }
 
 int main(void)
@@ -1656,17 +2151,18 @@ int main(void)
 	struct tm tm;
 	int have_fb;
 	struct screen sc;
-	int view = VIEW_MAIN;
-	int options_choice = 0;
+	struct ui_state ui;
 	int last_remaining = -1;
 	int last_view = -1;
 	int last_choice = -1;
+	int last_scroll = -1;
 	int64_t start;
 	FILE *mf;
 	size_t metalen;
 	char *meta;
 
 	memset(&ci, 0, sizeof(ci));
+	memset(&ui, 0, sizeof(ui));
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);
 	mkdir("/dev", 0755);
@@ -1714,6 +2210,16 @@ int main(void)
 			}
 		}
 	}
+	snprintf(ci.message, sizeof(ci.message),
+		 "The kernel stopped with a panic.");
+	snprintf(ci.help_url, sizeof(ci.help_url), "%s", DEFAULT_HELP_URL);
+	{
+		char tmp[512];
+
+		if (cmdline_value(cmdline, "celestial.help_url", tmp,
+				  sizeof(tmp)) && tmp[0])
+			snprintf(ci.help_url, sizeof(ci.help_url), "%s", tmp);
+	}
 
 	{
 		int fails = load_module_list("/modules.base");
@@ -1728,6 +2234,9 @@ int main(void)
 		ci.dmesg_len = 0;
 	}
 	extract_panic(&ci);
+	snprintf(ci.help_url_stop, sizeof(ci.help_url_stop), "%s%cstop=%s",
+		 ci.help_url, strchr(ci.help_url, '?') ? '&' : '?',
+		 ci.stop_code);
 
 	now = time(NULL);
 	gmtime_r(&now, &tm);
@@ -1735,6 +2244,9 @@ int main(void)
 		 "%Y-%m-%dT%H:%M:%SZ", &tm);
 	strftime(ci.timestamp_file, sizeof(ci.timestamp_file), "%Y%m%d-%H%M%S",
 		 &tm);
+	localtime_r(&now, &tm);
+	strftime(ci.timestamp_display, sizeof(ci.timestamp_display),
+		 "%Y-%m-%d %H:%M:%S", &tm);
 	snprintf(ci.log_file, sizeof(ci.log_file), "crash-%s.log",
 		 ci.timestamp_file);
 	csay("stop code: %s (reason: %s, task: %s, kernel: %s)",
@@ -1768,6 +2280,7 @@ int main(void)
 		csay("log not saved (no writable Celestial filesystem)");
 	}
 	free(meta);
+	ci.details = build_details(&ci);
 
 	have_fb = (fb_open(&fb) == 0);
 	if (have_fb)
@@ -1800,51 +2313,52 @@ int main(void)
 	}
 	scan_inputs();
 	start = now_ms();
-	last_remaining = -1;
-	last_view = -1;
-	last_choice = -1;
+	ui.view = VIEW_MAIN;
 	csay("crash screen up, reboot in %d s", ci.timeout);
 	for (;;) {
 		int elapsed = (int)((now_ms() - start) / 1000);
 		int remaining = ci.timeout - elapsed;
-		int reboot_now = 0;
-		int power_off_now = 0;
+		int dirty = 0;
+		int prev_view = ui.view;
 
 		if (remaining <= 0)
 			do_reboot();
-		if (poll_input(&view, &options_choice, &reboot_now,
-			       &power_off_now)) {
-			if (view == VIEW_DETAILS)
+		ui.reboot_now = 0;
+		ui.power_off_now = 0;
+		if (poll_input(&ui))
+			dirty = 1;
+		if (ui.view != prev_view) {
+			if (ui.view == VIEW_DETAILS)
 				csay("details view");
-			else if (view == VIEW_OPTIONS)
+			else if (ui.view == VIEW_OPTIONS)
 				csay("restart options view");
 			else
 				csay("main view");
-			last_view = -1;
 		}
-		if (reboot_now) {
+		if (ui.reboot_now) {
 			csay("restart key pressed");
 			do_reboot();
 		}
-		if (power_off_now) {
+		if (ui.power_off_now) {
 			csay("power off selected");
 			do_poweroff();
 		}
-		if (remaining != last_remaining || view != last_view ||
-		    options_choice != last_choice) {
-			if (view == VIEW_DETAILS)
-				render_details(&sc, &ci, remaining,
-					       ci.timeout);
-			else if (view == VIEW_OPTIONS)
-				render_options(&sc, remaining,
-					       options_choice);
+		if (remaining != last_remaining || dirty ||
+		    ui.view != last_view ||
+		    ui.options_choice != last_choice ||
+		    ui.scroll != last_scroll) {
+			if (ui.view == VIEW_DETAILS)
+				render_details(&sc, &ci, &ui, remaining);
+			else if (ui.view == VIEW_OPTIONS)
+				render_options(&sc, &ui, remaining);
 			else
-				render_main(&sc, &ci, remaining, ci.timeout,
-					    elapsed);
+				render_main(&sc, &ci, &ui, remaining,
+					    ci.timeout, elapsed);
 			fb_present(&fb, &sc);
 			last_remaining = remaining;
-			last_view = view;
-			last_choice = options_choice;
+			last_view = ui.view;
+			last_choice = ui.options_choice;
+			last_scroll = ui.scroll;
 		}
 		scan_inputs();
 	}

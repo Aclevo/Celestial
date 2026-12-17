@@ -35,7 +35,8 @@ STOP_KEYS = {
 KERNEL_KEYS = {
     "kernel", "kernel_version", "kernelversion", "uname", "kernel_release",
 }
-REASON_KEYS = {"reason", "message", "summary", "details", "cause"}
+REASON_KEYS = {"reason", "panic_reason", "message", "summary", "details",
+               "cause"}
 UNIT_KEYS = {"unit", "failed_unit", "service"}
 
 

@@ -1,5 +1,11 @@
 # Login-screen and crash-screen Restart options: build and verification
 
+Historical note: this directory records the v5.2 `login-restart` work. The
+kernel panic crash screen was later unified with the userspace Crash Screen
+Command in the `fix-crash-sysrq` change (dark screen, stop code `KERNEL_PANIC`,
+same three Restart options rows); see `doc/crash-screen.md` and
+`doc/crash-screen-verification/README.md` for the current behaviour and files.
+
 This directory records the **v5.2 follow-up** on branch `login-restart`
 (created from `main` at `a78df92f`): the **Restart options** button on the
 Celestial SDDM login screen and the **Restart options** page on both crash

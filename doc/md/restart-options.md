@@ -46,6 +46,21 @@ Another screen can call `/usr/libexec/celestial-restart-helper` directly as
 root with one of `sddm`, `userspace`, `kernel` or `reboot`. The helper never
 asks a question.
 
+## Restart options on the crash screens
+
+Both crash screens have an **O Restart options** page with the same three rows:
+**Restart userspace (Soft Reboot Low)**, **Restart kernel (Soft Reboot High)**
+and **Full restart**. Up/Down or 1/2/3 selects a row, Enter runs it, R still
+restarts at once, and Esc goes back.
+
+The userspace crash screen (`celestial-crash-screen`) runs as root and calls
+`/usr/libexec/celestial-restart-helper` for each row. The kernel panic crash
+screen (the SysRq/kexec crash kernel) shows the same rows, but only **Full
+restart** is available there: the panic crash initrd has no systemd, no helper
+and no `kexec-tools`. Choosing row 1 or row 2 shows `<title> is not available
+from the kernel crash screen.` in yellow and changes nothing. The kernel screen
+also accepts **P** to power off, shown in its footer; see `doc/crash-screen.md`.
+
 ## Kernel restart (Soft Reboot High) details
 
 The helper finds the installed kernel and initrd for `uname -r`:
@@ -135,13 +150,15 @@ and need no polkit prompt.
   **Restart kernel (Soft Reboot High)** and **Full restart**. Use Up/Down (or
   1/2/3) to select and Enter to run; Esc goes back. R still restarts at once.
 - **Kernel panic crash screen** (`doc/crash-screen.md`): press **O** on the main
-  or details screen to open its options page. The 30 s countdown keeps running
-  and still defaults to a normal reboot. It offers **Full restart (normal
-  boot)** and **Power off**. It cannot offer the userspace or kernel levels:
-  the panic crash kernel runs from the small crash initrd (only `/init`,
-  `makedumpfile`, libraries and a few modules; no systemd, no restart helper
-  and no `kexec-tools`) inside the fixed 128 MB crash reservation, so those
-  actions are not possible from that screen. The page says so.
+  or details screen to open its options page. It lists the same three rows as
+  the userspace screen: **Restart userspace (Soft Reboot Low)**, **Restart
+  kernel (Soft Reboot High)** and **Full restart**. Only **Full restart** runs;
+  rows 1 and 2 show `<title> is not available from the kernel crash screen.`
+  because the panic crash kernel runs from the small crash initrd (only
+  `/init`, `makedumpfile`, libraries and a few modules; no systemd, no restart
+  helper and no `kexec-tools`) inside the fixed 128 MB crash reservation. The
+  30 s countdown keeps running and still defaults to a normal reboot. **P**
+  powers off from this page (kernel screen only; shown in the footer).
 
 ## Limits and notes
 

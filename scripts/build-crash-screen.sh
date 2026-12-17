@@ -36,30 +36,17 @@ done
 mkdir -p "$DEST"
 if [ "$FONTS" -eq 1 ]; then
 	python3 "$SRC/gen-font.py" "$SRC/crash-font.h"
-	# The logo is composited on the exact background colour the screen uses
-	# (#0a2a66). The source logo is dark blue for light backgrounds, so its
-	# blue parts are recoloured to a light ice blue; the yellow stars stay.
-	python3 - "$REPO_ROOT/assets/png/Celestial-side.png" "$DEST/logo.ppm" <<'PY'
+	# The logo matches the userspace crash screen: the same Celestial.png,
+	# thumbnailed to 72 px and composited on the dark background (#14181d).
+	python3 - "$REPO_ROOT/config/includes.chroot/usr/share/celestial/crash/Celestial.png" "$DEST/logo.ppm" <<'PY'
 import sys
 from PIL import Image
 src, dst = sys.argv[1], sys.argv[2]
 im = Image.open(src).convert('RGBA')
-px = im.load()
-w, h = im.size
-for y in range(h):
-    for x in range(w):
-        r, g, b, a = px[x, y]
-        if a == 0:
-            continue
-        if b > r + 25 and b > g + 25:
-            lum = min(1.0, (r + g + b) / (3.0 * 137.0))
-            l = 0.72 + 0.28 * lum
-            px[x, y] = (int(255 * l), int(255 * l), 255, a)
-bg = Image.new('RGBA', im.size, (10, 42, 102, 255))
+im.thumbnail((72, 72), Image.LANCZOS)
+bg = Image.new('RGBA', im.size, (20, 24, 29, 255))
 bg.alpha_composite(im)
-nw = 420
-nh = round(h * nw / w)
-bg.resize((nw, nh), Image.LANCZOS).convert('RGB').save(dst)
+bg.convert('RGB').save(dst)
 PY
 	chmod 0644 "$DEST/logo.ppm"
 fi
@@ -79,7 +66,7 @@ podman run --rm -v "$SRC":/src -v "$DEST":/out "$CONTAINER_IMAGE" bash -c '
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq >/dev/null 2>&1
 	apt-get install -y -qq --no-install-recommends gcc libc6-dev libqrencode-dev >/dev/null 2>&1
-	gcc -O2 -Wall -Wextra -Werror -o /tmp/crash-screen /src/crash-screen.c -I/src -lqrencode
+	gcc -O2 -Wall -Wextra -Werror -o /tmp/crash-screen /src/crash-screen.c -I/src -lqrencode -lm
 	install -m 0755 /tmp/crash-screen /out/crash-screen
 '
 echo "I: built $DEST/crash-screen ($(stat -c %s "$DEST/crash-screen") bytes)"
