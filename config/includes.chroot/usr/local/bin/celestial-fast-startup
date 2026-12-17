@@ -228,10 +228,10 @@ logind_can_hibernate() {
 	if command -v busctl >/dev/null 2>&1; then
 		v=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 \
 			org.freedesktop.login1.Manager CanHibernate 2>/dev/null |
-			sed -n 's/^s "\{0,1\}\(yes\|no\|na\)"\{0,1\}$/\1/p')
+			sed -n 's/^s "\{0,1\}\(yes\|no\|na\|challenge\)"\{0,1\}$/\1/p')
 		[ -n "$v" ] || v=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
 			org.freedesktop.login1.Manager CanHibernate 2>/dev/null |
-			sed -n 's/^s "\{0,1\}\(yes\|no\|na\)"\{0,1\}$/\1/p')
+			sed -n 's/^s "\{0,1\}\(yes\|no\|na\|challenge\)"\{0,1\}$/\1/p')
 	fi
 	[ -n "$v" ] || v=$(systemctl show -p CanHibernate --value 2>/dev/null | tr -d '\n')
 	printf '%s' "$v"
@@ -245,7 +245,9 @@ can_hibernate() {
 	# before telling the user hibernation is unavailable.
 	while :; do
 		v=$(logind_can_hibernate)
-		case $v in yes | no) break ;; esac
+		# systemd replies "challenge" when hibernation works but the caller
+		# needs polkit authentication (an ordinary user running status/check).
+		case $v in yes | no) break ;; challenge) v=yes; break ;; esac
 		i=$((i + 1))
 		[ "$i" -ge 3 ] && break
 		sleep 1
@@ -586,6 +588,8 @@ fast_shutdown() {
 		return 1
 	fi
 
+	[ "$dry" = 0 ] && ensure_system_scope
+
 	blockers=$(shutdown_inhibitors)
 	if [ -n "$blockers" ]; then
 		warn "fast startup refused: a program holds a blocking shutdown inhibitor:"
@@ -711,6 +715,41 @@ greeter_shutdown() {
 	systemctl poweroff
 }
 
+# fast-shutdown logs every user out before it hibernates. When the desktop
+# entry starts it, pkexec gives us uid 0 but the process is still in that
+# user's systemd slice, so loginctl terminate-user would kill the helper before
+# it reaches systemctl hibernate. Move into a transient system scope outside
+# user.slice first (the greeter already runs this from a system unit and is
+# not moved). The ignored SIGHUP survives the closing terminal.
+in_user_slice() {
+	_cg=$(cat /proc/self/cgroup 2>/dev/null || true)
+	case $_cg in
+	*"/user.slice/"*) return 0 ;;
+	esac
+	return 1
+}
+
+ensure_system_scope() {
+	[ "${CELESTIAL_FAST_STARTUP_SCOPED:-0}" = 1 ] && return 0
+	[ -d /run/systemd/system ] || return 0
+	command -v systemd-run >/dev/null 2>&1 || return 0
+	in_user_slice || return 0
+	trap '' HUP
+	# systemd-run resets the signal mask for its command and the closing
+	# terminal sends SIGHUP: detach into a new session as well, and ignore
+	# SIGHUP in the shell fallback when setsid is not installed.
+	if command -v setsid >/dev/null 2>&1; then
+		systemd-run --scope --quiet \
+			--setenv=CELESTIAL_FAST_STARTUP_SCOPED=1 \
+			-- setsid -w "$SELF" fast-shutdown
+	else
+		systemd-run --scope --quiet \
+			--setenv=CELESTIAL_FAST_STARTUP_SCOPED=1 \
+			-- sh -c 'trap "" HUP; exec "$1" fast-shutdown' _ "$SELF"
+	fi
+	exit $?
+}
+
 verify_resume() {
 	is_live && return 0
 	pair=$(expected_resume)
@@ -798,7 +837,11 @@ status() {
 		printf '  %-18s %s\n' "GRUB drop-in" "missing (run 'celestial-fast-startup setup')"
 	fi
 	resume_arg=$(cmdline_resume)
-	printf '  %-18s %s\n' "kernel cmdline" "${resume_arg:+resume=$resume_arg}${resume_arg:-no resume= (a reboot is needed after setup)}"
+	if [ -n "$resume_arg" ]; then
+		printf '  %-18s %s\n' "kernel cmdline" "resume=$resume_arg"
+	else
+		printf '  %-18s %s\n' "kernel cmdline" "no resume= (a reboot is needed after setup)"
+	fi
 
 	if [ "$ENABLED" = yes ] && ! is_live && [ "$(can_hibernate)" = yes ] && resume_current; then
 		printf '  %-18s %s\n' "state" "ready: 'Shut Down (Fast Startup)' hibernates"

@@ -129,12 +129,17 @@ done
 # so the base tree's own modes are not what the image should ship.
 pack_tree() {
 	local src=$1 out=$2 comp=$3 level=${4:-} modes=${5:-}
-	local tag special allfile plist modefile start
+	local tag special allfile plist modefile start idroot
 	tag=_pack.$(basename "$out")
 	special=$WORK/pseudo-special.$(basename "$out").list
 	allfile=$WORK/pseudo-all.$(basename "$out").list
 	plist=$WORK/pseudo.$(basename "$out").list
 	modefile=$WORK/modes.$(basename "$out").txt
+	# The layer carries only changed files, so its /etc/passwd and /etc/group
+	# were pruned earlier. Take the ids from the base tree in that case.
+	idroot=$src
+	[ -f "$idroot/etc/passwd" ] || idroot=$BASE
+	[ -f "$idroot/etc/group" ] || idroot=$BASE
 
 	# The owners come from the tree's own /etc/passwd and /etc/group. Every path
 	# gets uid 0 gid 0, and the paths of config/special-modes.list get their real
@@ -142,8 +147,8 @@ pack_tree() {
 	: >"$special"
 	while read -r path mode owner group; do
 		[ -e "$src$path" ] || continue
-		uid=$(awk -F: -v n="$owner" '$1 == n { print $3; exit }' "$src/etc/passwd")
-		gid=$(awk -F: -v n="$group" '$1 == n { print $3; exit }' "$src/etc/group")
+		uid=$(awk -F: -v n="$owner" '$1 == n { print $3; exit }' "$idroot/etc/passwd")
+		gid=$(awk -F: -v n="$group" '$1 == n { print $3; exit }' "$idroot/etc/group")
 		[ -n "$uid" ] && [ -n "$gid" ] || die "no id for $owner:$group of $path"
 		printf '%s m %s %s %s\n' "$path" "$mode" "$uid" "$gid" >>"$special"
 	done <config/special-modes.list
@@ -191,14 +196,18 @@ release_compression() {
 	[ -n "$COMPRESSION_TYPE" ] || die "no --chroot-squashfs-compression-type in auto/config"
 }
 
+remove_tree() {
+	local path=$1
+	[ -e "$path" ] || [ -L "$path" ] || return 0
+	chmod -R u+w "$path" 2>/dev/null || true
+	rm -rf "$path"
+}
+
 copy_tree() {
 	local src=$1 dest=$2
 	# The binary tree comes out of an ISO, so its directories are read-only and
 	# a plain rm -rf cannot empty them again.
-	if [ -e "$dest" ]; then
-		chmod -R u+w "$dest" 2>/dev/null || true
-		rm -rf "$dest"
-	fi
+	remove_tree "$dest"
 	mkdir -p "$dest"
 	cp -a --reflink=auto "$src/." "$dest"/ 2>/dev/null ||
 		cp -a "$src/." "$dest"/
@@ -369,9 +378,11 @@ cmd_make_base() {
 	total=$(now)
 	[ -f "$REFERENCE" ] || die "no reference ISO at $REFERENCE"
 
-	if [ -e "$BASE" ]; then
+	if [ -e "$BASE" ] || [ -e "$BASEBIN" ] || [ -e "$WORK/work" ]; then
 		STEP "removing the old base"
-		rm -rf "$BASE"
+		remove_tree "$BASE"
+		remove_tree "$BASEBIN"
+		remove_tree "$WORK/work"
 	fi
 
 	STEP "building the base tree (the full pipeline, without the pack)"

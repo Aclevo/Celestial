@@ -80,7 +80,9 @@ loginctl)
 	esac
 	;;
 swapon | swapoff) exit 0 ;;
-busctl) exit 1 ;;
+busctl)
+	if [ -n "${STUB_BUSCTL:-}" ]; then printf '%s\n' "$STUB_BUSCTL"; exit 0; fi
+	exit 1 ;;
 blkid) printf '%s\n' "${STUB_UUID:-11111111-2222-3333-4444-555555555555}" ;;
 findmnt)
 	# The guest's layout: one ext4 root, no separate /boot. Reported so the
@@ -159,6 +161,7 @@ bw() {
 		--setenv STUB_CANHIB "${CANHIB:-yes}" \
 		--setenv STUB_SESSIONS "${SESSIONS:-}" \
 		--setenv STUB_INHIBIT "${INHIBIT:-}" \
+		--setenv STUB_BUSCTL "${STUB_BUSCTL:-}" \
 		--chdir "$REPO" \
 		-- "$@"
 }
@@ -390,6 +393,38 @@ EXPECT_NO_CALL='systemctl poweroff'
 EXPECT_RC=0
 case_run e2 "dispatcher with ENABLED=yes: the greeter's Shut Down hibernates" \
 	"$HELPER" greeter-shutdown
+
+# A second and further fast shutdown on the same provisioned machine must do
+# the same thing: nothing in the first hibernate leaves the next one refused.
+EXPECT='hibernating; the next power-on resumes the kernel'
+EXPECT_CALL='systemctl hibernate'
+EXPECT_NO_CALL='systemctl poweroff'
+EXPECT_RC=0
+case_run e2b "second greeter Shut Down on the same machine also hibernates" \
+	"$HELPER" greeter-shutdown
+
+# A desktop-session caller is moved into a system scope and detached from its
+# terminal before logout so loginctl terminate-user cannot kill the helper.
+# The sandbox has no systemd-run; check the helper carries that guard.
+if grep -q 'systemd-run --scope' "$HELPER" &&
+	grep -q 'setsid -w' "$HELPER" &&
+	grep -q 'CELESTIAL_FAST_STARTUP_SCOPED' "$HELPER"; then
+	printf 'PASS  %s\n' "fast shutdown detaches from the user slice and terminal before logout" | tee -a "$OUT"
+else
+	fail "fast shutdown does not leave the user slice before logging out"
+fi
+
+# systemd 256+ answers CanHibernate with "challenge" for an unprivileged
+# caller when the action only needs polkit authentication; treat it as yes.
+CANHIB=no STUB_BUSCTL='s "challenge"'
+EXPECT='hibernating; the next power-on resumes the kernel'
+EXPECT_CALL='systemctl hibernate'
+EXPECT_NO_CALL='systemctl poweroff'
+EXPECT_RC=0
+case_run e2c "logind challenge reply still counts as hibernate-capable" \
+	"$HELPER" greeter-shutdown
+STUB_BUSCTL=
+CANHIB=yes
 
 EXPECT='fast startup is now disabled'
 EXPECT_RC=0

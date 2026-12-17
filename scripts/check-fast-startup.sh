@@ -242,6 +242,29 @@ check_repo() {
 	else
 		fail "the Makefile has no test_fast_startup target"
 	fi
+
+	help=$repo/config/includes.chroot/usr/local/bin/celestial-fast-startup
+	if grep -q 'systemd-run --scope' "$help" &&
+		grep -q 'setsid -w' "$help" &&
+		grep -q 'CELESTIAL_FAST_STARTUP_SCOPED' "$help"; then
+		pass "fast shutdown leaves the user slice before logging out"
+	else
+		fail "fast shutdown is still in the user slice when it logs the user out"
+	fi
+	if grep -q 'challenge' "$help"; then
+		pass "logind's challenge answer is accepted"
+	else
+		fail "the helper rejects logind's challenge answer"
+	fi
+
+	fast_build=$repo/scripts/build-iso-fast.sh
+	if [ -f "$fast_build" ] && bash -n "$fast_build" 2>/dev/null &&
+		grep -q 'remove_tree "\$BASEBIN"' "$fast_build" &&
+		grep -q 'remove_tree "\$WORK/work"' "$fast_build"; then
+		pass "fast build --make-base clears base.binary and the work tree on a rebuild"
+	else
+		fail "fast build --make-base leaves base.binary or its work tree behind on a rebuild"
+	fi
 	if grep -q -- '--prompt' "$repo/scripts/smoke-console.py"; then
 		pass "smoke-console can wait for a root prompt"
 	else
