@@ -339,7 +339,10 @@ check_stage() {
 	check "installed: install snapshot listed" "$OUT/check-console.log" 'OK   the install-end snapshot is listed'
 	check "installed: snapper lists the install snapshot" "$OUT/check-console.log" 'OK   snapper lists the install-end snapshot'
 	check "installed: snapshot submenu in GRUB" "$OUT/check-console.log" 'OK   GRUB has the Celestial snapshots submenu'
-	check "installed: offline apt made a pre/post pair" "$OUT/check-console.log" 'OK   apt made a snapper pre/post pair'
+	check "installed: old 80snapper hook is disabled" "$OUT/check-console.log" 'OK   DISABLE_APT_SNAPSHOT disables the old 80snapper hook'
+	check "installed: old 80snapper hook has no pre/post invoke" "$OUT/check-console.log" 'OK   the old 80snapper apt hook has no pre/post invoke'
+	check "installed: offline apt made one pre-update snapshot" "$OUT/check-console.log" 'OK   apt made one pre-update snapshot'
+	check "installed: offline apt made no old snapper pre/post pair" "$OUT/check-console.log" 'OK   apt made no old snapper pre/post pair'
 	check "installed: test snapshot created" "$OUT/check-console.log" 'OK   created test snapshot'
 	check "installed: verifier found no fault" "$OUT/check-console.log" '^FAILURES=0$'
 	n=$(sed -n 's/^SNAPSHOT=\([0-9][0-9]*\)$/\1/p' "$OUT/check-console.log" | tail -1)

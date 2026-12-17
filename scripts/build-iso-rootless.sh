@@ -677,7 +677,7 @@ if [ "$RUN_GATES" -eq 1 ]; then
 	./scripts/check-package-manifest.sh "$BINARY/live/filesystem.squashfs" "$BINARY/live/filesystem.packages"
 	./scripts/check-image-hygiene.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-desktop-entries.sh "$BINARY/live/filesystem.squashfs"
-	./scripts/check-fast-startup.sh "$BINARY/live/filesystem.squashfs" || true
+	./scripts/check-fast-startup.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-recovery-mode.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-crash-ui.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-restart-options.sh "$BINARY/live/filesystem.squashfs"

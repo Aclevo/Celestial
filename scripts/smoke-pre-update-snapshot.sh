@@ -142,6 +142,15 @@ pre_list() {
 		case $desc in pre-update-*) printf '%s %s\n' "${d##*/}" "$desc" ;; esac
 	done | sort -n
 }
+count_type() {
+	snapper -c root list 2>/dev/null |
+		awk -F'|' -v t="$1" '{gsub(/ /, "", $2); if ($2 == t) n++} END {print n+0}'
+}
+count_total() {
+	for d in /.snapshots/[0-9]*; do
+		[ -f "$d/info.xml" ] && echo x
+	done | wc -l
+}
 apt_reinstall() { # apt_reinstall LOGFILE
 	_pool=/media/celestial/pool/main/b/bzip2
 	mkdir -p /media/celestial
@@ -166,10 +175,14 @@ prepare)
 first-apt)
 	rm -f /etc/celestial-pre-update-marker /etc/celestial-post-update-marker
 	printf 'before\n' >/etc/celestial-pre-update-marker
+	echo "TOTAL_BEFORE=$(count_total)"
+	echo "OLD_PAIR_BEFORE=$(count_type pre):$(count_type post)"
 	echo "PRE_BEFORE=$(pre_list | wc -l)"
 	apt_reinstall /var/tmp/apt-first.log
 	echo "APT1_RC=$?"
 	printf 'after\n' >/etc/celestial-post-update-marker
+	echo "OLD_PAIR_AFTER=$(count_type pre):$(count_type post)"
+	echo "TOTAL_AFTER=$(count_total)"
 	echo "PRE_AFTER=$(pre_list | wc -l)"
 	pre_list
 	n=$(pre_list | tail -1 | awk '{print $1}')
@@ -207,8 +220,8 @@ second-apt)
 	;;
 fail-apt)
 	# Force a real snapshot failure: skip the recent-snapshot window and
-	# replace snapper with a failing stub for this apt run. The existing
-	# snapper hook also fails, but guards itself.
+	# replace snapper with a failing stub for this apt run. The old Debian
+	# 80snapper hook is disabled, so only the Celestial helper runs.
 	cp /etc/celestial/pre-update-snapshot.conf /var/tmp/pre-update-snapshot.conf.save
 	sed -i 's/^MIN_INTERVAL=.*/MIN_INTERVAL=0/' /etc/celestial/pre-update-snapshot.conf
 	mv /usr/bin/snapper /usr/bin/snapper.celestial-test
@@ -337,6 +350,21 @@ if [ -n "$pre_count_before" ] && [ -n "$pre_count_after" ] &&
 	pass "pre-update snapshot count went from $pre_count_before to $pre_count_after"
 else
 	fail "pre-update snapshot count did not grow ($pre_count_before -> $pre_count_after)"
+fi
+old_before=$(sed -n 's/^OLD_PAIR_BEFORE=//p' "$OUT/first-apt.log" | tail -1)
+old_after=$(sed -n 's/^OLD_PAIR_AFTER=//p' "$OUT/first-apt.log" | tail -1)
+if [ -n "$old_before" ] && [ "$old_before" = "$old_after" ]; then
+	pass "first apt made no old snapper pre/post pair ($old_before)"
+else
+	fail "first apt made an old snapper pre/post pair ($old_before -> $old_after)"
+fi
+total_before=$(sed -n 's/^TOTAL_BEFORE=//p' "$OUT/first-apt.log" | tail -1)
+total_after=$(sed -n 's/^TOTAL_AFTER=//p' "$OUT/first-apt.log" | tail -1)
+if [ -n "$total_before" ] && [ -n "$total_after" ] &&
+	[ "$total_after" -eq $((total_before + 1)) ]; then
+	pass "first apt added exactly one snapshot ($total_before -> $total_after)"
+else
+	fail "first apt added more than one snapshot ($total_before -> $total_after)"
 fi
 n=$(sed -n 's/^PRE_SNAPSHOT_NUM=//p' "$OUT/first-apt.log" | tail -1)
 [ -n "$n" ] && pass "pre-update snapshot number: $n" || fail "no pre-update snapshot number"

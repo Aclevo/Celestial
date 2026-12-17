@@ -26,7 +26,7 @@ The documentation on configuring this project can be found here: https://debian-
 
 ## Building from source
 
-One command builds the ISO, runs the nine gates and writes the release files. The build needs root for `live-build`, a privileged container runtime, and about 15 GB of disk; it takes 30 to 90 minutes.
+One command builds the ISO, runs the ten gates and writes the release files. The build needs root for `live-build`, a privileged container runtime, and about 15 GB of disk; it takes 30 to 90 minutes.
 
 ```bash
 sudo apt install -y docker.io              # or podman, run as root

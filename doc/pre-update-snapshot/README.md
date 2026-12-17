@@ -32,9 +32,13 @@ Celestial snapshots submenu, Celestial Recovery and
   `/var/log/celestial/pre-update-snapshot.log`. `/var/log` is `@log`, so the log
   survives a rollback.
 
-The Debian snapper package's own `80snapper` apt pre/post pair still runs as
-before; the Celestial helper adds the named pre-update snapshot and its own
-retention. Both use the same snapper layout.
+Celestial turns off the Debian snapper package's own `80snapper` apt pre/post
+hook so one apt run takes only the named `pre-update-*` snapshot. The build
+config replaces `/etc/apt/apt.conf.d/80snapper` with a no-hook file and sets
+`DISABLE_APT_SNAPSHOT="yes"` in `/etc/default/snapper`; the Calamares target
+setup keeps that setting for the installed system. snapper itself, its root
+config and its snapshot layout stay available for recovery, rollback and
+manual snapshots.
 
 ## Hook points
 
@@ -121,6 +125,8 @@ The same snapshot can be restored from a read-only snapshot boot with
 - `config/includes.chroot/usr/local/sbin/celestial-pre-update-snapshot`
 - `config/includes.chroot/etc/celestial/pre-update-snapshot.conf`
 - `config/includes.chroot/etc/apt/apt.conf.d/80celestial-pre-update-snapshot`
+- `config/includes.chroot/etc/apt/apt.conf.d/80snapper` - disabled Debian hook
+- `config/includes.chroot/etc/default/snapper` - `DISABLE_APT_SNAPSHOT="yes"`
 - `scripts/check-pre-update-snapshot.sh` - build gate (source tree or sealed
   squashfs)
 - `scripts/smoke-pre-update-snapshot.sh` - QEMU test harness

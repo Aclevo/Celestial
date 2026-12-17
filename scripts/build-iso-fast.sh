@@ -468,7 +468,7 @@ cmd_release() {
 		./scripts/check-package-manifest.sh "$RELBIN/live/filesystem.squashfs" "$RELBIN/live/filesystem.packages"
 		./scripts/check-image-hygiene.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-desktop-entries.sh "$RELBIN/live/filesystem.squashfs"
-		./scripts/check-fast-startup.sh "$RELBIN/live/filesystem.squashfs" || true
+		./scripts/check-fast-startup.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-recovery-mode.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-crash-ui.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-restart-options.sh "$RELBIN/live/filesystem.squashfs"
@@ -525,7 +525,7 @@ PYMODES
 	./scripts/check-package-manifest.sh "$RELBIN/live/filesystem.squashfs" "$RELBIN/live/filesystem.packages"
 	./scripts/check-image-hygiene.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-desktop-entries.sh "$RELBIN/live/filesystem.squashfs"
-	./scripts/check-fast-startup.sh "$RELBIN/live/filesystem.squashfs" || true
+	./scripts/check-fast-startup.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-recovery-mode.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-crash-ui.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-restart-options.sh "$RELBIN/live/filesystem.squashfs"

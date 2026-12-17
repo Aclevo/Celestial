@@ -2,7 +2,7 @@ name: build-iso
 
 # Build and check policy:
 #   - pull requests, ordinary pushes to main, and manual runs build the ISO and
-#     run the same nine gates as `make check` against the sealed squashfs.
+#     run the same ten gates as `make check` against the sealed squashfs.
 #   - workflow artifacts hold only the small metadata files, never the ISO.
 #   - a draft release is created only for a newly pushed version tag (v*) or a
 #     manual run with a new release_tag input.
@@ -101,7 +101,7 @@ jobs:
             --reference "$REFERENCE_ISO" \
             --work "$ROOTLESS_WORK" 2>&1 | tee build.log
 
-      - name: Run the nine build gates (same as make check)
+      - name: Run the ten build gates (same as make check)
         run: |
           set -euo pipefail
           make check \

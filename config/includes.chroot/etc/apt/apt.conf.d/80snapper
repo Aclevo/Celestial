@@ -1,0 +1,8 @@
+// Celestial: the Debian snapper apt pre/post hook is disabled.
+// The package ships an 80snapper file that takes its own "apt" pre/post
+// snapshot pair. Celestial takes one named pre-update snapshot before package
+// changes through /etc/apt/apt.conf.d/80celestial-pre-update-snapshot and
+// /usr/local/sbin/celestial-pre-update-snapshot, so this file carries no apt
+// pre/post invoke commands.
+// snapper itself, its root config and its snapshot layout stay in place for
+// recovery, rollback and manual snapshots.

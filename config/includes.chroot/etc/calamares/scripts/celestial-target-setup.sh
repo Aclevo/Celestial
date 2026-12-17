@@ -83,11 +83,11 @@ chown root:root /etc/snapper/configs/root
 
 if [ -f /etc/default/snapper ]; then
 	sed -i -e 's|^SNAPPER_CONFIGS=.*|SNAPPER_CONFIGS="root"|' \
-		-e 's|^DISABLE_APT_SNAPSHOT=.*|DISABLE_APT_SNAPSHOT="no"|' /etc/default/snapper
+		-e 's|^DISABLE_APT_SNAPSHOT=.*|DISABLE_APT_SNAPSHOT="yes"|' /etc/default/snapper
 else
-	printf 'SNAPPER_CONFIGS="root"\nDISABLE_APT_SNAPSHOT="no"\n' >/etc/default/snapper
+	printf 'SNAPPER_CONFIGS="root"\nDISABLE_APT_SNAPSHOT="yes"\n' >/etc/default/snapper
 fi
-say "snapper: root config on / with snapshots in /.snapshots"
+say "snapper: root config on / with snapshots in /.snapshots; Debian 80snapper apt hook disabled"
 
 # The timers and the GRUB snapshot watcher start with the installed system.
 systemctl enable snapper-timeline.timer snapper-cleanup.timer >/dev/null 2>&1 || true

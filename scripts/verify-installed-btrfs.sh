@@ -152,6 +152,15 @@ has "GRUB boots @ explicitly" "$(cat /proc/cmdline)" "rootflags=subvol=@"
 
 grep -q '^SNAPPER_CONFIGS="root"' /etc/default/snapper 2>/dev/null &&
 	ok "SNAPPER_CONFIGS names root" || bad "SNAPPER_CONFIGS does not name root"
+grep -q '^DISABLE_APT_SNAPSHOT="yes"' /etc/default/snapper 2>/dev/null &&
+	ok "DISABLE_APT_SNAPSHOT disables the old 80snapper hook" ||
+	bad "DISABLE_APT_SNAPSHOT does not disable the old 80snapper hook"
+if [ -f /etc/apt/apt.conf.d/80snapper ] &&
+	grep -Eq 'DPkg::(Pre|Post)-Invoke' /etc/apt/apt.conf.d/80snapper; then
+	bad "the old 80snapper apt hook still defines a pre/post invoke"
+else
+	ok "the old 80snapper apt hook has no pre/post invoke"
+fi
 grep -q '^SUBVOLUME="/"' /etc/snapper/configs/root 2>/dev/null &&
 	ok "snapper config points at /" || bad "snapper config is missing"
 snapper -c root list >/dev/null 2>&1 && ok "snapper reads the root config" ||
@@ -187,7 +196,8 @@ systemctl is-active graphical.target >/dev/null 2>&1 &&
 # The desktop itself is checked by the harness after it logs in at the greeter;
 # nobody is logged in here yet, so plasmashell is not expected at this point.
 
-# An offline apt run from the medium must make a snapper pre/post pair.
+# An offline apt run from the medium must make exactly one Celestial
+# pre-update snapshot and no old snapper apt pre/post pair.
 mkdir -p /media/celestial
 if mount -o ro /dev/sr0 /media/celestial 2>/dev/null; then
 	# The medium's pool carries the packages the installer needs, not
@@ -205,7 +215,16 @@ if mount -o ro /dev/sr0 /media/celestial 2>/dev/null; then
 		snapper -c root list 2>/dev/null |
 			awk -F'|' -v t="$1" '{gsub(/ /, "", $2); if ($2 == t) n++} END {print n+0}'
 	}
+	count_pre_update() {
+		for d in /.snapshots/[0-9]*; do
+			[ -f "$d/info.xml" ] || continue
+			sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$d/info.xml" 2>/dev/null |
+				head -1 | grep -q '^pre-update-' && echo x
+		done | wc -l
+	}
 	pre=$(count_type pre)
+	post=$(count_type post)
+	pupdate=$(count_pre_update)
 	if [ -n "$deb" ]; then
 		# apt answered "Pathname to install is not absolute" for the same file
 		# when it was given as a full path, so give it the ./ form from the
@@ -220,10 +239,20 @@ if mount -o ro /dev/sr0 /media/celestial 2>/dev/null; then
 	else
 		bad "no bzip2 .deb in the medium pool ($(ls /media/celestial/pool/main/b/ 2>/dev/null | head -3 | tr '\n' ' '))"
 	fi
-	post=$(count_type post)
-	[ "$post" -gt 0 ] && ok "apt made a snapper pre/post pair" ||
-		bad "apt made no snapper post snapshot (pre $pre, post $post)"
-	echo "APT_PAIR=pre:$pre post:$post"
+	pre_after=$(count_type pre)
+	post_after=$(count_type post)
+	pupdate_after=$(count_pre_update)
+	if [ "$pupdate_after" -eq $((pupdate + 1)) ]; then
+		ok "apt made one pre-update snapshot"
+	else
+		bad "apt made $((pupdate_after - pupdate)) pre-update snapshots (expected 1)"
+	fi
+	if [ "$pre_after" -eq "$pre" ] && [ "$post_after" -eq "$post" ]; then
+		ok "apt made no old snapper pre/post pair"
+	else
+		bad "apt made an old snapper pre/post pair (pre $pre->$pre_after, post $post->$post_after)"
+	fi
+	echo "APT_PAIR=pre:$pre>$pre_after post:$post>$post_after pre_update:$pupdate>$pupdate_after"
 	umount /media/celestial
 else
 	bad "the medium is not at /dev/sr0"

@@ -130,6 +130,21 @@ else
 	fail "apt hook has no failure guard"
 fi
 
+# The Debian snapper package's own 80snapper pre/post pair stays off, so one
+# apt run makes only the named Celestial pre-update snapshot.
+oldhook=$(cat_of /etc/apt/apt.conf.d/80snapper)
+if printf '%s' "$oldhook" | grep -Eq 'DPkg::(Pre|Post)-Invoke'; then
+	fail "the Debian 80snapper hook still defines a DPkg pre/post invoke"
+else
+	pass "the Debian 80snapper pre/post hook is disabled"
+fi
+snapdefault=$(cat_of /etc/default/snapper)
+if printf '%s\n' "$snapdefault" | grep -Fqx 'DISABLE_APT_SNAPSHOT="yes"'; then
+	pass "/etc/default/snapper sets DISABLE_APT_SNAPSHOT=\"yes\""
+else
+	fail "/etc/default/snapper does not set DISABLE_APT_SNAPSHOT=\"yes\""
+fi
+
 # ---- config ----------------------------------------------------------------
 conf=$(cat_of /etc/celestial/pre-update-snapshot.conf)
 for needle in 'SNAPSHOT_PREFIX="pre-update"' 'MIN_INTERVAL=3600' \
@@ -144,7 +159,7 @@ done
 doc=$REPO_ROOT/doc/pre-update-snapshot/README.md
 for needle in 'DPkg::Pre-Invoke' 'pre-update-' 'MIN_INTERVAL' \
 	'KEEP_SNAPSHOTS' 'Celestial Recovery' 'Restore to a snapshot' \
-	'/var/log/celestial/pre-update-snapshot.log' 'Limits'; do
+	'/var/log/celestial/pre-update-snapshot.log' 'Limits' '80snapper'; do
 	grep -Fq -- "$needle" "$doc" 2>/dev/null &&
 		pass "doc covers '$needle'" ||
 		fail "doc does not cover '$needle'"

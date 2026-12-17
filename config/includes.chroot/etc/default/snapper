@@ -1,0 +1,12 @@
+## Path: System/Snapper
+
+## Type:        string
+## Default:     ""
+# List of snapper configurations.
+SNAPPER_CONFIGS=""
+
+# Celestial disables the Debian 80snapper apt pre/post pair. Automatic
+# snapshots come from /etc/apt/apt.conf.d/80celestial-pre-update-snapshot and
+# /usr/local/sbin/celestial-pre-update-snapshot instead. The installed system's
+# target setup sets SNAPPER_CONFIGS="root" and keeps this "yes".
+DISABLE_APT_SNAPSHOT="yes"
