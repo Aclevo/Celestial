@@ -65,6 +65,10 @@ check_crash_ui:
 check_boot_guard:
 	./scripts/check-boot-guard.sh
 
+.PHONY: check_pre_update_snapshot # assert automatic pre-update snapshots, hook, config and docs
+check_pre_update_snapshot:
+	./scripts/check-pre-update-snapshot.sh
+
 .PHONY: test_fast_startup # slow: install in QEMU, hibernate, assert the resume (ISO=path/to.iso)
 test_fast_startup:
 	./scripts/smoke-fast-startup.sh $(ISO)
@@ -73,8 +77,8 @@ test_fast_startup:
 test_fast_startup_selftest:
 	./scripts/smoke-fast-startup.sh --self-test
 
-.PHONY: check # run all nine gates against an existing squashfs (SQUASHFS=...)
-check: check_modes check_startup check_recovery check_restart_options check_crash_ui check_boot_guard
+.PHONY: check # run all ten gates against an existing squashfs (SQUASHFS=...)
+check: check_modes check_startup check_recovery check_restart_options check_crash_ui check_boot_guard check_pre_update_snapshot
 	./scripts/check-package-manifest.sh "$(SQUASHFS)" "$(MANIFEST)"
 	./scripts/check-image-hygiene.sh "$(SQUASHFS)"
 	./scripts/check-desktop-entries.sh "$(SQUASHFS)"
@@ -83,6 +87,7 @@ check: check_modes check_startup check_recovery check_restart_options check_cras
 	./scripts/check-restart-options.sh "$(SQUASHFS)"
 	./scripts/check-crash-ui.sh "$(SQUASHFS)"
 	./scripts/check-boot-guard.sh "$(SQUASHFS)"
+	./scripts/check-pre-update-snapshot.sh "$(SQUASHFS)"
 
 .PHONY: iso # build the ISO, gates and release files in the pinned container
 iso:

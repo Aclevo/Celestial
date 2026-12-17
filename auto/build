@@ -31,4 +31,5 @@ lb build noauto "${@}" 2>&1 | tee build.log
 ./scripts/check-restart-options.sh binary/live/filesystem.squashfs
 ./scripts/check-crash-ui.sh binary/live/filesystem.squashfs
 ./scripts/check-boot-guard.sh binary/live/filesystem.squashfs
+./scripts/check-pre-update-snapshot.sh binary/live/filesystem.squashfs
 chmod a+r live-image*.iso

@@ -670,9 +670,9 @@ chmod a+r "$REPO_ROOT/iso/$ISO_NAME"
 
 STEP "ISO: $REPO_ROOT/iso/$ISO_NAME ($(stat -c %s "$REPO_ROOT/iso/$ISO_NAME") bytes)"
 
-# 7. The nine gates, against the packed image.
+# 7. The ten gates, against the packed image.
 if [ "$RUN_GATES" -eq 1 ]; then
-	STEP "running the nine gates"
+	STEP "running the ten gates"
 	./scripts/check-special-modes.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-package-manifest.sh "$BINARY/live/filesystem.squashfs" "$BINARY/live/filesystem.packages"
 	./scripts/check-image-hygiene.sh "$BINARY/live/filesystem.squashfs"
@@ -682,4 +682,5 @@ if [ "$RUN_GATES" -eq 1 ]; then
 	./scripts/check-crash-ui.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-restart-options.sh "$BINARY/live/filesystem.squashfs"
 	./scripts/check-boot-guard.sh "$BINARY/live/filesystem.squashfs"
+	./scripts/check-pre-update-snapshot.sh "$BINARY/live/filesystem.squashfs"
 fi

@@ -463,7 +463,7 @@ cmd_release() {
 		rm -f "$RELBIN/live/00-base.squashfs"
 		cp -f "$MERGESQ" "$RELBIN/live/filesystem.squashfs"
 		pack_iso "$RELBIN" "$RELEASE_ISO"
-		STEP "running the nine gates"
+		STEP "running the ten gates"
 		./scripts/check-special-modes.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-package-manifest.sh "$RELBIN/live/filesystem.squashfs" "$RELBIN/live/filesystem.packages"
 		./scripts/check-image-hygiene.sh "$RELBIN/live/filesystem.squashfs"
@@ -473,6 +473,7 @@ cmd_release() {
 		./scripts/check-crash-ui.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-restart-options.sh "$RELBIN/live/filesystem.squashfs"
 		./scripts/check-boot-guard.sh "$RELBIN/live/filesystem.squashfs"
+		./scripts/check-pre-update-snapshot.sh "$RELBIN/live/filesystem.squashfs"
 		STEP "release build ready in $(($(now) - total))s: $RELEASE_ISO"
 		return 0
 	fi
@@ -519,7 +520,7 @@ PYMODES
 
 	pack_iso "$RELBIN" "$RELEASE_ISO"
 
-	STEP "running the nine gates"
+	STEP "running the ten gates"
 	./scripts/check-special-modes.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-package-manifest.sh "$RELBIN/live/filesystem.squashfs" "$RELBIN/live/filesystem.packages"
 	./scripts/check-image-hygiene.sh "$RELBIN/live/filesystem.squashfs"
@@ -529,6 +530,7 @@ PYMODES
 	./scripts/check-crash-ui.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-restart-options.sh "$RELBIN/live/filesystem.squashfs"
 	./scripts/check-boot-guard.sh "$RELBIN/live/filesystem.squashfs"
+	./scripts/check-pre-update-snapshot.sh "$RELBIN/live/filesystem.squashfs"
 
 	STEP "release build ready in $(($(now) - total))s: $RELEASE_ISO"
 }
