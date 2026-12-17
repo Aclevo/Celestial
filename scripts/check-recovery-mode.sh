@@ -75,6 +75,7 @@ for f in /usr/local/bin/celestial-recovery \
 	/usr/local/sbin/celestial-recovery-hardware \
 	/usr/local/sbin/celestial-snapshot-rollback \
 	/etc/calamares/scripts/celestial-recovery-install.sh \
+	/etc/calamares/scripts/celestial-install-complete.sh \
 	/etc/grub.d/42_celestial_recovery; do
 	check_exec "$f"
 done
@@ -101,7 +102,7 @@ if printf '%s' "$ui" | grep -q "gi.require_version('Vte', '2.91')"; then
 else
 	fail "the screen does not use Vte"
 fi
-tmp=$(mktemp -d)
+tmp=$(mktemp -d /var/tmp/check-recovery-mode.XXXXXX)
 printf '%s' "$ui" >"$tmp/celestial-recovery"
 if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2])' \
 	"$tmp/celestial-recovery" "$tmp/ui.pyc" 2>/dev/null; then
@@ -109,11 +110,130 @@ if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys
 else
 	fail "the screen does not compile"
 fi
+# Drive installer_done without a display: stub gi so the screen module loads,
+# then check the cancelled path (Calamares exits 0 without the marker), the
+# finished path (exit 0 with the marker) and the failed path.
+if python3 - "$tmp/celestial-recovery" "$tmp/install-complete" \
+	<<'PY' 2>"$tmp/installer-test.err"
+import importlib.machinery
+import importlib.util
+import os
+import sys
+import types
+
+gi = types.ModuleType('gi')
+gi.require_version = lambda *a, **k: None
+repo = types.ModuleType('gi.repository')
+
+class Stub:
+    def __getattr__(self, name):
+        return Stub()
+    def __call__(self, *a, **k):
+        return Stub()
+
+for name in ('Gtk', 'Gdk', 'GLib', 'Pango', 'Vte'):
+    setattr(repo, name, Stub())
+gi.repository = repo
+sys.modules['gi'] = gi
+sys.modules['gi.repository'] = repo
+
+screen_path, marker = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader('celestial_recovery', screen_path)
+spec = importlib.util.spec_from_loader('celestial_recovery', loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+mod.INSTALL_COMPLETE = marker
+
+class Widget:
+    def __init__(self):
+        self.text = ''
+        self.label = ''
+        self.visible = True
+    def set_text(self, text):
+        self.text = text
+    def set_label(self, label):
+        self.label = label
+    def set_visible(self, visible):
+        self.visible = visible
+
+class Buffer:
+    def set_text(self, text):
+        self.text = text
+
+class View:
+    def get_buffer(self):
+        return Buffer()
+
+class Fake:
+    def __init__(self):
+        self.lines = []
+        self.prog_title = Widget()
+        self.prog_status = Widget()
+        self.prog_btn = Widget()
+        self.prog_view = View()
+        self.page = None
+        self.reboot_after = False
+    def append(self, line):
+        self.lines.append(line)
+        return False
+    def show(self, name):
+        self.page = name
+    def installer_worker(self):
+        pass
+
+# Cancelled: Calamares exits 0 with no install-complete marker.
+if os.path.exists(marker):
+    os.unlink(marker)
+f = Fake()
+mod.Recovery.installer_done(f, 0)
+assert f.reboot_after is False, f.reboot_after
+assert f.prog_btn.label == 'Back to the menu', f.prog_btn.label
+assert 'cancel' in f.prog_status.text.lower(), f.prog_status.text
+assert 'reboot' not in f.prog_status.text.lower(), f.prog_status.text
+assert f.prog_btn.visible is True
+
+# Finished: exit 0 plus the marker shows success and offers a reboot.
+with open(marker, 'w') as handle:
+    handle.write('test\n')
+f = Fake()
+mod.Recovery.installer_done(f, 0)
+assert f.reboot_after is True, f.reboot_after
+assert f.prog_btn.label == 'Reboot now', f.prog_btn.label
+assert 'cancel' not in f.prog_status.text.lower(), f.prog_status.text
+
+# Non-zero status is a failure, even with a stale marker.
+f = Fake()
+mod.Recovery.installer_done(f, 1)
+assert f.reboot_after is False, f.reboot_after
+assert f.prog_btn.label == 'Back to the menu', f.prog_btn.label
+assert 'fail' in f.prog_status.text.lower(), f.prog_status.text
+
+# Starting the installer clears a stale marker before Calamares runs.
+class NoThread:
+    def __init__(self, *a, **k):
+        pass
+    def start(self):
+        pass
+mod.threading.Thread = NoThread
+with open(marker, 'w') as handle:
+    handle.write('stale\n')
+f = Fake()
+mod.Recovery.start_installer(f)
+assert not os.path.exists(marker)
+assert f.page == 'progress'
+PY
+then
+	pass "the reinstall cancelled path returns to the menu without a reboot"
+else
+	fail "the reinstall cancelled path is not handled"
+	cat "$tmp/installer-test.err" 2>/dev/null
+fi
 for helper in /usr/local/sbin/celestial-recovery-target \
 	/usr/local/sbin/celestial-recovery-repair \
 	/usr/local/sbin/celestial-recovery-hardware \
 	/usr/local/sbin/celestial-snapshot-rollback \
 	/etc/calamares/scripts/celestial-recovery-install.sh \
+	/etc/calamares/scripts/celestial-install-complete.sh \
 	/etc/grub.d/42_celestial_recovery; do
 	cat_of "$helper" >"$tmp/$(basename "$helper")"
 	if sh -n "$tmp/$(basename "$helper")" 2>/dev/null; then
@@ -220,6 +340,26 @@ mountconf=$(cat_of /etc/calamares/modules/mount.conf)
 printf '%s' "$mountconf" | grep -Fq -- '/run/live/medium' &&
 	pass "the installer bind-mounts the live medium for @recovery" ||
 	fail "the installer does not bind-mount the live medium"
+settings=$(cat_of /etc/calamares/settings.conf)
+printf '%s' "$settings" | grep -q 'shellprocess@install-complete' &&
+	pass "the installer sequence runs the install-complete job" ||
+	fail "the installer sequence has no install-complete job"
+if printf '%s' "$settings" | awk '
+	/^[[:space:]]*- umount[[:space:]]*$/ { u = NR }
+	/shellprocess@install-complete/ { c = NR }
+	END { exit !(u && c && c > u) }'; then
+	pass "the install-complete job runs after umount"
+else
+	fail "the install-complete job does not run after umount"
+fi
+complete_cfg=$(cat_of /etc/calamares/modules/shellprocess-install-complete.conf)
+printf '%s' "$complete_cfg" | grep -q 'dontChroot: true' &&
+	pass "the install-complete job runs on the live system" ||
+	fail "the install-complete job does not set dontChroot: true"
+complete_sh=$(cat_of /etc/calamares/scripts/celestial-install-complete.sh)
+printf '%s' "$complete_sh" | grep -Fq -- '/run/celestial-recovery/install-complete' &&
+	pass "the install-complete job writes the marker" ||
+	fail "the install-complete job does not write the marker"
 hardware=$(cat_of /usr/local/sbin/celestial-recovery-hardware)
 printf '%s' "$hardware" | grep -Fq -- 'smartctl -H -A' &&
 	pass "the hardware helper runs smartctl read-only" ||
