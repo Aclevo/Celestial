@@ -157,12 +157,26 @@ printf '%s' "$success" | grep -qx 'WantedBy=graphical.target' &&
 # ---- safe mode ------------------------------------------------------------
 safe=$(cat_of /etc/grub.d/42_celestial_safe_mode)
 for needle in "Celestial (safe mode)" '--id celestial-safe-mode' \
-	'systemd.unit=multi-user.target' 'nomodeset' 'celestial.safe=1' \
+	'systemd.unit=multi-user.target' 'systemd.mask=sddm.service' \
+	'systemd.mask=celestial-recovery.service' 'nomodeset' 'celestial.safe=1' \
 	'rootflags=subvol=@' '/@/boot/vmlinuz-'; do
 	printf '%s' "$safe" | grep -Fq -- "$needle" &&
 		pass "safe-mode entry has '$needle'" ||
 		fail "safe-mode entry is missing '$needle'"
 done
+# systemd resolves Conflicts= before checking ConditionKernelCommandLine, so
+# the recovery unit's Conflicts=getty@tty1 drops the tty1 login whenever the
+# unit is wanted, even on safe-mode boots where its condition is false. Safe
+# mode must mask it so getty@tty1 starts on machines with no serial console.
+recunit=$(cat_of /etc/systemd/system/celestial-recovery.service)
+if printf '%s' "$recunit" | grep -Eq '^Conflicts=.*getty@tty1\.service' &&
+	printf '%s' "$recunit" | grep -qx 'WantedBy=multi-user.target'; then
+	printf '%s' "$safe" | grep -Fq 'systemd.mask=celestial-recovery.service' &&
+		pass "safe mode masks the recovery unit that conflicts with getty@tty1" ||
+		fail "safe mode does not mask celestial-recovery.service; getty@tty1 will not start"
+else
+	pass "recovery unit does not conflict with getty@tty1"
+fi
 cmd=$(cat_of /usr/local/bin/celestial-safe-mode)
 printf '%s' "$cmd" | grep -Fq 'next_entry=celestial-safe-mode' &&
 	pass "celestial-safe-mode sets next_entry" ||

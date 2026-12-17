@@ -115,6 +115,13 @@ It boots the installed `@` subvolume with:
 - `rootflags=subvol=@`
 - `systemd.unit=multi-user.target` and `systemd.mask=sddm.service` - no display
   manager, no Plasma, no compositor; console logins are available;
+- `systemd.mask=celestial-recovery.service` - `celestial-recovery.service` is
+  wanted by `multi-user.target` and declares `Conflicts=getty@tty1.service`.
+  systemd applies that conflict before it evaluates the recovery unit's
+  `ConditionKernelCommandLine=celestial.recovery=1`, so the `getty@tty1` start
+  job is dropped on every multi-user boot. Masking the recovery unit in safe
+  mode lets `getty@tty1` start for the local console login on machines without
+  a serial console;
 - `nomodeset` - no kernel mode setting, for graphics troubleshooting;
 - `celestial.safe=1` - the boot guard marks this as a deliberate troubleshooting
   boot: it clears `next_entry`, resets the failure counter and never counts safe
