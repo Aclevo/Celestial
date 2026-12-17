@@ -1,12 +1,12 @@
 #!/bin/sh
 # Phase 4 rebrand: the OS identity files must read
-# "Celestial Linux 5.0.0 (Debian 13.8)" instead of the Debian strings.
+# "Celestial Linux 5.2 (Debian 13.8)" instead of the Debian strings.
 set -e
 
 cat > /usr/lib/os-release <<'OSRELEASE'
-PRETTY_NAME="Celestial Linux 5.0.0 (Debian 13.8)"
+PRETTY_NAME="Celestial Linux 5.2 (Debian 13.8)"
 NAME="Celestial Linux"
-VERSION="5.0.0 (Debian 13.8 trixie)"
+VERSION="5.2 (Debian 13.8 trixie)"
 VERSION_ID="13"
 VERSION_CODENAME=trixie
 ID=celestial
@@ -16,5 +16,5 @@ OSRELEASE
 # /etc/os-release is a symlink to /usr/lib/os-release on merged-/usr systems.
 ln -sf ../usr/lib/os-release /etc/os-release
 
-printf 'Celestial Linux 5.0.0 (Debian 13.8) \n \l\n\n' > /etc/issue
-printf 'Celestial Linux 5.0.0 (Debian 13.8)\n' > /etc/issue.net
+printf 'Celestial Linux 5.2 (Debian 13.8) \n \l\n\n' > /etc/issue
+printf 'Celestial Linux 5.2 (Debian 13.8)\n' > /etc/issue.net

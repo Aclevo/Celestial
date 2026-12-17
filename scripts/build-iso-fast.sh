@@ -56,7 +56,7 @@ cd "$REPO_ROOT"
 mkdir -p "${CELESTIAL_FAST_WORK:-$REPO_ROOT/.fast-build}"
 WORK=$(cd "${CELESTIAL_FAST_WORK:-$REPO_ROOT/.fast-build}" && pwd)
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
-REFERENCE=${CELESTIAL_REFERENCE_ISO:-$REPO_ROOT/iso/celestial-5.0.0-rootless-amd64.iso}
+REFERENCE=${CELESTIAL_REFERENCE_ISO:-$REPO_ROOT/iso/celestial-5.2-rootless-amd64.iso}
 PROCESSORS=$(nproc 2>/dev/null || echo 2)
 MODE=
 CHANGES=()
@@ -74,8 +74,8 @@ MERGE=$WORK/merge
 MERGESQ=$WORK/merge.squashfs
 RELBIN=$WORK/rel.binary
 
-VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.0.0)
-VERSION=${VERSION:-5.0.0}
+VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.2)
+VERSION=${VERSION:-5.2}
 TEST_ISO=$REPO_ROOT/iso/celestial-${VERSION}-rootless-amd64-test.iso
 RELEASE_ISO=$REPO_ROOT/iso/celestial-${VERSION}-rootless-amd64.iso
 

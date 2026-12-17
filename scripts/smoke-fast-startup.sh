@@ -6,14 +6,14 @@
 # This harness is slow (a full unattended install plus one memory write) and
 # opt-in:
 #
-#   scripts/smoke-fast-startup.sh iso/celestial-5.0.0-debian-trixie-amd64.iso
+#   scripts/smoke-fast-startup.sh iso/celestial-5.2-debian-trixie-amd64.iso
 #   scripts/smoke-fast-startup.sh -m 2048 -s 16 -k path/to.iso
 #   scripts/smoke-fast-startup.sh -d /var/tmp/cfs-disk.img path/to.iso  # reuse an install
 #   scripts/smoke-fast-startup.sh --self-test      # fixtures only, no ISO or QEMU
 #   scripts/smoke-fast-startup.sh --print-preseed  # show the d-i preseed
 #   scripts/smoke-fast-startup.sh --dry-run path/to.iso   # print the QEMU commands
 #   scripts/smoke-fast-startup.sh --stock-iso debian-netinst.iso  # no Celestial ISO
-#   scripts/smoke-fast-startup.sh --celestial-iso celestial-5.0.0.iso  # released image
+#   scripts/smoke-fast-startup.sh --celestial-iso celestial-5.2.iso  # released image
 #   scripts/smoke-fast-startup.sh --cycles 3 path/to.iso          # repeat the cycle
 #   scripts/smoke-fast-startup.sh --scenario all --live-iso live.iso netinst.iso
 #                                  # every refusal/fallback path in real guests

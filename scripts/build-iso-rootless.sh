@@ -142,8 +142,8 @@ podman info >/dev/null 2>&1 || die "podman is not usable as this user"
 [ -n "$REFERENCE" ] || die "no reference ISO: pass --reference ISO or set CELESTIAL_REFERENCE_ISO"
 [ -f "$REFERENCE" ] || die "no ISO at '$REFERENCE'"
 
-VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.0.0)
-VERSION=${VERSION:-5.0.0}
+VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.2)
+VERSION=${VERSION:-5.2}
 case $MODE in
 release) ISO_NAME="celestial-${VERSION}-rootless-amd64.iso" ;;
 test) ISO_NAME="celestial-${VERSION}-rootless-amd64-test.iso" ;;
