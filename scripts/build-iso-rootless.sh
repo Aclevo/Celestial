@@ -216,6 +216,30 @@ cp -a config/includes.chroot/. "$ROOTFS"/
 	die "usr/lib/live/config/0035-celestial-live-user is not executable in the tree"
 STEP "includes.chroot copied: live user component $(stat -c %a "$ROOTFS/usr/lib/live/config/0035-celestial-live-user"), fast-startup $(stat -c %a "$ROOTFS/usr/local/bin/celestial-fast-startup")"
 
+# 2c. The root build runs config/hooks/normal/0920-brand-os-identity.hook.chroot,
+#     which writes /usr/lib/os-release, /etc/issue and /etc/issue.net. This build
+#     never runs chroot hooks, so write the same identity files here from the
+#     version in the Makefile. Without this the image keeps the reference ISO's
+#     version in os-release, /etc/issue and the boot menus.
+STEP "branding the OS identity with version $VERSION"
+cat >"$ROOTFS/usr/lib/os-release" <<EOF
+PRETTY_NAME="Celestial Linux $VERSION (Debian 13.8)"
+NAME="Celestial Linux"
+VERSION="$VERSION (Debian 13.8 trixie)"
+VERSION_ID="13"
+VERSION_CODENAME=trixie
+ID=celestial
+ID_LIKE=debian
+EOF
+ln -sf ../usr/lib/os-release "$ROOTFS/etc/os-release"
+printf 'Celestial Linux %s (Debian 13.8) \n \\l\n\n' "$VERSION" >"$ROOTFS/etc/issue"
+printf 'Celestial Linux %s (Debian 13.8)\n' "$VERSION" >"$ROOTFS/etc/issue.net"
+# Drop wallpapers from an earlier version copied over with the reference tree.
+for old in "$ROOTFS"/usr/share/wallpapers/Celestial-*; do
+	[ -d "$old" ] || continue
+	[ "$(basename "$old")" = "Celestial-$VERSION" ] || rm -rf "$old"
+done
+
 # 3. The firmware policy of this turn. Two hooks decide it:
 #    config/hooks/normal/0800-remove-large-firmware.hook.chroot purges firmware
 #    packages and deletes the server NIC folders; its package list is read here
@@ -641,6 +665,27 @@ fi
 #    same way live-build runs it.
 STEP "trimming the installer pool"
 (cd "$BINARY" && sh "$REPO_ROOT/config/hooks/normal/0900-remove-large-firmware.hook.binary")
+
+# 5b. Brand the boot menus and the binary metadata with $VERSION. The root build
+#     gets these from config/bootloaders and the 0905 binary hook; this build
+#     copies the binary tree from the reference ISO, so the menu titles,
+#     .disk/info, the Release description and .disk/mkisofs would otherwise keep
+#     the reference version.
+STEP "branding the boot menus and Release metadata with version $VERSION"
+for f in "$BINARY/isolinux/menu.cfg" "$BINARY/isolinux/live.cfg" \
+	"$BINARY/boot/grub/live-theme/theme.txt"; do
+	[ -f "$f" ] || continue
+	sed -i -E "s/Celestial Linux [0-9]+\.[0-9]+(\.[0-9]+)?/Celestial Linux $VERSION/g" "$f"
+done
+printf 'Celestial Linux %s (Debian 13.8) - Live amd64 Binary\n' "$VERSION" >"$BINARY/.disk/info"
+if [ -f "$BINARY/dists/trixie/Release" ]; then
+	sed -i -E "s/^(Description: Celestial Linux) [0-9]+\.[0-9]+(\.[0-9]+)?/\1 $VERSION/" \
+		"$BINARY/dists/trixie/Release"
+fi
+if [ -f "$BINARY/.disk/mkisofs" ]; then
+	sed -i -E "s/Celestial Linux [0-9]+\.[0-9]+(\.[0-9]+)?/Celestial Linux $VERSION/g; s/Celestial-[0-9]+\.[0-9]+(\.[0-9]+)?/Celestial-$VERSION/g" \
+		"$BINARY/.disk/mkisofs"
+fi
 
 # 5a. The Calamares installer medium. Remove the Debian installer payload and
 #     its menu entries, add the Calamares boot entry to isolinux and GRUB, and
