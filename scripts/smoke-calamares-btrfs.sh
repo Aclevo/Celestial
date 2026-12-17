@@ -688,9 +688,21 @@ recovery_installed_stage() {
 
 	# Existing tiles still open. Terminal, Root shell and Repair open pages;
 	# the snapshot list and the reinstall confirmation are checked too.
-	qmp click:360,338 sleep:3 shot:43-terminal
+	qmp click:360,338 sleep:3
+	qmp 'type:echo abc' key:ret sleep:2 shot:43-terminal
+	qmp ocr >"$OUT/recovery-installed-terminal-ocr.txt" 2>&1 || true
+	check "installed-recovery: Terminal runs commands as the live user" \
+		"$OUT/recovery-installed-terminal-ocr.txt" 'abc'
+	check "installed-recovery: Terminal prompt is the live user" \
+		"$OUT/recovery-installed-terminal-ocr.txt" 'user@debian'
 	qmp click:160,716 sleep:2
-	qmp click:940,338 sleep:3 shot:43-rootshell
+	qmp click:940,338 sleep:3
+	qmp 'type:echo xyz' key:ret sleep:2 shot:43-rootshell
+	qmp ocr >"$OUT/recovery-installed-rootshell-ocr.txt" 2>&1 || true
+	check "installed-recovery: Root shell runs commands as root" \
+		"$OUT/recovery-installed-rootshell-ocr.txt" 'xyz'
+	check "installed-recovery: Root shell prompt is root" \
+		"$OUT/recovery-installed-rootshell-ocr.txt" 'root@debian'
 	qmp click:160,716 sleep:2
 	qmp click:360,216 sleep:3
 	qmp wait:'snapshots. The newest is.*selected':120 shot:43-snapshots ||

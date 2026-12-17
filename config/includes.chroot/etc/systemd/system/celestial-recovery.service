@@ -16,9 +16,14 @@ Type=simple
 # Root: every task on this screen needs it, and no polkit agent runs here.
 Environment=HOME=/root
 Environment=TERM=linux
+# Give X, GTK and VTE the same cursor theme and stop the X server screensaver
+# and DPMS from blanking the display and hiding the pointer after idle.
+Environment=XCURSOR_THEME=Adwaita
+Environment=XCURSOR_SIZE=24
 # One X server and one client. There is no window manager: the screen is a
 # single window that sets its own size, so no session manager is needed.
-ExecStart=/usr/bin/xinit /usr/local/bin/celestial-recovery -- :0 vt1 -nolisten tcp
+# -s 0 turns the X screen saver off and -dpms disables monitor blanking.
+ExecStart=/usr/bin/xinit /usr/local/bin/celestial-recovery -- :0 vt1 -nolisten tcp -s 0 -dpms
 Restart=no
 StandardOutput=journal
 StandardError=journal
