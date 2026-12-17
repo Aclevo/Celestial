@@ -207,19 +207,25 @@ PY
 	fi
 }
 
-check_crash_ui_ocr() { # check_crash_ui_ocr PREFIX PNG
-	local prefix=$1 png=$2 ocr="$WORK/ocr-$1.txt" needle
+check_crash_ui_ocr() { # check_crash_ui_ocr PREFIX PNG [EXPECTED_BUTTON]
+	local prefix=$1 png=$2 expected=${3:-} ocr="$WORK/ocr-$1.txt" needle
 	ocr_png "$png" "$ocr"
 	for needle in 'Celestial ran into a problem' \
 		'The kernel stopped with a panic' 'STOP CODE' 'KERNEL PANIC' \
-		'Scan for help' 'Show details' 'Restart options' \
-		'Close screen'; do
+		'Scan for help' 'Show details' 'Restart options'; do
 		if ocr_has "$ocr" "$needle"; then
 			pass "$prefix: OCR sees '$needle'"
 		else
 			fail "$prefix: OCR does not see '$needle'"
 		fi
 	done
+	if [ -n "$expected" ]; then
+		if ocr_has "$ocr" "$expected"; then
+			pass "$prefix: OCR sees '$expected'"
+		else
+			fail "$prefix: OCR does not see '$expected'"
+		fi
+	fi
 }
 
 check_same_screen() { # check_same_screen USER_PNG KERNEL_PNG
@@ -302,7 +308,7 @@ live_run() { # live_run NAME ISO_OR_EMPTY
 	sleep 4
 	qmp shot:crash-user-main-$name || fail "live: userspace main screenshot failed"
 	check_dark_palette "live userspace" "$OUT/crash-user-main-$name.png"
-	check_crash_ui_ocr "live userspace" "$OUT/crash-user-main-$name.png"
+	check_crash_ui_ocr "live userspace" "$OUT/crash-user-main-$name.png" 'Close screen'
 	qmp key:esc sleep:1 || true
 	python3 "$HERE/serial-run.py" --sock "$SERIAL_SOCK" --user user --pass live \
 		--boot-timeout 300 --log "$WORK/user-screen-stop.log" \

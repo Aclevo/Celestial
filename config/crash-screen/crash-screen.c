@@ -12,7 +12,8 @@
  * The screen layout, palette, fonts, wording and keys match the userspace
  * crash screen: dark surface #14181d, Celestial blue #4040d9, the stop code
  * KERNEL_PANIC, the help-link QR code, D details, O Restart options, R restart
- * and Esc close. The kernel-specific countdown/progress bar and the saved log
+ * and Esc restart now on the main page (Esc goes back on subpages). The
+ * kernel-specific countdown/progress bar and the saved log
  * status sit below the stop-code card and at the bottom left.
  *
  * It needs no shell, no udev, no systemd and no GPU driver beyond the
@@ -1832,7 +1833,7 @@ static void render_main(struct screen *sc, struct crash_info *ci,
 			COL_PANEL, COL_BORDER, COL_WHITE);
 	draw_key_button(&p, 576, 660, 220, 64, "R", "Restart now", COL_BLUE,
 			COL_BLUE_LIGHT, COL_WHITE);
-	draw_key_button(&p, 808, 660, 210, 64, "Esc", "Close screen",
+	draw_key_button(&p, 808, 660, 210, 64, "Esc", "Restart now",
 			COL_PANEL, COL_BORDER, COL_BODY);
 	(void)bxx;
 	(void)byy;

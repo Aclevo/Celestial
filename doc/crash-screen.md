@@ -4,7 +4,7 @@ When the Celestial kernel panics, the machine shows the same dark Celestial
 crash screen as the Crash Screen Command (`celestial-crash-screen`): the
 Celestial logo, the sad face, **Celestial ran into a problem**, the **STOP
 CODE** card with `KERNEL_PANIC`, the help-link QR code, the key buttons (D
-Show details, O Restart options, R Restart now, Esc Close screen), a countdown
+Show details, O Restart options, R Restart now, Esc Restart now), a countdown
 with a progress bar and the log status. The SysRq panic
 (`echo c > /proc/sysrq-trigger`) and every other kernel panic use this screen.
 It saves the panic log on a best-effort basis and reboots by itself after about
@@ -125,8 +125,9 @@ any resolution.
 
 ### Reboot
 
-After the countdown (30 s), **R**, **Enter** on **Full restart**, or the close
-key (Esc/Q), `/init` calls `sync()` and `reboot(RB_AUTOBOOT)`. The crash kernel
+After the countdown (30 s), **R**, **Enter** on **Full restart**, or **Esc** on
+the main screen (or **Q** on any screen), `/init` calls `sync()` and
+`reboot(RB_AUTOBOOT)`. The crash kernel
 is not loaded as a normal boot target, so the firmware boots the machine
 normally. If reboot fails, it retries and then powers off. The **Restart
 options** page keeps the same countdown and three rows as the userspace screen:
@@ -149,7 +150,9 @@ screen**, the title **"Celestial ran into a problem"**, the message **"The
 kernel stopped with a panic."** for `KERNEL_PANIC`, the **STOP CODE** card with
 the yellow stop code and the panic reason, a **Scan for help** QR code, key
 buttons **D Show details**, **O Restart options**, **R Restart now** and **Esc
-Close screen**, and the note **"Saved locally. Nothing is uploaded."** The
+Restart now**, and the note **"Saved locally. Nothing is uploaded."** The userspace
+Crash Screen Command keeps **Esc Close screen** because its Esc really closes
+the screen. The
 kernel screen adds a countdown with a progress bar (`Restarting in N seconds`)
 between the STOP CODE card and the buttons, and a log status line at the bottom
 left (`Log saved: ...` or `Log not saved: ...`). The header, cards, buttons,
@@ -162,7 +165,7 @@ Keys:
 | **D** / **Enter** / **F1** | Show the details screen from the main screen (**Space** is kept as an alias for older tests) |
 | **O** | Open the Restart options page (also from the details screen) |
 | **R** | Restart now from the main, details or options screen |
-| **Esc** / **Q** | Close the screen. In the kernel crash screen there is no shell, so close reboots (`RB_AUTOBOOT`) |
+| **Esc** / **Q** | Kernel screen: **Esc** and **Q** restart now from the main screen (same as **R**); **Q** also restarts now from details and options. The userspace Crash Screen Command closes its screen with **Esc** or **Q**. |
 | **Up / Down** | On the details screen: scroll the panic log. On the Restart options page: move the highlight (keys 1, 2 and 3 also select) |
 | **PgUp / PgDn** | On the details screen: scroll one page |
 | **Enter** | On the details screen: go back to the main screen. On the Restart options page: run the selected row |

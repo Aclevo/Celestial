@@ -175,7 +175,7 @@ fi
 ksrc=$REPO_ROOT/config/crash-screen/crash-screen.c
 for needle in 'Celestial ran into a problem' 'The kernel stopped with a panic.' \
 	'STOP CODE' 'Show details' 'Restart options' 'Restart now' \
-	'Close screen' 'Scan for help' 'Saved locally.' 'Nothing is uploaded.' \
+	'Esc", "Restart now' 'Scan for help' 'Saved locally.' 'Nothing is uploaded.' \
 	'Crash details' 'Restart userspace (Soft Reboot Low)' \
 	'Restart kernel (Soft Reboot High)' 'Full restart' 'Power off' \
 	'KERNEL_PANIC' 'VIEW_OPTIONS' 'handle_key' 'restart_option_title' \
@@ -195,7 +195,7 @@ else
 fi
 for needle in 'Celestial ran into a problem' 'The kernel stopped with a panic.' \
 	'STOP CODE' 'Show details' 'Restart options' 'Restart now' \
-	'Close screen' 'Scan for help' 'Saved locally.' 'Nothing is uploaded.' \
+	'Scan for help' 'Saved locally.' 'Nothing is uploaded.' \
 	'Crash details' 'Restart userspace (Soft Reboot Low)' \
 	'Restart kernel (Soft Reboot High)' 'Full restart' 'Power off' \
 	'KERNEL_PANIC' 'is not available from the kernel crash screen'; do
@@ -207,7 +207,7 @@ for needle in 'Celestial ran into a problem' 'The kernel stopped with a panic.' 
 done
 # Both crash screens share the same wording and palette.
 for needle in 'Celestial ran into a problem' 'STOP CODE' 'Show details' \
-	'Restart options' 'Restart now' 'Close screen' 'Scan for help' \
+	'Restart options' 'Restart now' 'Scan for help' \
 	'Saved locally.' 'Nothing is uploaded.' 'Crash details' \
 	'Restart userspace (Soft Reboot Low)' \
 	'Restart kernel (Soft Reboot High)' 'Full restart'; do
