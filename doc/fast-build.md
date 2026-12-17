@@ -1,175 +1,84 @@
-# The fast build path
+# Fast layered builds
 
-`scripts/build-iso-fast.sh` packs the image once and then rebuilds only what
-changed. The release and test images now use SquashFS zstd level 15 at a 1 MiB
-block. The zstd-levels benchmark measured this setting at 1,661,779,968 bytes
-and 234.5 s to pack, against 1,440,452,608 bytes and 1,199.5 s with `xz -b 1M
--Xbcj x86`. The image is 15.37 % larger than xz. Level 3 is 1,748,881,408
-bytes and 34.6 s, 21.41 % larger.
+`scripts/build-iso-fast.sh` keeps its old command line and now calls
+`scripts/build-iso-layers.sh`. Builds use a cached tool image and content-addressed
+squashfs layers. Test and release ISOs both ship the seven layers.
 
-## Why the pack was the cost
+## Layers
 
-The full build (`scripts/build-iso-rootless.sh`) unpacks the reference image,
-applies the tree, and then repacks about 4.3 GB with `zstd -b 1M
--Xcompression-level 15` from `auto/config`. The zstd-levels benchmark
-(`doc/zstd-levels.md`) measured level 15 at 1,661,779,968 bytes and 234.5 s on
-the 4-core machine, against 1,440,452,608 bytes and 1,199.5 s with `xz -b 1M
--Xbcj x86`. The pack is again a large part of a full build.
+Layers boot and install in this order; later layers win:
 
-The fast path separates the two:
+1. `00-base`: core Debian system, systemd, live-boot, users, boot userspace.
+2. `10-kernel`: kernel and module packages, `/usr/lib/modules`, `depmod` output.
+3. `20-firmware`: remaining firmware packages and `/usr/lib/firmware`.
+4. `30-desktop`: KDE, Plasma, SDDM, Qt, fonts, themes.
+5. `40-apps`: games, office, graphics, audio/video, network, development, utilities.
+6. `50-celestial`: `config/includes.chroot`, Celestial files, branding, overrides.
+7. `60-state`: dpkg database, package manifest, alternatives, generated caches.
 
-    base    one tree and one packed image, built once, kept between builds
-    layer   the files that differ from the base, packed with zstd level 15
-    test    an ISO that boots both, base under the layer
-    release one tree, packed with zstd level 15 exactly as before
+Files are assigned by package ownership from the finalized tree's dpkg file
+lists. A package belongs to one layer as a whole. If a rule moves a package,
+the whole layer set is rebuilt and the old layer is replaced. `50-celestial`
+may override a package-owned path; the ownership ledger records it as
+`override:PACKAGE`. The ledger is `.fast-build/ledger.tsv`.
 
-## What it looks like
+See `scripts/layer-tools.py` for the rules and `tests/test-layer-engine.sh` for
+the checked cases.
 
-    .fast-build/base                  the tree, files read-only
-    .fast-build/base.modes            mode and path of every file in it
-    .fast-build/base.paths            every path in it
-    .fast-build/base.squashfs         packed once, zstd level 15, the release settings
-    .fast-build/base.binary           the ISO tree: boot files, pool, boot menus
-    .fast-build/base.initrd-test.img  an initrd that stacks two images
-    .fast-build/layer                 the changed files of the current change
-    .fast-build/layer.squashfs        those files, zstd level 15
-    .fast-build/test.binary           the test ISO tree for one build
+## Commands
 
-    scripts/build-iso-fast.sh --make-base     build the base (320 s)
-    scripts/build-iso-fast.sh --test          a test ISO after an edit (23 s)
-    scripts/build-iso-fast.sh --release       the release ISO (34 s, no change)
-    scripts/build-iso-fast.sh --status        what the work directory holds
+    scripts/build-iso-fast.sh --make-base [--reference ISO]
+    scripts/build-iso-fast.sh --test [--change PATH]...
+    scripts/build-iso-fast.sh --release [--change PATH]...
+    scripts/build-iso-fast.sh --status
+    scripts/build-iso-fast.sh --clean
 
-A `--change PATH` names one more path to put in the layer. By default the layer
-is whatever `config/includes.chroot` holds that differs from the base.
+`--make-base` runs `build-iso-rootless.sh --tree-only`, builds one patched
+initrd that stacks all images, partitions the tree, and packs each layer once.
+`--test` and `--release` rebuild `50-celestial` from `config/includes.chroot`
+and each `--change` path. The other layers are reused when their content
+manifest, pack settings, and tool image digest match. A changed package, hook,
+or layer rule needs `--make-base` again.
 
-## The base is a directory, not a btrfs image
+A layer cache entry is used only when its key matches and its recorded SHA-256
+still verifies. The key covers the layer content manifest (path, type, mode,
+size and hash), compression settings, excludes, special modes, processor count,
+and tool image ID. Timestamps are not part of the key.
 
-The plan called for a btrfs image mounted through a loop device. btrfs cannot be
-mounted by an unprivileged user: it is not marked `FS_USERNS_MOUNT`, so a loop
-mount fails inside rootless podman. The base is a plain directory on the host
-filesystem instead, read by path with no mount and no root.
+## Stacked boot and install
 
-A btrfs subvolume was tried and rejected. An unprivileged user can create one
-but cannot delete it: `btrfs subvolume delete` returns EPERM unless the
-filesystem was mounted with `user_subvol_rm_allowed`. A rebuild of the base would
-leave a tree behind that cannot be removed.
+Every ISO carries `live/00-base.squashfs` through `live/60-state.squashfs`.
+There is no `live/filesystem.squashfs`. `live/initrd.img` contains the patch
+from `scripts/patch-live-multi-image.sh`, so live-boot passes every image to
+`do_union` in name order. `etc/calamares/modules/unpackfs.conf` in
+`50-celestial` lists the same images in the same order.
 
-The read-only guard clears the write bit of every file in the base. That changes
-the modes a pack would read, so `--make-base` records every mode in
-`base.modes` first, and a release merge puts them back before it packs. Without
-that file a release would ship mode 444 instead of 644 for every file.
+A kernel layer change also changes the initrd and ISO, because the kernel and
+initrd live at the ISO root, outside the layers. Run `--make-base` after a
+kernel package change.
 
-Because the layer is a directory it grows with the filesystem, so the
-`btrfs filesystem resize` step of the plan is not needed.
+The ISO is larger than one merged image because compression and deduplication
+no longer cross layer boundaries. Calamares unpacks several images in order;
+the final Btrfs tree has the same files, and the pre-update snapshot remains the
+rollback point.
 
-## live-boot unions one image, so the test initrd is patched
+## Checks
 
-live-boot mounts every `live/*.squashfs` of the medium, but then unions only the
-first word of its own list:
+`--release` runs `scripts/check-stacked-set.sh`. It checks all seven images,
+the patched initrd, the unpackfs order, extracts the stacked view in order, and
+runs the ten existing gates against a temporary squashfs made from that view.
+The full clean rebuild in `build-iso-rootless.sh` remains the reference path.
 
-    rootfs=${rootfslist%% }
-    rootfs_dir="${rootfs}${dir}"
-    do_union ${unionmountpoint} ${cow_dir} ${rootfs_dir}
+## Tools and cache
 
-`do_union` already accepts a colon separated list of lower layers. The patch is
-one block: pass the whole `rootfslist`. With one image the code path is the same
-as before, so the patch cannot change a single image build.
+`scripts/lib/tool.sh` builds `scripts/build-tool.Containerfile` once, tagged by
+the file hash. Build steps run one-shot `--rm` containers from that image with
+squashfs-tools, xorriso, isolinux, and jdupes already installed. The apt
+download cache is `.build-cache/apt-archives`; `prepare-calamares.sh` copies
+downloaded `.deb` files in and out and records the selected index hashes in
+`sources.sha256`.
 
-The file lives in the initrd, not in the root filesystem, so only the test ISO
-carries it. `scripts/patch-live-multi-image.sh` makes the edit, refuses to run if
-the anchor moved, rebuilds the initrd with `update-initramfs` in the container,
-and checks that the copy inside the initrd carries the change.
+Run the focused tests with:
 
-The test ISO holds the base as `live/00-base.squashfs` and the layer as
-`live/filesystem.squashfs`. The names sort so the layer is the leftmost lower
-layer, which overlayfs gives the highest priority.
-
-## The install path on a test ISO
-
-Calamares unpacks one file: `/run/live/medium/live/filesystem.squashfs`. On a
-test ISO that file is the layer alone, so the layer carries a two entry
-`unpackfs.conf` (base first, then layer). unpackfs unpacks both in order and the
-installed system is complete. The release ISO keeps the stock single entry file.
-
-## Limits
-
-- A change can add or edit a file, never delete one. A lower layer of an overlay
-  cannot carry a whiteout. A release merge refuses a deletion and asks for a full
-  build.
-- A fast build does not re-run the hooks and does not change the package set.
-  After a change to scripts, lists, hooks or packages, run `--make-base` again.
-- The test ISO's initrd is 109,458,596 bytes against the stock 91 MB, so the
-  fast test ISO is about 18.9 MB larger than the release ISO. Its
-  `unpackfs.conf` also differs, as above.
-
-## Measurements
-
-Machine: 4 cores, 3.8 GB RAM, btrfs on `/home`. No other build or benchmark job
-was running during these builds. Sizes are exact.
-
-| | This rebuild with zstd:15 |
-|---|---|
-| Rootless release build, total | 325 s (pack 174 s) |
-| Rootless test build, total | 280 s (pack 170 s) |
-| Fast base build, once | 320 s (tree 100 s, test initrd 27 s, pack 171 s, binary tree 17 s) |
-| Fast test build after one file change | 23 s (layer 6 s, ISO 17 s) |
-| Fast release build, no change | 34 s (ISO 18 s, six gates) |
-| Release ISO | 2,113,929,216 bytes |
-| Test ISO, rootless build (zstd:15) | 2,113,929,216 bytes |
-| Test ISO, fast build with one change | 2,132,803,584 bytes |
-| Base squashfs | 1,697,992,704 bytes |
-| Rootless release squashfs | 1,697,886,208 bytes |
-| Rootless test squashfs | 1,697,894,400 bytes |
-| Layer squashfs, one file | 4,096 bytes |
-| Test initrd | 109,458,596 bytes |
-
-The fast release build after no change reuses the base image, which was packed
-at base time in 171 s. It only packs the ISO (18 s) and runs the six gates. The
-rootless test ISO has the same size as the release ISO because both now use the
-same zstd level 15 setting. The fast test ISO is larger by the patched test
-initrd. The timed fast test ISO was removed, and the clean rootless test ISO was
-put back as the final test ISO.
-
-## Tests run on the images from this path
-
-**Six gates on the release image** (unpacked from the release ISO into
-`/var/tmp/celestial-zstd15-gates`, log `verify-zstd15-gates.log`): all exit 0.
-
-    check-special-modes     OK   26 required paths, 19 setuid/setgid
-    check-package-manifest  OK   2016 packages
-    check-image-hygiene     OK   2016 packages, no build tooling, clean /tmp
-    check-desktop-entries   OK   168 application entries
-    check-fast-startup      OK
-    check-recovery-mode     OK
-
-The fast release build ran the same six gates against its own image and all
-passed (log `build-zstd15-fast-release.log`).
-
-**Live boot check** (release ISO kernel/initrd, console `ttyS0`, logged in as
-`user`/`live`, log `verify-zstd15-live.log`):
-
-- normal Live entry: `PLASMASHELL=1`, `SDDM=active`, a user session on seat0;
-- Celestial Recovery entry (`celestial.recovery=1`): `SDDM=inactive`,
-  `RECOVERY=active`, `PLASMASHELL=0`.
-
-**Calamares install and check** on the release ISO, work directory
-`/var/tmp/celestial-zstd15-calamares` (not `/tmp`):
-
-- install (`-m 1536`, 404 s, log `verify-zstd15-install.log`):
-  `PASS  Calamares started`, `PASS  the install finished`, Calamares wrote
-  `completion: succeeded`, `calamares-smoke: OK (all checks passed)`.
-- check (`-m 2048`, 152 s, log `verify-zstd15-check.log`): 12 PASS,
-  `FAILURES=0`, snapshot number 6, `calamares-smoke: OK (all checks passed)`.
-
-### Give the install room and time
-
-`/tmp` on this host is a 1.9 GB tmpfs. The installed disk needs 3.1 GB, so a run
-with `-o /tmp/...` fills the RAM, the disk image stops growing, and QEMU cannot
-even write a screenshot: `No space left on device`. Put the work directory on a
-real filesystem (`-o /var/tmp/celestial-zstd15-calamares` here).
-
-The wait in `smoke-calamares-btrfs.sh` is 1200 polls of 3 s, which covers 60
-minutes for a loaded machine, and the step timeout is 4000 s so the serial step
-does not end before the last poll. The install also needs 2 cores and 1536 MB;
-it ran fine at that size.
+    bash tests/test-layer-engine.sh
+    bash tests/test-component-update.sh

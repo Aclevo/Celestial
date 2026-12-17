@@ -24,7 +24,9 @@
 # Needs podman (rootless) and python3.
 set -euo pipefail
 
-CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$REPO_ROOT/scripts/lib/tool.sh"
+TOOL_IMAGE=$(celestial_tool_image)
 MARKER='celestial: stack every read-only image'
 ANCHOR='rootfs_dir="${rootfs}${dir}"'
 
@@ -82,7 +84,7 @@ KVER=${KVER%/}
 
 echo "I: rebuilding the initrd for $KVER in the container"
 podman run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
-	-v "$TREE":/tree -e KVER="$KVER" "$CONTAINER_IMAGE" bash -c '
+	-v "$TREE":/tree -e KVER="$KVER" "$TOOL_IMAGE" bash -c '
 	set -eu
 	mount -t proc proc /tree/proc 2>/dev/null || true
 	mount -t sysfs sys /tree/sys 2>/dev/null || true

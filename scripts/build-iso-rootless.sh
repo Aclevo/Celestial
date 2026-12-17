@@ -82,6 +82,7 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO_ROOT"
+. "$REPO_ROOT/scripts/lib/tool.sh"
 
 REFERENCE=${CELESTIAL_REFERENCE_ISO:-}
 SQUASHFS=${CELESTIAL_SQUASHFS:-}
@@ -139,6 +140,7 @@ for cmd in podman bsdtar unsquashfs; do
 	command -v "$cmd" >/dev/null 2>&1 || die "'$cmd' is required"
 done
 podman info >/dev/null 2>&1 || die "podman is not usable as this user"
+TOOL_IMAGE=$(celestial_tool_image)
 [ -n "$REFERENCE" ] || die "no reference ISO: pass --reference ISO or set CELESTIAL_REFERENCE_ISO"
 [ -f "$REFERENCE" ] || die "no ISO at '$REFERENCE'"
 
@@ -189,7 +191,7 @@ STEP "installing the Calamares package set into the tree"
 #      host stays rootless.
 STEP "diverting /usr/sbin/update-grub to update-grub.distrib"
 podman run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
-	-v "$ROOTFS":/tree "$CONTAINER_IMAGE" bash -c '
+	-v "$ROOTFS":/tree "$TOOL_IMAGE" bash -c '
 	set -eu
 	if chroot /tree dpkg-divert --list |
 		grep -qx "local diversion of /usr/sbin/update-grub to /usr/sbin/update-grub.distrib"; then
@@ -513,10 +515,8 @@ LINKS_BEFORE=$(find "$ROOTFS" -type f -links +1 | wc -l)
 BEFORE_BYTES=$(du -sb "$ROOTFS" | cut -f1)
 # jdupes -L replaces each duplicate group with hardlinks to one inode. du counts
 # an inode once, so the drop in du is the space the links free in the tree.
-podman run --rm -v "$ROOTFS":/src "$CONTAINER_IMAGE" bash -c '
-	DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1
-	DEBIAN_FRONTEND=noninteractive apt-get install -y -qq jdupes >/dev/null 2>&1
-	jdupes -r -L -q /src 2>&1' >"$WORK/jdupes-link.log" 2>&1 || true
+podman run --rm -v "$ROOTFS":/src "$TOOL_IMAGE" \
+	jdupes -r -L -q /src 2>&1 >"$WORK/jdupes-link.log" 2>&1 || true
 LINKS_AFTER=$(find "$ROOTFS" -type f -links +1 | wc -l)
 AFTER_BYTES=$(du -sb "$ROOTFS" | cut -f1)
 STEP "hardlinks: $LINKS_BEFORE files with more than one link before, $LINKS_AFTER after; tree $BEFORE_BYTES -> $AFTER_BYTES bytes ($((BEFORE_BYTES - AFTER_BYTES)) freed)"
@@ -648,9 +648,7 @@ else
 		-v "$ROOTFS":/src:ro -v "$WORK":/out \
 		-v "$REPO_ROOT/config/rootfs/excludes":/excludes:ro \
 		-v "$WORK/pseudo.list":/pseudo:ro \
-		"$CONTAINER_IMAGE" bash -c "
-			DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1
-			DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squashfs-tools >/dev/null 2>&1
+		"$TOOL_IMAGE" bash -c "
 			nice -n 17 mksquashfs /src /out/filesystem.squashfs \
 				-comp $COMPRESSION_TYPE $LEVEL_OPTION \
 				-processors $PROCESSORS -no-duplicates \
@@ -702,9 +700,7 @@ STEP "preparing the Calamares installer medium"
 STEP "packing the ISO"
 mkdir -p "$REPO_ROOT/iso"
 podman run --rm -v "$BINARY":/binary:ro -v "$REPO_ROOT/iso":/iso \
-	"$CONTAINER_IMAGE" bash -c "
-		DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1
-		DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xorriso isolinux >/dev/null 2>&1
+	"$TOOL_IMAGE" bash -c "
 		xorriso -as mkisofs -R -r -J -joliet-long -l -cache-inodes -iso-level 3 \
 			-isohybrid-mbr /usr/lib/ISOLINUX/isohdpfx.bin -partition_offset 16 \
 			-A 'Celestial Linux $VERSION (Debian 13.8)' \

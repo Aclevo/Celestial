@@ -25,6 +25,7 @@ LIST=$REPO_ROOT/config/package-lists/calamares.list.chroot
 # what puts the non-Calamares lists into the rootless tree.
 EXTRA_LISTS="$REPO_ROOT/config/package-lists/restart-options.list.chroot"
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
+. "$HERE/lib/tool.sh"
 
 die() {
 	echo "prepare-calamares: $*" >&2
@@ -75,12 +76,16 @@ install_tree() {
 	podman info >/dev/null 2>&1 || die "podman is not usable as this user"
 
 	echo "I: installing into the tree: $pkgs"
+	local tool_image apt_cache
+	tool_image=$(celestial_tool_image)
+	apt_cache=$(celestial_apt_cache_dir)
 	# The tree is a full Debian filesystem. Run a real apt inside it, as root
 	# in a rootless container, so dpkg registers the packages and their
 	# maintainer scripts run; unpacking .deb files by hand would leave a tree
 	# the package-manifest gate cannot describe.
 	podman run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
-		-e PKGS="$pkgs" -v "$rootfs":/tree "$CONTAINER_IMAGE" bash -c '
+		-e PKGS="$pkgs" -v "$rootfs":/tree -v "$apt_cache":/apt-cache \
+		"$tool_image" bash -c '
 		set -eu
 		export DEBIAN_FRONTEND=noninteractive
 		mount -t proc proc /tree/proc
@@ -98,9 +103,15 @@ install_tree() {
 		chmod 0755 /tree/usr/sbin/policy-rc.d
 		mkdir -p /tmp/apt-empty
 		APT_OPTS="-o Dir::Etc::sourcelist=/etc/apt/sources.list.celestial-build -o Dir::Etc::sourceparts=/tmp/apt-empty -o APT::Get::List-Cleanup=0 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+		mkdir -p /tree/var/cache/apt/archives
+		cp /apt-cache/*.deb /tree/var/cache/apt/archives/ 2>/dev/null || true
 		chroot /tree apt-get $APT_OPTS update
+		# Record which package index this build selected packages from.
+		sha256sum /tree/var/lib/apt/lists/*_Packages* 2>/dev/null |
+			sort -k2 > /apt-cache/sources.sha256 || true
 		# shellcheck disable=SC2086
 		chroot /tree apt-get $APT_OPTS install -y --no-upgrade --no-install-recommends $PKGS
+		cp /tree/var/cache/apt/archives/*.deb /apt-cache/ 2>/dev/null || true
 		chroot /tree apt-get clean
 		rm -rf /tree/var/lib/apt/lists/* /tree/var/cache/apt/archives/*.deb
 		# apt creates this as _apt (a subuid here); the host build must read it.
@@ -126,7 +137,8 @@ install_tree() {
 prepare_binary() {
 	local bin=$1
 	[ -d "$bin/isolinux" ] || die "no isolinux in $bin"
-	[ -f "$bin/live/filesystem.squashfs" ] || die "no live/filesystem.squashfs in $bin"
+	compgen -G "$bin/live/*.squashfs" >/dev/null ||
+		die "no live/*.squashfs in $bin"
 	command -v python3 >/dev/null 2>&1 || die "python3 is required"
 	# The ISO's own modes are read-only; the entries this step rewrites live in
 	# these three trees.

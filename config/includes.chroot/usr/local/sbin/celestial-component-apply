@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""Apply a signed Celestial component squashfs to an installed Btrfs system.
+
+Only Celestial-owned paths are allowed. Paths owned by a dpkg package are
+refused. A component may delete only paths recorded in the previous component
+manifest. A Btrfs snapshot is the full rollback point.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+FORMAT = 1
+STATE_REL = "var/lib/celestial/components"
+DENY_PREFIXES = (
+    "boot",
+    "usr/lib/modules",
+    "lib/modules",
+    "usr/lib/firmware",
+    "lib/firmware",
+    "var/lib/dpkg",
+    "var/lib/apt",
+    "var/lib/celestial/components",
+    "var/lib/celestial/snapshots",
+    "etc/alternatives",
+    "var/lib/alternatives",
+)
+
+
+def die(msg):
+    print(f"celestial-component-apply: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def rel_no_slash(path):
+    if not isinstance(path, str) or not path.startswith("/") or path == "/":
+        die(f"unsafe manifest path: {path!r}")
+    if any(part in ("", ".", "..") for part in path.split("/")[1:]):
+        die(f"unsafe manifest path: {path!r}")
+    if "\x00" in path or "\n" in path:
+        die(f"unsafe manifest path: {path!r}")
+    return path.lstrip("/")
+
+
+def denied(rel):
+    return any(rel == p or rel.startswith(p + "/") for p in DENY_PREFIXES)
+
+
+def base_version(root):
+    candidates = (
+        os.path.join(root, "usr/lib/os-release"),
+        os.path.join(root, "etc/os-release"),
+    )
+    for path in candidates:
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VERSION="):
+                    value = line.split("=", 1)[1].strip().strip('"')
+                    match = re.match(r"([0-9]+(?:\.[0-9]+)*)", value)
+                    if match:
+                        return match.group(1)
+    die("cannot find the Celestial base version in os-release")
+
+
+def version_tuple(value):
+    return tuple(int(x) for x in value.split("."))
+
+
+def dpkg_owned(path):
+    try:
+        res = subprocess.run(
+            ["dpkg-query", "-S", path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        die("dpkg-query is not available; cannot prove the path is Celestial-owned")
+    return res.returncode == 0
+
+
+def verify_signature(manifest_path, keyring, allow_unsigned):
+    sig = manifest_path + ".asc"
+    if not os.path.exists(sig):
+        if allow_unsigned:
+            return "unsigned"
+        die(f"no signature at {sig} (use --allow-unsigned only for local tests)")
+    if not os.path.exists(keyring):
+        die(f"no trusted keyring at {keyring}")
+    res = subprocess.run(
+        ["gpgv", "--keyring", keyring, sig, manifest_path],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if res.returncode != 0:
+        die(f"signature verification failed: {res.stderr.strip()}")
+    return "verified"
+
+
+def load_manifest(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"cannot read manifest {path}: {exc}")
+    if data.get("format") != FORMAT:
+        die(f"unsupported component manifest format: {data.get('format')!r}")
+    for key in ("name", "version", "files", "deletes", "squashfs_sha256"):
+        if key not in data:
+            die(f"manifest is missing {key}")
+    if not isinstance(data["files"], list) or not isinstance(data["deletes"], list):
+        die("manifest files and deletes must be lists")
+    seen = set()
+    for entry in data["files"]:
+        if not isinstance(entry, dict):
+            die("bad file entry in manifest")
+        rel = rel_no_slash(entry.get("path"))
+        if rel in seen:
+            die(f"duplicate manifest path: /{rel}")
+        seen.add(rel)
+        if denied(rel):
+            die(f"path is not allowed for component updates: /{rel}")
+        if dpkg_owned("/" + rel):
+            die(f"path is owned by a dpkg package: /{rel}")
+    for path in data["deletes"]:
+        rel = rel_no_slash(path)
+        if denied(rel) or dpkg_owned("/" + rel):
+            die(f"refusing to delete a system path: {path}")
+    return data
+
+
+def load_state(root, name):
+    path = os.path.join(root, STATE_REL, name + ".json")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def check_compatibility(manifest, installed):
+    current = version_tuple(base_version("/"))
+    if manifest.get("min_base"):
+        if current < version_tuple(manifest["min_base"]):
+            die(
+                f"component needs base {manifest['min_base']} or newer; this is {base_version('/')}"
+            )
+    if manifest.get("max_base"):
+        if current > version_tuple(manifest["max_base"]):
+            die(
+                f"component supports base up to {manifest['max_base']}; this is {base_version('/')}"
+            )
+
+
+def snapshot_root(name, version):
+    res = subprocess.run(
+        ["snapper", "create", "--description", f"celestial component {name} {version}", "--print-number"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if res.returncode != 0:
+        die(f"cannot create a root snapshot: {res.stderr.strip()}")
+    text = res.stdout.strip().splitlines()
+    number = text[-1].strip() if text else ""
+    if not number.isdigit():
+        die(f"snapper returned no snapshot number: {res.stdout!r}")
+    return number
+
+
+def verify_extracted(stage_root, manifest):
+    expected = {}
+    for entry in manifest["files"]:
+        rel = rel_no_slash(entry["path"])
+        expected[rel] = entry
+    seen = set()
+    for current, dirs, files in os.walk(stage_root):
+        for name in dirs + files:
+            full = os.path.join(current, name)
+            if os.path.isdir(full) and not os.path.islink(full):
+                continue
+            rel = os.path.relpath(full, stage_root).replace(os.sep, "/")
+            if rel not in expected:
+                die(f"component contains a file not in the manifest: /{rel}")
+            seen.add(rel)
+            entry = expected[rel]
+            st = os.lstat(full)
+            if entry.get("type") == "l":
+                if not stat.S_ISLNK(st.st_mode):
+                    die(f"/{rel} is not a symlink")
+                target = os.readlink(full)
+                digest = hashlib.sha256(target.encode("utf-8", "surrogateescape")).hexdigest()
+                if digest != entry.get("sha256"):
+                    die(f"symlink target hash mismatch for /{rel}")
+            else:
+                if not stat.S_ISREG(st.st_mode):
+                    die(f"/{rel} is not a regular file")
+                if sha256_file(full) != entry.get("sha256"):
+                    die(f"hash mismatch for /{rel}")
+                # Compare numerically so 0644 and 644 match.
+                if stat.S_IMODE(st.st_mode) != int(str(entry.get("mode", "0")), 8):
+                    die(f"mode mismatch for /{rel}")
+    missing = set(expected) - seen
+    if missing:
+        die(f"component is missing {sorted(missing)[0]}")
+
+
+def backup_path(root, rel, backup_dir, index):
+    src = os.path.join(root, rel)
+    if os.path.exists(src) or os.path.islink(src):
+        dst = os.path.join(backup_dir, str(index))
+        if os.path.islink(src):
+            with open(os.path.join(backup_dir, str(index) + ".link"), "w") as fh:
+                fh.write(os.readlink(src))
+        elif os.path.isfile(src):
+            shutil.copy2(src, dst)
+        return True
+    return False
+
+
+def restore_backup(root, rel, backup_dir, index, existed):
+    dst = os.path.join(root, rel)
+    if existed:
+        link_file = os.path.join(backup_dir, str(index) + ".link")
+        if os.path.exists(link_file):
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(link_file) as fh:
+                os.symlink(fh.read(), dst)
+        else:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            tmp = dst + ".celestial-restore.tmp"
+            shutil.copy2(os.path.join(backup_dir, str(index)), tmp)
+            os.replace(tmp, dst)
+    elif os.path.lexists(dst):
+        if os.path.isfile(dst) or os.path.islink(dst):
+            os.unlink(dst)
+
+
+def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_unsigned):
+    name = manifest["name"]
+    version = manifest["version"]
+    current_version = version_tuple(base_version(root))
+    if manifest.get("min_base") and current_version < version_tuple(manifest["min_base"]):
+        die(f"component needs base {manifest['min_base']} or newer; this is {base_version(root)}")
+    if manifest.get("max_base") and current_version > version_tuple(manifest["max_base"]):
+        die(f"component supports base up to {manifest['max_base']}; this is {base_version(root)}")
+
+    if not os.path.exists(squashfs):
+        die(f"no component squashfs at {squashfs}")
+    if sha256_file(squashfs) != manifest["squashfs_sha256"]:
+        die("component squashfs hash does not match the manifest")
+
+    previous = load_state(root, name)
+    previous_files = set()
+    if previous:
+        previous_files = {e["path"] for e in previous.get("files", [])}
+    deletes = set(manifest["deletes"])
+    unknown_deletes = deletes - previous_files
+    if unknown_deletes:
+        die(
+            "manifest deletes paths not in the previous component manifest: "
+            + ", ".join(sorted(unknown_deletes)[:5])
+        )
+
+    if is_live_environment(root):
+        die("refusing to update a live ISO session")
+    if current_fs_type(root) != "btrfs":
+        die("component updates need a Btrfs root filesystem")
+
+    verify_signature(manifest_path, KEYRING, allow_unsigned)
+    verify_extracted(stage_root, manifest)
+
+    state_dir = os.path.join(root, STATE_REL)
+    os.makedirs(state_dir, exist_ok=True)
+    journal_path = os.path.join(state_dir, name + ".journal.json")
+
+    snapshot_id = snapshot_root(name, version)
+    backup_dir = os.path.join(stage_root, ".backup")
+    os.makedirs(backup_dir, exist_ok=True)
+
+    changes = []
+    try:
+        # Back up every path that will be replaced or deleted.
+        for index, entry in enumerate(manifest["files"]):
+            rel = rel_no_slash(entry["path"])
+            existed = backup_path(root, rel, backup_dir, index)
+            changes.append({"path": rel, "action": "write", "index": index, "existed": existed})
+        delete_index = len(manifest["files"])
+        for j, path in enumerate(sorted(deletes)):
+            rel = rel_no_slash(path)
+            index = delete_index + j
+            existed = backup_path(root, rel, backup_dir, index)
+            changes.append({"path": rel, "action": "delete", "index": index, "existed": existed})
+
+        with open(journal_path, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "name": name,
+                    "version": version,
+                    "snapshot": snapshot_id,
+                    "backup_dir": backup_dir,
+                    "changes": changes,
+                },
+                fh,
+                indent=1,
+            )
+
+        for entry in manifest["files"]:
+            rel = rel_no_slash(entry["path"])
+            src = os.path.join(stage_root, rel)
+            dst = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            tmp = dst + f".celestial-component.tmp.{os.getpid()}"
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            st = os.lstat(src)
+            if stat.S_ISLNK(st.st_mode):
+                os.symlink(os.readlink(src), tmp)
+            else:
+                shutil.copyfile(src, tmp)
+                os.chmod(tmp, stat.S_IMODE(st.st_mode))
+                set_root_owner(tmp)
+            os.replace(tmp, dst)
+            if not stat.S_ISLNK(st.st_mode):
+                set_root_owner(dst)
+
+        for path in sorted(deletes, reverse=True):
+            rel = rel_no_slash(path)
+            dst = os.path.join(root, rel)
+            if os.path.lexists(dst) and (os.path.isfile(dst) or os.path.islink(dst)):
+                os.unlink(dst)
+
+        state = {
+            "name": name,
+            "version": version,
+            "base_version": base_version(root),
+            "manifest_sha256": sha256_file(manifest_path),
+            "squashfs_sha256": manifest["squashfs_sha256"],
+            "snapshot": snapshot_id,
+            "files": manifest["files"],
+        }
+        tmp_state = os.path.join(state_dir, f".{name}.json.tmp.{os.getpid()}")
+        with open(tmp_state, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=1, sort_keys=True)
+        os.replace(tmp_state, os.path.join(state_dir, name + ".json"))
+        os.unlink(journal_path)
+    except BaseException:
+        # Restore every path changed by this run from the backup copies.
+        try:
+            for change in reversed(changes):
+                if change["action"] == "delete":
+                    # A delete changes the path only when it existed.
+                    if change["existed"]:
+                        restore_backup(
+                            root, change["path"], backup_dir, change["index"], True
+                        )
+                else:
+                    restore_backup(
+                        root, change["path"], backup_dir, change["index"], change["existed"]
+                    )
+        finally:
+            if os.path.exists(journal_path):
+                os.unlink(journal_path)
+        raise
+
+    reload_services(manifest)
+    print(
+        f"celestial-component-apply: applied {name} {version}; snapshot {snapshot_id}; "
+        f"{len(manifest['files'])} files, {len(deletes)} deletions"
+    )
+
+
+def is_live_environment(root):
+    if os.path.exists(os.path.join(root, "run/live/medium")):
+        return True
+    try:
+        with open(os.path.join(root, "proc/cmdline"), encoding="utf-8") as fh:
+            return "boot=live" in fh.read()
+    except OSError:
+        return False
+
+
+def current_fs_type(root):
+    res = subprocess.run(
+        ["findmnt", "-no", "FSTYPE", "-T", root],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    return res.stdout.strip()
+
+
+def set_root_owner(path):
+    if os.geteuid() == 0:
+        os.chown(path, 0, 0)
+
+
+def reload_services(manifest):
+    paths = [e["path"] for e in manifest["files"]]
+    if any(p.startswith("/etc/systemd/system") or p.startswith("/usr/lib/systemd/system") for p in paths):
+        subprocess.run(["systemctl", "daemon-reload"], check=False)
+    if any(p.endswith(".desktop") and "/applications/" in p for p in paths):
+        tool = shutil.which("update-desktop-database")
+        if tool:
+            subprocess.run([tool, "/usr/share/applications"], check=False)
+
+
+# Kept as module globals so focused tests can replace them.
+KEYRING = "/etc/celestial/component-signing-key.gpg"
+
+
+def main():
+    global KEYRING
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("squashfs")
+    parser.add_argument("manifest")
+    parser.add_argument("--allow-unsigned", action="store_true")
+    parser.add_argument("--keyring", default=KEYRING)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--root", default="/", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    root = os.path.abspath(args.root)
+    KEYRING = args.keyring
+    if os.geteuid() != 0:
+        die("run as root")
+    if root != "/":
+        die("--root is reserved for tests")
+    if not os.path.isdir(root):
+        die(f"no root directory at {root}")
+    if is_live_environment(root):
+        die("refusing to update a live ISO session")
+
+    manifest = load_manifest(args.manifest)
+    # These checks run before any change.
+    if not os.path.exists(args.squashfs):
+        die(f"no component squashfs at {args.squashfs}")
+    if sha256_file(args.squashfs) != manifest["squashfs_sha256"]:
+        die("component squashfs hash does not match the manifest")
+    if current_fs_type(root) != "btrfs":
+        die("component updates need a Btrfs root filesystem")
+    current = version_tuple(base_version(root))
+    if manifest.get("min_base") and current < version_tuple(manifest["min_base"]):
+        die(f"component needs base {manifest['min_base']} or newer; this is {base_version(root)}")
+    if manifest.get("max_base") and current > version_tuple(manifest["max_base"]):
+        die(f"component supports base up to {manifest['max_base']}; this is {base_version(root)}")
+    previous = load_state(root, manifest["name"])
+    previous_files = {e["path"] for e in previous.get("files", [])} if previous else set()
+    unknown = set(manifest["deletes"]) - previous_files
+    if unknown:
+        die(
+            "manifest deletes paths not in the previous component manifest: "
+            + ", ".join(sorted(unknown)[:5])
+        )
+    verify_signature(args.manifest, KEYRING, args.allow_unsigned)
+
+    os.makedirs("/var/tmp", exist_ok=True)
+    stage = tempfile.mkdtemp(prefix="celestial-component-", dir="/var/tmp")
+    try:
+        stage_root = os.path.join(stage, "root")
+        res = subprocess.run(
+            ["unsquashfs", "-no-progress", "-d", stage_root, args.squashfs],
+            stdout=subprocess.DEVNULL,
+        )
+        if res.returncode != 0:
+            die("cannot extract component squashfs")
+        verify_extracted(stage_root, manifest)
+        if args.dry_run:
+            print(
+                f"celestial-component-apply: dry run OK for {manifest['name']} "
+                f"{manifest['version']}; {len(manifest['files'])} files, "
+                f"{len(manifest['deletes'])} deletions"
+            )
+            return
+        apply_component(
+            manifest, args.manifest, stage_root, args.squashfs, root, args.allow_unsigned
+        )
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
