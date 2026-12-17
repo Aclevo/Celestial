@@ -34,6 +34,7 @@ REPAIR_HELPER = '/usr/local/sbin/celestial-recovery-repair'
 HARDWARE_HELPER = '/usr/local/sbin/celestial-recovery-hardware'
 LOCK = '/run/lock/celestial-recovery.lock'
 SESSION = '/run/celestial-recovery/session.log'
+INSTALL_COMPLETE = '/run/celestial-recovery/install-complete'
 
 W, H = 1280, 800
 CURSOR_THEME = 'Adwaita'
@@ -121,6 +122,7 @@ class Recovery:
         self.tries = 0
         self.busy = False
         self.reboot_after = False
+        self.prog_back_page = 'trouble'
         self._yes_cb = None
         self._back_page = 'home'
 
@@ -899,6 +901,7 @@ class Recovery:
     def run_task(self, title, argv, success, reboot=False):
         self.busy = True
         self.reboot_after = False
+        self.prog_back_page = 'trouble'
         self.task_title = title
         self.prog_title.set_text(title)
         self.prog_status.set_text('Running. Do not power off the computer.')
@@ -955,7 +958,7 @@ class Recovery:
         if self.reboot_after:
             self.power('reboot')
         else:
-            self.show('trouble')
+            self.show(self.prog_back_page)
 
     # ---- terminal ---------------------------------------------------------
     def open_terminal(self, as_root):
@@ -1259,6 +1262,10 @@ class Recovery:
                          'Yes, start the installer', self.start_installer)
 
     def start_installer(self):
+        try:
+            os.unlink(INSTALL_COMPLETE)
+        except OSError:
+            pass
         self.show('progress')
         self.prog_title.set_text('The installer is running')
         self.prog_status.set_text('Finish or cancel the installer. This screen '
@@ -1277,10 +1284,32 @@ class Recovery:
 
     def installer_done(self, rc):
         self.append('i: the installer exited with status %s' % rc)
-        self.prog_status.set_text('The installer exited. Reboot to use the '
-                                  'new system.')
-        self.reboot_after = True
-        self.prog_btn.set_label('Reboot now')
+        if rc == 0 and os.path.exists(INSTALL_COMPLETE):
+            # Calamares exits 0 on cancel too, so the marker is the proof
+            # that the whole install sequence finished.
+            self.prog_title.set_text('The installer finished')
+            self.prog_status.set_text('The installer finished. Reboot to use '
+                                      'the new system.')
+            self.reboot_after = True
+            self.prog_btn.set_label('Reboot now')
+        elif rc == 0:
+            self.append('i: the install-complete marker is missing; the '
+                        'installer was cancelled')
+            self.prog_title.set_text('Reinstall cancelled')
+            self.prog_status.set_text('The reinstall was cancelled. The '
+                                      'installer did not finish, so no new '
+                                      'system was installed.')
+            self.reboot_after = False
+            self.prog_back_page = 'home'
+            self.prog_btn.set_label('Back to Recovery Options')
+        else:
+            self.append('i: the installer failed')
+            self.prog_title.set_text('Reinstall failed')
+            self.prog_status.set_text('The installer failed. Read the text '
+                                      'above, then go back.')
+            self.reboot_after = False
+            self.prog_back_page = 'home'
+            self.prog_btn.set_label('Back to Recovery Options')
         self.prog_btn.set_visible(True)
         return False
 
