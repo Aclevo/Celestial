@@ -29,11 +29,23 @@ The screen shows:
   `UNIT_FAILED`, `KERNEL_PANIC`) and the reason (the failed unit or error),
 - a QR code with the help link (`HELP_URL` plus `?stop=<CODE>`), encoded by
   `libqrencode.so.4` (already in the image for `systemd-bsod`), no new package,
-- **D Show details**, **R Restart now**, **Esc Close screen**.
+- **D Show details**, **O Restart options**, **R Restart now**,
+  **Esc Close screen**.
 
 The details page shows the stop code, reason, unit, time, kernel, hostname,
 failed units, the last 40 journal lines and what to try. Up/Down/PgUp/PgDn
-scroll it; D or Esc goes back; R restarts.
+scroll it; D or Esc goes back; O opens Restart options; R restarts.
+
+The **Restart options** page (press **O** on the main or details screen) lists
+three plain-word choices: **Restart userspace (Soft Reboot Low)**,
+**Restart kernel (Soft Reboot High)** and **Full restart**. Up/Down (or keys
+1/2/3) selects a choice, Enter runs it, R still does the normal immediate
+restart, and Esc goes back. The screen runs as root, so it calls
+`/usr/libexec/celestial-restart-helper` directly with `userspace`, `kernel` or
+`reboot` (no polkit prompt). If the helper fails, the page shows its error and
+keeps running. The separate kernel panic crash screen has its own Restart
+options page with the choices that work from the panic crash initrd; see
+`doc/crash-screen.md`.
 
 The palette matches the recovery screen (`#14181d` background, `#232a33`
 panels, `#cfd8e3` body, `#f2d44c` stop code) and uses Celestial's blue
@@ -79,6 +91,7 @@ celestial-crash-screen                      # show on demand (desktop window or 
 celestial-crash-screen --stop-code MANUAL --reason "Test"
 celestial-crash-screen --render-to /var/tmp/main.png
 celestial-crash-screen --render-to /var/tmp/details.png --details-view
+celestial-crash-screen --render-to /var/tmp/options.png --options-view
 celestial-crash-screen --fb --vt 2 --save-report --unit sddm
 ```
 
@@ -165,7 +178,10 @@ including the systemd units and wants symlinks, into the installed system.
 - `scripts/build-iso-fast.sh` - runs the new gate as the seventh gate; also
   skips symlinks when restoring modes (Python 3.14) and uses `LC_ALL=C` with
   `comm` in the release merge
-- `scripts/check-crash-ui.sh` - new gate (source tree or sealed squashfs)
+- `scripts/check-crash-ui.sh` - new gate (source tree or sealed squashfs);
+  the `login-restart` follow-up extends it with the Restart options checks
+- `doc/login-restart/README.md` - verification record for the login-screen
+  and crash-screen Restart options follow-up
 
 ## Size cost
 
@@ -236,6 +252,11 @@ All checks ran in `/var/tmp` on the `crash-ui` worktree.
 - The crash screen is keyboard-only (physical or QEMU keyboard through evdev).
   A machine with no keyboard on the console can still reboot with the power
   button or from another VT (Ctrl+Alt+F1 for the emergency shell).
+- The Restart options page calls the restart helper as root, as the rest of
+  the screen does. If the helper is missing or an action fails (for example
+  kexec under kernel lockdown), the error stays on the page and nothing is
+  restarted. On the live medium the userspace level can end the live session;
+  the helper's own checks apply as for the desktop menu.
 - The critical-unit list is policy: a failed unit not in `CRITICAL_UNITS` does
   not open the screen. sddm is also caught by `OnFailure` after its start limit.
 - The QR code encodes a help URL from `HELP_URL`; the default points at the

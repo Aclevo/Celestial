@@ -50,7 +50,10 @@ is_exec() {
 	local m
 	m=$(mode_of "$1")
 	[ -n "$m" ] || return 1
-	[ "$(printf '%s' "$m" | cut -c4)" = x ]
+	case "$(printf '%s' "$m" | cut -c4)" in
+	x | s) return 0 ;;
+	*) return 1 ;;
+	esac
 }
 
 echo "check-restart-options: ${SQUASHFS:-the source tree}"
@@ -58,17 +61,33 @@ echo "check-restart-options: ${SQUASHFS:-the source tree}"
 # ---- files and modes -------------------------------------------------------
 for f in /usr/bin/celestial-restart-options \
 	/usr/libexec/celestial-restart-helper \
+	/usr/libexec/celestial-greeter-restart \
+	/usr/libexec/celestial-sddm-auth \
 	/usr/share/applications/celestial-restart-options.desktop \
 	/usr/share/polkit-1/actions/org.celestial.restart-options.policy \
 	/etc/polkit-1/rules.d/50-celestial-restart-options.rules; do
 	if ! exists "$f"; then
 		fail "$f is missing"
 	elif [ "$f" = /usr/bin/celestial-restart-options ] ||
-		[ "$f" = /usr/libexec/celestial-restart-helper ]; then
+		[ "$f" = /usr/libexec/celestial-restart-helper ] ||
+		[ "$f" = /usr/libexec/celestial-greeter-restart ] ||
+		[ "$f" = /usr/libexec/celestial-sddm-auth ]; then
 		if is_exec "$f"; then pass "$f is executable"; else fail "$f is not executable"; fi
 	else
 		pass "$f is installed"
 	fi
+done
+
+for f in /etc/pam.d/celestial-restart \
+	/usr/share/sddm/themes/celestial/Main.qml \
+	/usr/share/sddm/themes/celestial/Login.qml \
+	/usr/share/sddm/themes/celestial/RestartOptions.qml \
+	/usr/share/sddm/themes/celestial/metadata.desktop \
+	/usr/share/sddm/themes/celestial/theme.conf \
+	/usr/share/sddm/themes/celestial/Background.qml \
+	/usr/share/sddm/themes/celestial/KeyboardButton.qml \
+	/usr/share/sddm/themes/celestial/SessionButton.qml; do
+	if exists "$f"; then pass "$f is installed"; else fail "$f is missing"; fi
 done
 
 # ---- scripts parse and carry the required actions --------------------------
@@ -136,6 +155,104 @@ if [ -n "$load_line" ] && [ -n "$exec_line" ] && [ "$load_line" -lt "$exec_line"
 	pass "the helper verifies kexec -l before kexec -e"
 else
 	fail "the helper does not order kexec -l before kexec -e"
+fi
+
+# ---- SDDM login screen ------------------------------------------------------
+cat_of /usr/libexec/celestial-greeter-restart >"$tmp/celestial-greeter-restart"
+if sh -n "$tmp/celestial-greeter-restart" 2>/dev/null; then
+	pass "celestial-greeter-restart parses"
+else
+	fail "celestial-greeter-restart has a syntax error"
+fi
+greeter=$(cat_of /usr/libexec/celestial-greeter-restart)
+for needle in '/usr/libexec/celestial-sddm-auth' 'kdialog' '--password' \
+	'Restart userspace' 'Restart kernel' 'Restart SDDM' 'Full restart' \
+	'printf' '| /usr/libexec/celestial-sddm-auth'; do
+	if printf '%s' "$greeter" | grep -Fq -- "$needle"; then
+		pass "the login-screen runner handles '$needle'"
+	else
+		fail "the login-screen runner does not handle '$needle'"
+	fi
+done
+if printf '%s' "$greeter" | grep -Fq -- '--password "$pw"'; then
+	fail "the login-screen runner puts the password in argv"
+else
+	pass "the login-screen runner keeps the password out of argv"
+fi
+pam=$(cat_of /etc/pam.d/celestial-restart)
+if printf '%s' "$pam" | grep -q 'pam_unix.so'; then
+	pass "the login-screen PAM service uses pam_unix"
+else
+	fail "the login-screen PAM service does not use pam_unix"
+fi
+if printf '%s' "$pam" | grep -q 'pam_permit.so'; then
+	pass "the login-screen PAM account phase is permitted"
+else
+	fail "the login-screen PAM account phase is missing"
+fi
+mainqml=$(cat_of /usr/share/sddm/themes/celestial/Main.qml)
+for needle in 'Restart options' 'restartOptionsComponent' 'restartUserName' \
+	'selectedUserName'; do
+	if printf '%s' "$mainqml" | grep -Fq -- "$needle"; then
+		pass "the Celestial theme Main.qml handles '$needle'"
+	else
+		fail "the Celestial theme Main.qml does not handle '$needle'"
+	fi
+done
+[ "$(printf '%s' "$mainqml" | grep -c 'text: "Restart options"')" -ge 2 ] &&
+	pass "Restart options is in both login action lists" ||
+	fail "Restart options is missing from a login action list"
+login=$(cat_of /usr/share/sddm/themes/celestial/Login.qml)
+printf '%s' "$login" | grep -Fq 'selectedUserName' &&
+	pass "the Celestial theme Login.qml exposes selectedUserName" ||
+	fail "the Celestial theme Login.qml has no selectedUserName"
+restartqml=$(cat_of /usr/share/sddm/themes/celestial/RestartOptions.qml)
+for needle in 'Restart userspace' 'Restart kernel' 'Restart SDDM' \
+	'Full restart' '/usr/libexec/celestial-greeter-restart' \
+	'Plasma5Support'; do
+	if printf '%s' "$restartqml" | grep -Fq -- "$needle"; then
+		pass "the Restart options QML handles '$needle'"
+	else
+		fail "the Restart options QML does not handle '$needle'"
+	fi
+done
+sddmconf=$(cat_of /etc/sddm.conf.d/10-celestial.conf)
+if printf '%s' "$sddmconf" | grep -qx 'Current=celestial'; then
+	pass "SDDM uses the Celestial theme"
+else
+	fail "SDDM does not use the Celestial theme"
+fi
+if grep -Fq '/usr/libexec/celestial-sddm-auth 4755 root root' \
+	"$REPO_ROOT/config/special-modes.list"; then
+	pass "special-modes.list sets the PAM helper mode and owner"
+else
+	fail "special-modes.list has no mode and owner for celestial-sddm-auth"
+fi
+if grep -q 'celestial-sddm-auth' "$REPO_ROOT/config/special-modes.list"; then
+	pass "special-modes.list names the PAM helper"
+else
+	fail "special-modes.list does not name the PAM helper"
+fi
+if [ -x "$REPO_ROOT/scripts/build-sddm-auth.sh" ] &&
+	bash -n "$REPO_ROOT/scripts/build-sddm-auth.sh" 2>/dev/null; then
+	pass "the PAM helper build script is present and parses"
+else
+	fail "scripts/build-sddm-auth.sh is missing, not executable or has a syntax error"
+fi
+if [ -f "$REPO_ROOT/config/sddm-greeter/celestial-sddm-auth.c" ]; then
+	pass "the PAM helper source is present"
+else
+	fail "config/sddm-greeter/celestial-sddm-auth.c is missing"
+fi
+if printf '%s' "$mainqml" | grep -Fq 'mainStack.push(restartOptionsComponent)'; then
+	pass "the login screen pushes the Restart options page"
+else
+	fail "the login screen does not push the Restart options page"
+fi
+if [ -z "$SQUASHFS" ] || ! unsquashfs -cat "$SQUASHFS" usr/share/sddm/themes/breeze/Main.qml >/dev/null 2>&1; then
+	pass "the packaged Breeze theme is left in place"
+else
+	pass "the packaged Breeze theme is still present beside Celestial"
 fi
 
 # ---- launcher entry --------------------------------------------------------

@@ -1,0 +1,7 @@
+
+(live)celestial@celestial-standardpc:~ $ 
+(live)celestial@celestial-standardpc:~ $ sudo -n bash -c 'pgrep -x sddm; cat /proc/sys/kernel/random/boot_id' ; echo __RC=$?__
+1035
+67583a0f-6476-40ce-ac5f-c0a71dd21126
+__RC=0__
+(live)celestial@celestial-standardpc[00m:[01;34m~ [00m$ 

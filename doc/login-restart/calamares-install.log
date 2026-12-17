@@ -1,0 +1,47 @@
+calamares-smoke: install: unpacking the live kernel and initrd
+calamares-smoke: install: booting the ISO with no network
+wait: 'Welcome|Set up Celestial' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/01-welcome.png
+PASS  Calamares started
+wait: 'Region|Zone|Locale' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/02-locale.png
+wait: 'Keyboard model|Keyboard layout' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/03-keyboard.png
+wait: 'Erase disk|Partitions' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/04-partition.png
+wait: 'Users|Your Full Name|name do you want' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/05-users.png
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/05-users-filled.png
+wait: 'Summary|Install' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/06-summary.png
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/06-confirm.png
+wait: 'Install Now|Go Back' seen
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/06-confirm.png
+calamares-smoke: install: installing (this takes several minutes)
+PASS  the install finished
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/08-finished.png
+WARNING: The convert command is deprecated in IMv7, use "magick" instead of "convert" or "magick convert"
+
+shot: /var/tmp/loginrestart-qemu/09-finished.png
+
+calamares-smoke: OK (all checks passed)

@@ -1,0 +1,98 @@
+check-restart-options: the source tree
+PASS  /usr/bin/celestial-restart-options is executable
+PASS  /usr/libexec/celestial-restart-helper is executable
+PASS  /usr/libexec/celestial-greeter-restart is executable
+PASS  /usr/libexec/celestial-sddm-auth is executable
+PASS  /usr/share/applications/celestial-restart-options.desktop is installed
+PASS  /usr/share/polkit-1/actions/org.celestial.restart-options.policy is installed
+PASS  /etc/polkit-1/rules.d/50-celestial-restart-options.rules is installed
+PASS  /etc/pam.d/celestial-restart is installed
+PASS  /usr/share/sddm/themes/celestial/Main.qml is installed
+PASS  /usr/share/sddm/themes/celestial/Login.qml is installed
+PASS  /usr/share/sddm/themes/celestial/RestartOptions.qml is installed
+PASS  /usr/share/sddm/themes/celestial/metadata.desktop is installed
+PASS  /usr/share/sddm/themes/celestial/theme.conf is installed
+PASS  /usr/share/sddm/themes/celestial/Background.qml is installed
+PASS  /usr/share/sddm/themes/celestial/KeyboardButton.qml is installed
+PASS  /usr/share/sddm/themes/celestial/SessionButton.qml is installed
+PASS  celestial-restart-options parses
+PASS  celestial-restart-helper parses
+PASS  the menu handles 'plasma-plasmashell.service'
+PASS  the menu handles 'kquitapp6 plasmashell'
+PASS  the menu handles 'kstart plasmashell'
+PASS  the menu handles 'pkexec'
+PASS  the menu handles '/usr/libexec/celestial-restart-helper'
+PASS  the menu handles 'kdialog'
+PASS  a menu entry says 'apps stay open'
+PASS  a menu entry says 'services stay'
+PASS  a menu entry says 'kernel stays'
+PASS  a menu entry says 'firmware stays'
+PASS  a menu entry says 'everything restarts'
+PASS  Celestial Recovery is a disabled hook entry
+PASS  the recovery hook is clearly marked
+PASS  the helper handles 'systemctl restart sddm'
+PASS  the helper handles 'systemctl soft-reboot'
+PASS  the helper handles 'systemctl reboot'
+PASS  the helper handles 'kexec_bin'
+PASS  the helper handles ' -l "$kimage"'
+PASS  the helper handles ' -e'
+PASS  the helper handles 'BOOT_IMAGE='
+PASS  the helper handles 'kexec could not load the kernel'
+PASS  the helper handles 'nothing was restarted'
+PASS  the helper handles 'load_only'
+PASS  the helper handles '/usr/sbin/kexec'
+PASS  the helper handles 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+PASS  the helper verifies kexec -l before kexec -e
+PASS  celestial-greeter-restart parses
+PASS  the login-screen runner handles '/usr/libexec/celestial-sddm-auth'
+PASS  the login-screen runner handles 'kdialog'
+PASS  the login-screen runner handles '--password'
+PASS  the login-screen runner handles 'Restart userspace'
+PASS  the login-screen runner handles 'Restart kernel'
+PASS  the login-screen runner handles 'Restart SDDM'
+PASS  the login-screen runner handles 'Full restart'
+PASS  the login-screen runner handles 'printf'
+PASS  the login-screen runner handles '| /usr/libexec/celestial-sddm-auth'
+PASS  the login-screen runner keeps the password out of argv
+PASS  the login-screen PAM service uses pam_unix
+PASS  the login-screen PAM account phase is permitted
+PASS  the Celestial theme Main.qml handles 'Restart options'
+PASS  the Celestial theme Main.qml handles 'restartOptionsComponent'
+PASS  the Celestial theme Main.qml handles 'restartUserName'
+PASS  the Celestial theme Main.qml handles 'selectedUserName'
+PASS  Restart options is in both login action lists
+PASS  the Celestial theme Login.qml exposes selectedUserName
+PASS  the Restart options QML handles 'Restart userspace'
+PASS  the Restart options QML handles 'Restart kernel'
+PASS  the Restart options QML handles 'Restart SDDM'
+PASS  the Restart options QML handles 'Full restart'
+PASS  the Restart options QML handles '/usr/libexec/celestial-greeter-restart'
+PASS  the Restart options QML handles 'Plasma5Support'
+PASS  SDDM uses the Celestial theme
+PASS  special-modes.list sets the PAM helper mode and owner
+PASS  special-modes.list names the PAM helper
+PASS  the PAM helper build script is present and parses
+PASS  the PAM helper source is present
+PASS  the login screen pushes the Restart options page
+PASS  the packaged Breeze theme is left in place
+/tmp/tmp.gwOb5shlg3/entry.desktop: hint: value "System;Settings;Utility;" for key "Categories" in group "Desktop Entry" contains more than one main category; application might appear more than once in the application menu
+/tmp/tmp.gwOb5shlg3/entry.desktop: hint: value "System;Settings;Utility;" for key "Categories" in group "Desktop Entry" contains more than one main category; application might appear more than once in the application menu
+PASS  the launcher entry validates
+PASS  the launcher entry is named Restart options
+PASS  the launcher entry runs the menu
+PASS  the launcher opens a desktop dialog
+PASS  the launcher entry is in System and Settings
+PASS  the polkit policy defines the four actions as auth_admin_keep
+PASS  the polkit rule asks for admin authentication for the helper
+PASS  the restart-options package list names kexec-tools
+PASS  the restart-options package list names kdialog
+PASS  the restart-options package list names libkf6dbusaddons-bin
+PASS  build hook installed and executable
+PASS  auto/build runs this gate
+PASS  Makefile runs this gate
+PASS  scripts/build-iso-rootless.sh runs this gate
+PASS  scripts/build-iso-fast.sh runs this gate
+PASS  prepare-calamares installs the restart-options package list
+PASS  the QEMU smoke harness is present and parses
+
+check-restart-options: OK

@@ -1,0 +1,67 @@
+#!/bin/sh
+# celestial-greeter-restart - Restart options runner for the SDDM login screen.
+#
+# Runs as the unprivileged sddm greeter user, called by the Celestial SDDM
+# theme. No polkit agent runs before login, so this asks for the administrator
+# password with kdialog and sends it on standard input (never in argv) to the
+# PAM helper /usr/libexec/celestial-sddm-auth. That helper verifies the
+# password and the sudo group membership, then runs
+# /usr/libexec/celestial-restart-helper as root.
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+PROG=${0##*/}
+action=${1:-}
+user=${2:-}
+
+case $action in
+userspace)
+	label="Restart userspace (Soft Reboot Low)"
+	detail="All services and apps restart and you will be logged out. The kernel, drivers and firmware stay loaded."
+	;;
+kernel)
+	label="Restart kernel (Soft Reboot High)"
+	detail="kexec starts the installed kernel and initrd again. Apps and services close; firmware stays loaded."
+	;;
+sddm)
+	label="Restart SDDM"
+	detail="The login screen restarts. Other services and the kernel keep running."
+	;;
+full | reboot)
+	label="Full restart"
+	detail="Everything restarts: apps, services, kernel and firmware."
+	;;
+*)
+	printf '%s: unknown action: %s\n' "$PROG" "$action" >&2
+	exit 2
+	;;
+esac
+
+if ! command -v kdialog >/dev/null 2>&1; then
+	printf '%s: kdialog is missing; cannot ask for the administrator password\n' "$PROG" >&2
+	exit 1
+fi
+
+if [ -z "$user" ]; then
+	user=$(kdialog --title "Restart options" --inputbox "Administrator username:" "" 2>/dev/null) || exit 0
+fi
+[ -n "$user" ] || exit 0
+
+msg="$label
+
+$detail
+
+Enter the password for $user:"
+pw=$(kdialog --title "Restart options" --password "$msg" 2>/dev/null) || exit 0
+[ -n "$pw" ] || exit 0
+
+# Password on standard input only: it never appears in the process list.
+out=$(printf '%s\n' "$pw" | /usr/libexec/celestial-sddm-auth "$action" "$user" 2>&1)
+rc=$?
+unset pw
+if [ "$rc" -ne 0 ]; then
+	[ -n "$out" ] || out="Authentication failed or the restart did not start."
+	printf '%s\n' "$out" >&2
+fi
+exit "$rc"

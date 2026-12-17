@@ -7,6 +7,10 @@
  * basis to the installed system's @log subvolume, draws a full-screen Celestial
  * crash screen on /dev/fb0 (efifb/vesafb built in, or bochs/virtio DRM loaded
  * from the initrd) and reboots after the countdown expires or on Enter.
+ * O opens the keyboard Restart options page: Full restart (normal boot) and
+ * Power off. Userspace soft reboot and kexec kernel restart need the running
+ * system (systemd and /usr/libexec/celestial-restart-helper), which the panic
+ * crash kernel does not have; the page says so.
  *
  * It needs no shell, no udev, no systemd and no GPU driver beyond the
  * framebuffer.
@@ -84,6 +88,21 @@ struct fbdev {
 	struct fb_fix_screeninfo fix;
 	uint8_t *mem;
 	size_t maplen;
+};
+
+#define VIEW_MAIN 0
+#define VIEW_DETAILS 1
+#define VIEW_OPTIONS 2
+#define RESTART_OPTION_COUNT 2
+
+static const char *const restart_option_title[RESTART_OPTION_COUNT] = {
+	"Full restart (normal boot)",
+	"Power off",
+};
+
+static const char *const restart_option_detail[RESTART_OPTION_COUNT] = {
+	"Restart the whole computer normally. Everything starts again.",
+	"Turn the computer off.",
 };
 
 /* ---------------------------------------------------------------- helpers */
@@ -1082,25 +1101,83 @@ static void scan_inputs(void)
 	}
 }
 
-/* Handles one key event. Returns 1 if the view changed, sets reboot. */
-static int handle_key(int code, int *details, int *reboot_now)
+/* Handles one key event. Returns 1 if the view changed, sets reboot or
+ * power_off. O opens the Restart options page, Esc goes back, Up/Down selects
+ * and Enter runs the selected choice. */
+static int handle_key(int code, int *view, int *options_choice,
+		      int *reboot_now, int *power_off_now)
 {
-	if (code == KEY_SPACE) {
-		*details = !*details;
-		return 1;
-	}
-	if (code == KEY_ENTER || code == KEY_KPENTER) {
-		*reboot_now = 1;
-		return 0;
-	}
-	if (code == KEY_ESC && *details) {
-		*details = 0;
-		return 1;
+	switch (*view) {
+	case VIEW_MAIN:
+		if (code == KEY_SPACE) {
+			*view = VIEW_DETAILS;
+			return 1;
+		}
+		if (code == KEY_O) {
+			*view = VIEW_OPTIONS;
+			*options_choice = 0;
+			return 1;
+		}
+		if (code == KEY_ENTER || code == KEY_KPENTER) {
+			*reboot_now = 1;
+			return 0;
+		}
+		break;
+	case VIEW_DETAILS:
+		if (code == KEY_SPACE || code == KEY_ESC) {
+			*view = VIEW_MAIN;
+			return 1;
+		}
+		if (code == KEY_O) {
+			*view = VIEW_OPTIONS;
+			*options_choice = 0;
+			return 1;
+		}
+		if (code == KEY_ENTER || code == KEY_KPENTER) {
+			*reboot_now = 1;
+			return 0;
+		}
+		break;
+	case VIEW_OPTIONS:
+		if (code == KEY_ESC) {
+			*view = VIEW_MAIN;
+			return 1;
+		}
+		if (code == KEY_UP) {
+			*options_choice = (*options_choice +
+					   RESTART_OPTION_COUNT - 1) %
+					  RESTART_OPTION_COUNT;
+			return 1;
+		}
+		if (code == KEY_DOWN) {
+			*options_choice = (*options_choice + 1) %
+					  RESTART_OPTION_COUNT;
+			return 1;
+		}
+		if (code == KEY_1) {
+			*options_choice = 0;
+			return 1;
+		}
+		if (code == KEY_2) {
+			*options_choice = 1;
+			return 1;
+		}
+		if (code == KEY_ENTER || code == KEY_KPENTER) {
+			if (*options_choice == 0)
+				*reboot_now = 1;
+			else
+				*power_off_now = 1;
+			return 0;
+		}
+		break;
+	default:
+		break;
 	}
 	return 0;
 }
 
-static int poll_input(int *details, int *reboot_now)
+static int poll_input(int *view, int *options_choice, int *reboot_now,
+		      int *power_off_now)
 {
 	fd_set rfds;
 	int maxfd = -1;
@@ -1129,13 +1206,24 @@ static int poll_input(int *details, int *reboot_now)
 			ssize_t n = read(infds[i].fd, buf, sizeof(buf));
 
 			for (ssize_t k = 0; k < n; k++) {
-				if (buf[k] == ' ') {
-					if (handle_key(KEY_SPACE, details,
-						       reboot_now))
-						changed = 1;
-				} else if (buf[k] == '\r' || buf[k] == '\n') {
-					*reboot_now = 1;
-				}
+				int key = -1;
+
+				if (buf[k] == ' ')
+					key = KEY_SPACE;
+				else if (buf[k] == '\r' || buf[k] == '\n')
+					key = KEY_ENTER;
+				else if (buf[k] == 'o' || buf[k] == 'O')
+					key = KEY_O;
+				else if (buf[k] == '1')
+					key = KEY_1;
+				else if (buf[k] == '2')
+					key = KEY_2;
+				else if (buf[k] == 27)
+					key = KEY_ESC;
+				if (key >= 0 &&
+				    handle_key(key, view, options_choice,
+					       reboot_now, power_off_now))
+					changed = 1;
 			}
 		} else {
 			struct input_event evs[16];
@@ -1150,8 +1238,10 @@ static int poll_input(int *details, int *reboot_now)
 					(const struct input_event *)((const char *)evs + k);
 
 				if (ev->type == EV_KEY && ev->value == 1) {
-					if (handle_key((int)ev->code, details,
-						       reboot_now))
+					if (handle_key((int)ev->code, view,
+						       options_choice,
+						       reboot_now,
+						       power_off_now))
 						changed = 1;
 				}
 			}
@@ -1295,12 +1385,86 @@ static void render_details(struct screen *sc, struct crash_info *ci,
 		char hint[256];
 
 		snprintf(hint, sizeof(hint),
-			 "Space: back  -  Enter: restart now  -  Restarting in %d s",
+			 "Space: back  -  O: restart options  -  Enter: restart now  -  Restarting in %d s",
 			 remaining);
 		draw_text(sc, &crash_font_body, mx, h - 58, 1, hint, FG_R,
 			  FG_G, FG_B);
 	}
 	(void)timeout;
+}
+
+static void render_options(struct screen *sc, int remaining, int choice)
+{
+	int w = sc->w, h = sc->h;
+	int mx = w / 20;
+	int y;
+	int maxw;
+
+	if (mx < 36)
+		mx = 36;
+	if (mx > 110)
+		mx = 110;
+	maxw = w - 2 * mx;
+	fill_rect(sc, 0, 0, w, h, BG_R, BG_G, BG_B);
+	y = h / 20;
+	if (y < 24)
+		y = 24;
+	draw_text(sc, &crash_font_title, mx, y, 1, "Restart options",
+		  FG_R, FG_G, FG_B);
+	y += crash_font_title.line_height + 8;
+	y = wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2,
+		      "Choose what to do now. Up and Down select; Enter runs the choice. Esc goes back.",
+		      DIM_R, DIM_G, DIM_B, 2);
+	y += 14;
+	for (int i = 0; i < RESTART_OPTION_COUNT; i++) {
+		int row_h = 112;
+		int selected = i == choice;
+		uint8_t bg_r = selected ? 34 : 18;
+		uint8_t bg_g = selected ? 82 : 58;
+		uint8_t bg_b = selected ? 170 : 126;
+		int tx = mx + 76;
+		int ty;
+
+		fill_rect(sc, mx, y, maxw, row_h, bg_r, bg_g, bg_b);
+		if (selected) {
+			fill_rect(sc, mx, y, maxw, 3, 245, 248, 255);
+			fill_rect(sc, mx, y + row_h - 3, maxw, 3,
+				  245, 248, 255);
+		}
+		fill_rect(sc, mx + 16, y + 28, 48, 48,
+			  selected ? 242 : 18,
+			  selected ? 212 : 58,
+			  selected ? 76 : 126);
+		{
+			char num[8];
+
+			snprintf(num, sizeof(num), "%d", i + 1);
+			draw_text(sc, &crash_font_bold, mx + 30, y + 40, 1,
+				  num, selected ? BG_R : FG_R,
+				  selected ? BG_G : FG_G,
+				  selected ? BG_B : FG_B);
+		}
+		ty = y + 20;
+		draw_text(sc, &crash_font_bold, tx, ty, 1,
+			  restart_option_title[i], FG_R, FG_G, FG_B);
+		ty += crash_font_bold.line_height + 8;
+		wrap_text(sc, &crash_font_body, tx, ty, maxw - 100, 1, 2,
+			  restart_option_detail[i], DIM_R, DIM_G, DIM_B, 2);
+		y += row_h + 14;
+	}
+	y += 6;
+	wrap_text(sc, &crash_font_body, mx, y, maxw, 1, 2,
+		  "Userspace and kernel restart need the running Celestial system and the restart helper; they are not available from the kernel crash screen.",
+		  DIM_R, DIM_G, DIM_B, 3);
+	{
+		char hint[256];
+
+		snprintf(hint, sizeof(hint),
+			 "Up/Down: select  -  Enter: run  -  Esc: back  -  Restarting in %d s",
+			 remaining);
+		draw_text(sc, &crash_font_body, mx, h - 58, 1, hint, FG_R,
+			  FG_G, FG_B);
+	}
 }
 
 static void render_main(struct screen *sc, struct crash_info *ci,
@@ -1375,8 +1539,8 @@ static void render_main(struct screen *sc, struct crash_info *ci,
 	}
 	y += h / 50;
 	draw_text(sc, &crash_font_body, mx, y, 1,
-		  "Space: details   -   Enter: restart now", FG_R, FG_G,
-		  FG_B);
+		  "Space: details   -   O: restart options   -   Enter: restart now",
+		  FG_R, FG_G, FG_B);
 	y += crash_font_body.line_height + h / 45;
 	{
 		char qrtext[512];
@@ -1433,6 +1597,18 @@ static void do_reboot(void)
 		pause();
 }
 
+static void do_poweroff(void)
+{
+	csay("powering off now");
+	sync();
+	for (int i = 0; i < 3; i++) {
+		reboot(RB_POWER_OFF);
+		usleep(500000);
+	}
+	csay("poweroff failed, rebooting");
+	do_reboot();
+}
+
 static void serial_fallback(struct crash_info *ci)
 {
 	int64_t start = now_ms();
@@ -1449,7 +1625,9 @@ static void serial_fallback(struct crash_info *ci)
 		int elapsed = (int)((now_ms() - start) / 1000);
 		int remaining = ci->timeout - elapsed;
 		int reboot_now = 0;
-		int details = 0;
+		int power_off_now = 0;
+		int view = VIEW_MAIN;
+		int options_choice = 0;
 
 		if (remaining <= 0)
 			do_reboot();
@@ -1457,9 +1635,12 @@ static void serial_fallback(struct crash_info *ci)
 			csay("restarting in %d s", remaining);
 			last = remaining;
 		}
-		(void)poll_input(&details, &reboot_now);
+		(void)poll_input(&view, &options_choice, &reboot_now,
+				 &power_off_now);
 		if (reboot_now)
 			do_reboot();
+		if (power_off_now)
+			do_poweroff();
 		scan_inputs();
 	}
 }
@@ -1475,9 +1656,11 @@ int main(void)
 	struct tm tm;
 	int have_fb;
 	struct screen sc;
-	int details = 0;
+	int view = VIEW_MAIN;
+	int options_choice = 0;
 	int last_remaining = -1;
-	int last_details = -1;
+	int last_view = -1;
+	int last_choice = -1;
 	int64_t start;
 	FILE *mf;
 	size_t metalen;
@@ -1618,33 +1801,50 @@ int main(void)
 	scan_inputs();
 	start = now_ms();
 	last_remaining = -1;
-	last_details = -1;
+	last_view = -1;
+	last_choice = -1;
 	csay("crash screen up, reboot in %d s", ci.timeout);
 	for (;;) {
 		int elapsed = (int)((now_ms() - start) / 1000);
 		int remaining = ci.timeout - elapsed;
 		int reboot_now = 0;
+		int power_off_now = 0;
 
 		if (remaining <= 0)
 			do_reboot();
-		if (poll_input(&details, &reboot_now)) {
-			csay(details ? "details view" : "main view");
-			last_details = -1;
+		if (poll_input(&view, &options_choice, &reboot_now,
+			       &power_off_now)) {
+			if (view == VIEW_DETAILS)
+				csay("details view");
+			else if (view == VIEW_OPTIONS)
+				csay("restart options view");
+			else
+				csay("main view");
+			last_view = -1;
 		}
 		if (reboot_now) {
 			csay("restart key pressed");
 			do_reboot();
 		}
-		if (remaining != last_remaining || details != last_details) {
-			if (details)
+		if (power_off_now) {
+			csay("power off selected");
+			do_poweroff();
+		}
+		if (remaining != last_remaining || view != last_view ||
+		    options_choice != last_choice) {
+			if (view == VIEW_DETAILS)
 				render_details(&sc, &ci, remaining,
 					       ci.timeout);
+			else if (view == VIEW_OPTIONS)
+				render_options(&sc, remaining,
+					       options_choice);
 			else
 				render_main(&sc, &ci, remaining, ci.timeout,
 					    elapsed);
 			fb_present(&fb, &sc);
 			last_remaining = remaining;
-			last_details = details;
+			last_view = view;
+			last_choice = options_choice;
 		}
 		scan_inputs();
 	}

@@ -7,12 +7,15 @@ available (manual run from Plasma) or DRM has no fbdev, the same picture is
 shown in a full-screen GTK window instead.
 
 Content: Celestial logo and sad face, a short message, the stop code and
-reason, a QR code with the help link, D for details, R to restart and Esc to
-return to the console. It is also the manual test command:
+reason, a QR code with the help link, D for details, O for restart options,
+R to restart and Esc to return to the console. The restart options page offers
+Restart userspace (soft reboot), Restart kernel (kexec) and Full restart; the
+screen runs as root, so it calls /usr/libexec/celestial-restart-helper
+directly. It is also the manual test command:
 
     celestial-crash-screen [--stop-code CODE] [--reason TEXT] [--unit UNIT]
                            [--vt N] [--save-report] [--fb | --x11]
-                           [--render-to FILE] [--details-view]
+                           [--render-to FILE] [--details-view | --options-view]
 """
 import argparse
 import ctypes
@@ -65,6 +68,10 @@ BLUE_LIGHT = (92, 92, 238)
 
 KEY_D = 32
 KEY_R = 19
+KEY_O = 24
+KEY_1 = 2
+KEY_2 = 3
+KEY_3 = 4
 KEY_ESC = 1
 KEY_Q = 16
 KEY_ENTER = 28
@@ -74,6 +81,30 @@ KEY_DOWN = 108
 KEY_PGUP = 104
 KEY_PGDN = 109
 KEY_F1 = 59
+
+RESTART_OPTIONS = [
+    {
+        "id": "userspace",
+        "title": "Restart userspace (Soft Reboot Low)",
+        "detail": "Restart systemd, all services and apps. The kernel, drivers and firmware stay loaded.",
+        "action": "userspace",
+        "level": "userspace",
+    },
+    {
+        "id": "kernel",
+        "title": "Restart kernel (Soft Reboot High)",
+        "detail": "Start the installed kernel and initrd again with kexec. Apps close; firmware stays loaded.",
+        "action": "kernel",
+        "level": "kernel",
+    },
+    {
+        "id": "full",
+        "title": "Full restart",
+        "detail": "Normal reboot. Apps, services, kernel and firmware all restart.",
+        "action": "reboot",
+        "level": "full",
+    },
+]
 
 MESSAGES = {
     "BOOT_FAILURE": "Celestial could not finish starting.",
@@ -242,6 +273,8 @@ def build_state(args):
         "details_lines": lines,
         "details_text": "\n".join(lines),
         "scroll": 0,
+        "options_choice": 0,
+        "options_message": "",
     }
     if args.save_report:
         saved = cr.save_report(stop_code, reason, state["details_text"],
@@ -493,16 +526,18 @@ def render_main(state, width, height):
         uy += p.S(17)
 
     # Keys and the reboot option.
-    draw_key_button(d, p, p.x(72), p.y(660), p.S(272), p.S(64),
+    draw_key_button(d, p, p.x(72), p.y(660), p.S(230), p.S(64),
                     "D", "Show details", PANEL, BORDER, WHITE)
-    draw_key_button(d, p, p.x(362), p.y(660), p.S(272), p.S(64),
+    draw_key_button(d, p, p.x(314), p.y(660), p.S(250), p.S(64),
+                    "O", "Restart options", PANEL, BORDER, WHITE)
+    draw_key_button(d, p, p.x(576), p.y(660), p.S(220), p.S(64),
                     "R", "Restart now", BLUE, BLUE_LIGHT, WHITE)
-    draw_key_button(d, p, p.x(652), p.y(660), p.S(252), p.S(64),
+    draw_key_button(d, p, p.x(808), p.y(660), p.S(210), p.S(64),
                     "Esc", "Close screen", PANEL, BORDER, BODY)
-    d.text((p.x(930), p.y(672)), "Saved locally.",
+    d.text((p.x(1038), p.y(668)), "Saved locally.",
            font=p.font("regular", 13), fill=MUTED)
-    d.text((p.x(930), p.y(694)), "Nothing is uploaded.",
-           font=p.font("regular", 13), fill=MUTED)
+    d.text((p.x(1038), p.y(688)), "Nothing is uploaded.",
+           font=p.font("regular", 12), fill=MUTED)
     return img
 
 
@@ -549,15 +584,97 @@ def render_details(state, width, height):
         d.text((p.x(1232), p.y(186)), info, font=p.font("regular", 12),
                fill=MUTED, anchor="ra")
 
-    draw_key_button(d, p, p.x(72), p.y(712), p.S(230), p.S(56),
+    draw_key_button(d, p, p.x(72), p.y(712), p.S(210), p.S(56),
                     "D", "Back", PANEL, BORDER, WHITE)
-    draw_key_button(d, p, p.x(322), p.y(712), p.S(250), p.S(56),
+    draw_key_button(d, p, p.x(292), p.y(712), p.S(250), p.S(56),
+                    "O", "Restart options", PANEL, BORDER, WHITE)
+    draw_key_button(d, p, p.x(552), p.y(712), p.S(220), p.S(56),
                     "R", "Restart now", BLUE, BLUE_LIGHT, WHITE)
-    draw_key_button(d, p, p.x(592), p.y(712), p.S(230), p.S(56),
+    draw_key_button(d, p, p.x(782), p.y(712), p.S(210), p.S(56),
                     "Esc", "Close screen", PANEL, BORDER, BODY)
     d.text((p.x(1210), p.y(740)), "Up/Down scroll",
            font=p.font("regular", 13), fill=MUTED, anchor="rm")
     return img
+
+
+def render_options(state, width, height):
+    p = Painter(width, height)
+    img, d = p.img, p.d
+    d.rectangle((p.x(0), p.y(0), p.x(1280), p.y(6)), fill=BLUE)
+
+    d.text((p.x(56), p.y(40)), "Restart options",
+           font=p.font("bold", 34), fill=WHITE)
+    d.text((p.x(56), p.y(94)),
+           "Choose what to restart. Use Up and Down, then Enter. The normal restart is still R.",
+           font=p.font("regular", 16), fill=BODY)
+
+    choice = state.get("options_choice", 0)
+    if choice < 0 or choice >= len(RESTART_OPTIONS):
+        choice = 0
+    y = 150
+    row_h = 132
+    for index, option in enumerate(RESTART_OPTIONS):
+        selected = index == choice
+        fill = (40, 48, 130) if selected else PANEL
+        outline = YELLOW if selected else BORDER
+        d.rounded_rectangle((p.x(56), p.y(y), p.x(1224), p.y(y + row_h)),
+                            radius=p.S(12), fill=fill, outline=outline,
+                            width=max(1, p.S(2 if selected else 1)))
+        cap_fill = YELLOW if selected else BG
+        cap_color = BG if selected else YELLOW
+        d.rounded_rectangle((p.x(80), p.y(y + 26), p.x(136), p.y(y + 82)),
+                            radius=p.S(8), fill=cap_fill, outline=outline,
+                            width=max(1, p.S(1)))
+        d.text((p.x(108), p.y(y + 54)), str(index + 1),
+               font=p.font("mono_bold", 22), fill=cap_color, anchor="mm")
+        d.text((p.x(164), p.y(y + 34)), option["title"],
+               font=p.font("bold", 22), fill=WHITE if selected else BODY)
+        detail_font = p.font("regular", 16)
+        dy = p.y(y + 76)
+        for line in wrap_lines(option["detail"], detail_font, p.S(1000))[:2]:
+            d.text((p.x(164), dy), line, font=detail_font, fill=BODY)
+            dy += p.S(22)
+        y += row_h + 14
+
+    msg = state.get("options_message", "")
+    if msg:
+        mf = p.font("bold", 16)
+        my = p.y(y + 8)
+        for line in wrap_lines(msg, mf, p.S(1100))[:3]:
+            d.text((p.x(56), my), line, font=mf, fill=YELLOW)
+            my += p.S(22)
+
+    draw_key_button(d, p, p.x(56), p.y(716), p.S(210), p.S(56),
+                    "Esc", "Back", PANEL, BORDER, BODY)
+    draw_key_button(d, p, p.x(286), p.y(716), p.S(250), p.S(56),
+                    "Enter", "Restart", BLUE, BLUE_LIGHT, WHITE)
+    d.text((p.x(1200), p.y(744)),
+           "1 2 3 choose  ·  R normal restart",
+           font=p.font("regular", 13), fill=MUTED, anchor="rm")
+    return img
+
+
+def run_restart_option(state, choice):
+    if choice < 0 or choice >= len(RESTART_OPTIONS):
+        return False
+    option = RESTART_OPTIONS[choice]
+    if os.geteuid() == 0:
+        argv = ["/usr/libexec/celestial-restart-helper", option["action"]]
+    else:
+        argv = ["/usr/bin/celestial-restart-options", option["level"], "--yes"]
+    print("celestial-crash-screen: restart option %s: %s" % (option["id"], " ".join(argv)),
+          flush=True)
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+        rc = done.returncode
+        out = ((done.stdout or "") + (done.stderr or "")).strip()
+    except Exception as exc:
+        rc, out = 127, str(exc)
+    if rc == 0:
+        state["options_message"] = ""
+        return True
+    state["options_message"] = out or "The restart action did not start."
+    return False
 
 
 # ------------------------------------------------------------------ framebuffer
@@ -818,9 +935,12 @@ def run_fb(state, args):
     try:
         while True:
             if redraw:
-                img = (render_details(state, width, height)
-                       if view == "details"
-                       else render_main(state, width, height))
+                if view == "details":
+                    img = render_details(state, width, height)
+                elif view == "options":
+                    img = render_options(state, width, height)
+                else:
+                    img = render_main(state, width, height)
                 try:
                     draw_fb(img, info)
                 except OSError as exc:
@@ -834,14 +954,48 @@ def run_fb(state, args):
                         view = "details"
                         state["scroll"] = 0
                         redraw = True
+                    elif code == KEY_O:
+                        view = "options"
+                        state["options_choice"] = 0
+                        state["options_message"] = ""
+                        redraw = True
                     elif code == KEY_R:
                         if do_reboot():
                             return 0
                     elif code in (KEY_ESC, KEY_Q):
                         return 0
+                elif view == "options":
+                    count = len(RESTART_OPTIONS)
+                    if code == KEY_UP:
+                        state["options_choice"] = (state.get("options_choice", 0) - 1) % count
+                        redraw = True
+                    elif code == KEY_DOWN:
+                        state["options_choice"] = (state.get("options_choice", 0) + 1) % count
+                        redraw = True
+                    elif code in (KEY_1, KEY_2, KEY_3):
+                        state["options_choice"] = code - KEY_1
+                        redraw = True
+                    elif code in (KEY_ENTER, KEY_KPENTER):
+                        if run_restart_option(state, state.get("options_choice", 0)):
+                            redraw = True
+                        else:
+                            redraw = True
+                    elif code == KEY_R:
+                        if do_reboot():
+                            return 0
+                    elif code == KEY_ESC:
+                        view = "main"
+                        redraw = True
+                    elif code == KEY_Q:
+                        return 0
                 else:
                     if code in (KEY_D, KEY_ESC, KEY_ENTER, KEY_KPENTER):
                         view = "main"
+                        redraw = True
+                    elif code == KEY_O:
+                        view = "options"
+                        state["options_choice"] = 0
+                        state["options_message"] = ""
                         redraw = True
                     elif code == KEY_R:
                         if do_reboot():
@@ -907,9 +1061,12 @@ def run_gtk(state, args):
     view = {"name": "main"}
 
     def show():
-        img = (render_details(state, width, height)
-               if view["name"] == "details"
-               else render_main(state, width, height))
+        if view["name"] == "details":
+            img = render_details(state, width, height)
+        elif view["name"] == "options":
+            img = render_options(state, width, height)
+        else:
+            img = render_main(state, width, height)
         img.save(tmp, "PNG")
         image.set_from_file(tmp)
         image.show()
@@ -922,6 +1079,12 @@ def run_gtk(state, args):
                 state["scroll"] = 0
                 show()
                 return True
+            if name in ("o", "O"):
+                view["name"] = "options"
+                state["options_choice"] = 0
+                state["options_message"] = ""
+                show()
+                return True
             if name in ("r", "R"):
                 if do_reboot():
                     Gtk.main_quit()
@@ -929,9 +1092,44 @@ def run_gtk(state, args):
             if name in ("Escape", "q", "Q"):
                 Gtk.main_quit()
                 return True
+        elif view["name"] == "options":
+            count = len(RESTART_OPTIONS)
+            if name == "Up":
+                state["options_choice"] = (state.get("options_choice", 0) - 1) % count
+                show()
+                return True
+            if name == "Down":
+                state["options_choice"] = (state.get("options_choice", 0) + 1) % count
+                show()
+                return True
+            if name in ("1", "2", "3"):
+                state["options_choice"] = int(name) - 1
+                show()
+                return True
+            if name in ("Return", "KP_Enter"):
+                run_restart_option(state, state.get("options_choice", 0))
+                show()
+                return True
+            if name in ("r", "R"):
+                if do_reboot():
+                    Gtk.main_quit()
+                return True
+            if name == "Escape":
+                view["name"] = "main"
+                show()
+                return True
+            if name in ("q", "Q"):
+                Gtk.main_quit()
+                return True
         else:
             if name in ("d", "D", "Escape", "Return", "KP_Enter"):
                 view["name"] = "main"
+                show()
+                return True
+            if name in ("o", "O"):
+                view["name"] = "options"
+                state["options_choice"] = 0
+                state["options_message"] = ""
                 show()
                 return True
             if name in ("r", "R"):
@@ -1003,6 +1201,8 @@ def main():
                         help="render a PNG and exit (test helper)")
     parser.add_argument("--details-view", action="store_true",
                         help="render the details page with --render-to")
+    parser.add_argument("--options-view", action="store_true",
+                        help="render the Restart options page with --render-to")
     parser.add_argument("--no-journal", action="store_true",
                         help="do not collect the journal tail")
     args = parser.parse_args()
@@ -1021,8 +1221,12 @@ def main():
             return 0
     state = build_state(args)
     if args.render_to:
-        img = (render_details(state, 1280, 800) if args.details_view
-               else render_main(state, 1280, 800))
+        if args.details_view:
+            img = render_details(state, 1280, 800)
+        elif args.options_view:
+            img = render_options(state, 1280, 800)
+        else:
+            img = render_main(state, 1280, 800)
         img.save(args.render_to)
         return 0
 
