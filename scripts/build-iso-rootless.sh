@@ -672,6 +672,10 @@ STEP "trimming the installer pool"
 #     .disk/info, the Release description and .disk/mkisofs would otherwise keep
 #     the reference version.
 STEP "branding the boot menus and Release metadata with version $VERSION"
+# The files unpacked from the ISO are read-only; sed -i needs write access to
+# both the files and their directories.
+chmod -R u+w "$BINARY/isolinux" "$BINARY/boot/grub/live-theme" \
+	"$BINARY/dists/trixie" "$BINARY/.disk" 2>/dev/null || true
 for f in "$BINARY/isolinux/menu.cfg" "$BINARY/isolinux/live.cfg" \
 	"$BINARY/boot/grub/live-theme/theme.txt"; do
 	[ -f "$f" ] || continue
