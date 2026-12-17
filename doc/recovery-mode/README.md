@@ -298,8 +298,11 @@ disk's btrfs top level read-only. The live-ISO boot entries are unchanged.
 screen. The installer can erase the disk you choose in its own pages. If it
 does not start, reboot and pick "Install Celestial (Calamares)" in the boot
 menu. When the installer finishes, the screen offers **Reboot now**. If you
-cancel the installer, the screen says **Reinstall cancelled** and returns to
-the menu; it does not claim success and does not reboot. Calamares exits with
+cancel the installer, the screen says **Reinstall cancelled** and offers
+**Back to Recovery Options**, which returns to the main Celestial Recovery
+menu (Continue, Use a device, Troubleshoot, Turn off); it does not claim
+success and does not reboot. A failed installer also offers **Back to Recovery
+Options**. Calamares exits with
 status 0 on cancel, so a marker written by the last install job
 (`/run/celestial-recovery/install-complete`) tells a finished install from a
 cancelled one.

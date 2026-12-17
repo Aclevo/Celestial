@@ -173,6 +173,7 @@ class Fake:
         self.prog_view = View()
         self.page = None
         self.reboot_after = False
+        self.prog_back_page = 'trouble'
     def append(self, line):
         self.lines.append(line)
         return False
@@ -187,10 +188,13 @@ if os.path.exists(marker):
 f = Fake()
 mod.Recovery.installer_done(f, 0)
 assert f.reboot_after is False, f.reboot_after
-assert f.prog_btn.label == 'Back to the menu', f.prog_btn.label
+assert f.prog_btn.label == 'Back to Recovery Options', f.prog_btn.label
+assert f.prog_back_page == 'home', f.prog_back_page
 assert 'cancel' in f.prog_status.text.lower(), f.prog_status.text
 assert 'reboot' not in f.prog_status.text.lower(), f.prog_status.text
 assert f.prog_btn.visible is True
+mod.Recovery.progress_clicked(f)
+assert f.page == 'home', f.page
 
 # Finished: exit 0 plus the marker shows success and offers a reboot.
 with open(marker, 'w') as handle:
@@ -205,8 +209,11 @@ assert 'cancel' not in f.prog_status.text.lower(), f.prog_status.text
 f = Fake()
 mod.Recovery.installer_done(f, 1)
 assert f.reboot_after is False, f.reboot_after
-assert f.prog_btn.label == 'Back to the menu', f.prog_btn.label
+assert f.prog_btn.label == 'Back to Recovery Options', f.prog_btn.label
+assert f.prog_back_page == 'home', f.prog_back_page
 assert 'fail' in f.prog_status.text.lower(), f.prog_status.text
+mod.Recovery.progress_clicked(f)
+assert f.page == 'home', f.page
 
 # Starting the installer clears a stale marker before Calamares runs.
 class NoThread:
@@ -223,7 +230,7 @@ assert not os.path.exists(marker)
 assert f.page == 'progress'
 PY
 then
-	pass "the reinstall cancelled path returns to the menu without a reboot"
+	pass "the reinstall cancelled path returns to Recovery Options without a reboot"
 else
 	fail "the reinstall cancelled path is not handled"
 	cat "$tmp/installer-test.err" 2>/dev/null

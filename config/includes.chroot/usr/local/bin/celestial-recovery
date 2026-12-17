@@ -120,6 +120,7 @@ class Recovery:
         self.tries = 0
         self.busy = False
         self.reboot_after = False
+        self.prog_back_page = 'trouble'
         self._yes_cb = None
         self._back_page = 'home'
 
@@ -876,6 +877,7 @@ class Recovery:
     def run_task(self, title, argv, success, reboot=False):
         self.busy = True
         self.reboot_after = False
+        self.prog_back_page = 'trouble'
         self.task_title = title
         self.prog_title.set_text(title)
         self.prog_status.set_text('Running. Do not power off the computer.')
@@ -932,7 +934,7 @@ class Recovery:
         if self.reboot_after:
             self.power('reboot')
         else:
-            self.show('trouble')
+            self.show(self.prog_back_page)
 
     # ---- terminal ---------------------------------------------------------
     def open_terminal(self, as_root):
@@ -1246,14 +1248,16 @@ class Recovery:
                                       'installer did not finish, so no new '
                                       'system was installed.')
             self.reboot_after = False
-            self.prog_btn.set_label('Back to the menu')
+            self.prog_back_page = 'home'
+            self.prog_btn.set_label('Back to Recovery Options')
         else:
             self.append('i: the installer failed')
             self.prog_title.set_text('Reinstall failed')
             self.prog_status.set_text('The installer failed. Read the text '
                                       'above, then go back.')
             self.reboot_after = False
-            self.prog_btn.set_label('Back to the menu')
+            self.prog_back_page = 'home'
+            self.prog_btn.set_label('Back to Recovery Options')
         self.prog_btn.set_visible(True)
         return False
 
