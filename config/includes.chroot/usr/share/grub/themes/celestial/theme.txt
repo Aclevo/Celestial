@@ -1,0 +1,93 @@
+# Celestial GRUB theme.  The same file is used by the live ISO boot menu and
+# by installed systems (/usr/share/grub/themes/celestial/theme.txt).
+# Palette, fonts and shapes match the Celestial Recovery screen, the crash
+# screen and the SDDM theme: dark #14181d, panels #232a33, Celestial blue
+# #4040d9/#5c5cee, yellow #f2d44c and Noto Sans.
+# All positions are percentages, so the layout fits 1920x1080, 1366x768,
+# 1024x768 and 800x600; long labels use the full width of the menu box and
+# long lists scroll.  GRUB accepts integer percentages only.
+
+desktop-color: "#14181d"
+desktop-image: "background.png"
+# Hide GRUB's built-in centered title: the header below is the Celestial one.
+title-color: "#14181d"
+title-text: ""
+message-color: "#cfd8e3"
+message-font: "Noto Sans Regular 16"
+terminal-font: "Noto Sans Regular 16"
+
+# Header: Celestial logo (image component) and title on the left.
++ image {
+        left = 5%
+        top = 4%
+        width = 64
+        height = 64
+        file = "logo.png"
+}
+
++ label {
+        left = 14%
+        top = 4%
+        width = 80%
+        height = 44
+        text = "Celestial Linux 5.2.2 (Debian 13.8)"
+        align = "left"
+        color = "#ffffff"
+        font = "Noto Sans Bold 32"
+}
+
++ label {
+        left = 14%
+        top = 12%
+        width = 80%
+        height = 22
+        text = "Boot menu  ·  Choose what to start"
+        align = "left"
+        color = "#93a0ae"
+        font = "Noto Sans Regular 16"
+}
+
+# Boot menu: one full-width list.  The panel behind it is in background.png.
++ boot_menu {
+        left = 6%
+        top = 21%
+        width = 88%
+        height = 51%
+        item_color = "#cfd8e3"
+        selected_item_color = "#ffffff"
+        item_font = "Noto Sans Bold 22"
+        selected_item_font = "Noto Sans Bold 22"
+        item_height = 30
+        item_padding = 0
+        item_spacing = 10
+        icon_width = 0
+        icon_height = 0
+        item_icon_space = 0
+        selected_item_pixmap_style = "select_*.png"
+}
+
+# Key help above the countdown bar.
++ label {
+        left = 6%
+        top = 85%
+        width = 88%
+        height = 22
+        text = "Up/Down: select  ·  Enter: boot  ·  E: edit"
+        align = "left"
+        color = "#93a0ae"
+        font = "Noto Sans Regular 16"
+}
+
+# Live ISO countdown; GRUB hides it when there is no timeout.
++ progress_bar {
+        id = "__timeout__"
+        left = 6%
+        top = 90%
+        width = 88%
+        height = 36
+        font = "Noto Sans Regular 16"
+        text_color = "#dfe6ee"
+        bar_style = "progress_bar_*.png"
+        highlight_style = "progress_highlight_*.png"
+        text = "@TIMEOUT_NOTIFICATION_LONG@"
+}

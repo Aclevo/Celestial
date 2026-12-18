@@ -386,6 +386,75 @@ PY
 	grep -q 'crashkernel=' "$bin/boot/grub/grub.cfg" ||
 		die "boot/grub/grub.cfg has no crashkernel= flag"
 
+	# The Celestial GRUB theme for the live boot menu. The full live-build
+	# path gets config/bootloaders/grub-pc/live-theme from config/bootloaders;
+	# this build copies the binary tree from a reference ISO, so copy the
+	# theme files and install the guarded theme preamble from the template.
+	python3 - "$REPO_ROOT" "$bin" <<'PY'
+import os
+import re
+import shutil
+import sys
+
+repo, b = sys.argv[1], sys.argv[2]
+theme_src = os.path.join(repo, 'config/bootloaders/grub-pc/live-theme')
+theme_dst = os.path.join(b, 'boot/grub/live-theme')
+if not os.path.isfile(os.path.join(theme_src, 'theme.txt')):
+    sys.exit('prepare-calamares: no live GRUB theme at %s' % theme_src)
+if os.path.isdir(theme_dst):
+    for name in os.listdir(theme_dst):
+        full = os.path.join(theme_dst, name)
+        if os.path.isfile(full) or os.path.islink(full):
+            os.unlink(full)
+else:
+    os.makedirs(theme_dst)
+for name in sorted(os.listdir(theme_src)):
+    src = os.path.join(theme_src, name)
+    if os.path.isfile(src):
+        shutil.copyfile(src, os.path.join(theme_dst, name))
+        os.chmod(os.path.join(theme_dst, name), 0o644)
+
+# The rootless build copies the binary tree from a reference ISO; keep the
+# version in the theme title in sync with the branded .disk/info.
+info = os.path.join(b, '.disk/info')
+if os.path.isfile(info):
+    with open(info, encoding='utf-8', errors='replace') as fh:
+        m = re.search(r'Celestial Linux (\d+(?:\.\d+)+)', fh.read())
+    if m:
+        tp = os.path.join(theme_dst, 'theme.txt')
+        with open(tp, encoding='utf-8') as fh:
+            text = fh.read()
+        text = re.sub(r'Celestial Linux \d+\.\d+(?:\.\d+)?',
+                      'Celestial Linux ' + m.group(1), text)
+        with open(tp, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+
+# Replace the preamble of boot/grub/grub.cfg with the source template's
+# preamble (up to the "# Live boot" marker), keeping the ISO's own entries.
+marker = '# Live boot\n'
+with open(os.path.join(repo, 'config/bootloaders/grub-pc/grub.cfg'),
+          encoding='utf-8') as fh:
+    tpl = fh.read()
+if marker not in tpl:
+    sys.exit('prepare-calamares: no # Live boot marker in bootloaders grub.cfg')
+prelude = tpl.split(marker, 1)[0]
+grub = os.path.join(b, 'boot/grub/grub.cfg')
+with open(grub, encoding='utf-8') as fh:
+    text = fh.read()
+if marker not in text:
+    sys.exit('prepare-calamares: no # Live boot marker in boot/grub/grub.cfg')
+text = prelude + marker + text.split(marker, 1)[1]
+with open(grub, 'w', encoding='utf-8') as fh:
+    fh.write(text)
+print('I: boot theme: Celestial GRUB theme installed in boot/grub/live-theme')
+PY
+	grep -Fq 'set theme=$celestial_theme/theme.txt' "$bin/boot/grub/grub.cfg" ||
+		die "boot/grub/grub.cfg has no guarded Celestial theme setup"
+	test -f "$bin/boot/grub/live-theme/theme.txt" ||
+		die "boot/grub/live-theme/theme.txt is missing"
+	test -f "$bin/boot/grub/live-theme/NotoSans-Bold-22.pf2" ||
+		die "boot/grub/live-theme has no theme font"
+
 	# Release: the d-i component is gone, so its checksum lines go with it. The
 	# .deb index did not change, so its hashes stay valid.
 	if [ -f "$bin/dists/trixie/Release" ]; then
