@@ -85,6 +85,10 @@ test_iso_update:
 test_last_good_snapshot:
 	bash tests/test-last-good-snapshot.sh
 
+.PHONY: test_grub_theme # fast: check the Celestial GRUB theme assets, guards and wiring
+test_grub_theme:
+	bash tests/test-grub-theme.sh
+
 .PHONY: check # run all ten gates against an existing squashfs (SQUASHFS=...)
 check: check_modes check_startup check_recovery check_restart_options check_crash_ui check_boot_guard check_pre_update_snapshot
 	./scripts/check-package-manifest.sh "$(SQUASHFS)" "$(MANIFEST)"
