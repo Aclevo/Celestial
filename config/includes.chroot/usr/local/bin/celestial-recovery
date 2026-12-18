@@ -33,6 +33,7 @@ TARGET_HELPER = '/usr/local/sbin/celestial-recovery-target'
 REPAIR_HELPER = '/usr/local/sbin/celestial-recovery-repair'
 HARDWARE_HELPER = '/usr/local/sbin/celestial-recovery-hardware'
 UPDATE_HELPER = '/usr/local/sbin/celestial-iso-update'
+REFRESH_HELPER = '/usr/local/sbin/celestial-refresh'
 HEALTH_HELPER = '/usr/local/bin/celestial-health-report'
 LOCK = '/run/lock/celestial-recovery.lock'
 SESSION = '/run/celestial-recovery/session.log'
@@ -276,10 +277,12 @@ class Recovery:
              'Read SMART health and key attributes of the target disk.'),
             ('health', 'System health',
              'Check disks, services, memory, file system and free space.'),
+            ('refresh', 'Refresh Celestial',
+             'Reinstall Celestial and keep /home and your files.'),
         ]
         places = [(80, 140), (660, 140), (80, 246), (660, 246),
                   (80, 352), (660, 352), (80, 458), (660, 458),
-                  (80, 564)]
+                  (80, 564), (660, 564)]
         for i, (key, title, sub) in enumerate(tiles):
             btn = self.make_tile(title, sub,
                                  lambda k=key: self.on_tile(None, k))
@@ -615,6 +618,9 @@ class Recovery:
         if name == 'trouble' and key.lower() == 'u':
             self.confirm_iso_update()
             return True
+        if name == 'trouble' and key.lower() == 'r':
+            self.confirm_refresh()
+            return True
         if key == 'Escape':
             if name == 'dialog':
                 self.dialog_back()
@@ -662,6 +668,8 @@ class Recovery:
             self.confirm_iso_update()
         elif key == 'health':
             self.open_health()
+        elif key == 'refresh':
+            self.confirm_refresh()
 
     # ---- top level: continue, use a device, hardware checks --------------
     def confirm_continue(self):
@@ -895,6 +903,84 @@ class Recovery:
                       'wrong, restore the snapshot taken before the update.',
                       reboot=True)
 
+    # ---- refresh Celestial ------------------------------------------------
+    def confirm_refresh(self):
+        if self.busy or not self.need_one_target():
+            return
+        t = self.target
+        out = child_proc([REFRESH_HELPER, 'plan', t['TARGET']], timeout=240)
+        info = {}
+        for line in out.splitlines():
+            if '=' in line:
+                key, value = line.split('=', 1)
+                info[key] = value
+        if info.get('STATUS') != 'ok':
+            msg = info.get('MESSAGE') or out.strip() or 'Unsupported layout.'
+            self.show_dialog(
+                'Refresh Celestial cannot run',
+                'Refresh Celestial cannot run on %s.\n\n%s.\n\n'
+                'Nothing was changed. Use Reinstall Celestial to install on '
+                'a different layout.' % (t['TARGET'], msg),
+                None, None, 'Back')
+            return
+        users = [u for u in info.get('USERS', '').split(',') if u]
+        homes = [h for h in info.get('HOMES', '').split(',') if h]
+        orphans = [o for o in info.get('ORPHANS', '').split(',') if o]
+        missing_homes = [m for m in info.get('MISSING_HOMES', '').split(',')
+                         if m]
+        missing_sv = [s for s in info.get('MISSING_SUBVOLUMES', '').split(',')
+                      if s]
+        lines = [
+            'Target: %s on %s.' % (t['TARGET'], t['DISK']),
+            'Install a fresh Celestial %s system in place of %s.' %
+            (info.get('NEW_VERSION', '?'), info.get('OLD_VERSION', '?')),
+            '',
+            'Kept:',
+            '  @home (/home): %s home folder(s)%s' %
+            (len(homes), (' (' + ', '.join(homes) + ')') if homes else ''),
+            '  Accounts and passwords: %s' %
+            (', '.join(users) if users else 'none'),
+            '  /root, /etc/sudoers.d and user settings (hostname, timezone, '
+            'keyboard, locale)',
+            '  Data subvolumes @log, @cache, @tmp, @opt, @srv, @swap and %s '
+            'snapshots in @snapshots' % info.get('SNAPSHOTS', '0'),
+        ]
+        if orphans:
+            lines.append('  Home folders with no account (kept, not changed): '
+                         '%s' % ', '.join(orphans))
+        if missing_homes:
+            lines.append('  Accounts with no home folder: %s' %
+                         ', '.join(missing_homes))
+        if missing_sv:
+            lines.append('  Missing data subvolumes created: %s' %
+                         ', '.join(missing_sv))
+        lines.extend([
+            '',
+            'Replaced:',
+            '  @ (the system root: /usr, /etc, /var/lib, /boot, kernel, '
+            'packages)',
+            '  @recovery (rebuilt from this medium)',
+            '  Boot loader entries (the EFI partition is reused)',
+            '',
+            'A read-only snapshot of @ is taken first as #%s.' %
+            info.get('SNAPSHOT_NEXT', '?'),
+            'Home files in @home are not changed.',
+            'If it fails, the old root and that snapshot stay available.',
+        ])
+        self.show_dialog(
+            'Refresh Celestial %s?' % info.get('NEW_VERSION', ''),
+            '\n'.join(lines) + '\n',
+            'Yes, refresh Celestial', self.do_refresh)
+
+    def do_refresh(self):
+        self.run_task('Refreshing Celestial',
+                      [REFRESH_HELPER, 'apply', self.target['TARGET'],
+                       '--yes'],
+                      'Refresh Celestial finished. Reboot to use the fresh '
+                      'system. Your /home files are kept. If something is '
+                      'wrong, restore the snapshot taken before the refresh.',
+                      reboot=True, back_page='home')
+
     # ---- snapshot restore -------------------------------------------------
     def open_restore(self):
         if not self.need_one_target():
@@ -1047,10 +1133,12 @@ class Recovery:
                       'That task finished without an error.', reboot=False)
 
     # ---- tasks ------------------------------------------------------------
-    def run_task(self, title, argv, success, reboot=False):
+    def run_task(self, title, argv, success, reboot=False,
+                 back_page='trouble'):
         self.busy = True
         self.reboot_after = False
-        self.prog_back_page = 'trouble'
+        self.prog_back_page = back_page
+        self._task_cancelled = False
         self._task_snapshot = None
         self.task_title = title
         self.prog_title.set_text(title)
@@ -1077,6 +1165,8 @@ class Recovery:
                     log.write(line)
                     log.flush()
                     stripped = line.rstrip('\n')
+                    if stripped.strip() == 'REFRESH=cancelled':
+                        self._task_cancelled = True
                     if stripped.startswith('SNAPSHOT_TAKEN='):
                         snap = stripped.split('=', 1)[1].strip()
                         if snap.isdigit():
@@ -1091,6 +1181,29 @@ class Recovery:
 
     def task_done(self, rc, success, reboot):
         self.busy = False
+        if self.task_title == 'Refreshing Celestial' and \
+                (rc == 130 or getattr(self, '_task_cancelled', False)):
+            self.prog_title.set_text('Refresh cancelled')
+            self.prog_status.set_text('Refresh Celestial was cancelled. '
+                                      'Nothing was changed. The fresh system '
+                                      'was not installed.')
+            self.reboot_after = False
+            self.prog_back_page = 'home'
+            self.prog_btn.set_label('Back to Recovery Options')
+            self.prog_btn.set_visible(True)
+            threading.Thread(target=self.discover_worker, daemon=True).start()
+            return False
+        if self.task_title == 'Refreshing Celestial' and rc != 0:
+            self.prog_title.set_text('Refresh failed')
+            self.prog_status.set_text('Refresh Celestial failed. Read the '
+                                      'text above, then go back. The old root '
+                                      'is still in place.')
+            self.reboot_after = False
+            self.prog_back_page = 'home'
+            self.prog_btn.set_label('Back to Recovery Options')
+            self.prog_btn.set_visible(True)
+            threading.Thread(target=self.discover_worker, daemon=True).start()
+            return False
         if rc == 0:
             # The heading is large, so a person and the test can both see how
             # the task ended without reading the log.

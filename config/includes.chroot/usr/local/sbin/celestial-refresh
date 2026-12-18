@@ -1,0 +1,1116 @@
+#!/usr/bin/python3
+"""Refresh Celestial: reinstall a fresh system root from the running medium.
+
+usage: celestial-refresh plan [DEVICE]
+       celestial-refresh apply [DEVICE] --yes
+
+The installed system lives on Btrfs subvolumes at the top level of one disk:
+@ (the system root), @home (/home), @snapshots, @log, @cache, @tmp, @opt,
+@srv and @swap. Refresh Celestial keeps @home and every other data subvolume,
+keeps the user accounts and their home files, and replaces only @ with a
+fresh system unpacked from the layers on the live medium.
+
+Safety rules:
+  - the medium the live system booted from is never a target, unless recovery
+    booted from the installed disk's own @recovery subvolume;
+  - the target must have a Celestial @ subvolume and a separate @home
+    subvolume. Any other layout is refused before anything is written;
+  - the new root is built in a staging subvolume (@.refresh-new-<time>) while
+    the old @ is still in place. The old @ becomes @.before-refresh-<time>
+    only at the last step, after the new root is bootable. A failure before
+    that step deletes the staging subvolume and changes nothing else;
+  - a read-only snapshot of the old @ is taken into @snapshots before any
+    change;
+  - @home is never mounted or written;
+  - every account with UID >= 1000, its shadow and group entries, /etc/sudoers.d,
+    /root and a few system settings are copied into the new root. Home folders
+    with no account are kept and reported;
+  - apply writes nothing without --yes.
+"""
+import argparse
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import time
+from xml.sax.saxutils import escape as xml_escape
+
+LIVE_MEDIUM = '/run/live/medium'
+BASE = '/run/celestial-refresh'
+TARGET_HELPER = '/usr/local/sbin/celestial-recovery-target'
+ROLLBACK = '/usr/local/sbin/celestial-snapshot-rollback'
+
+# Standard Celestial subvolume layout: (subvolume, mount point).
+SUBVOLUMES = [
+    ('@', '/'),
+    ('@home', '/home'),
+    ('@snapshots', '/.snapshots'),
+    ('@log', '/var/log'),
+    ('@cache', '/var/cache'),
+    ('@tmp', '/var/tmp'),
+    ('@opt', '/opt'),
+    ('@srv', '/srv'),
+    ('@swap', '/swap'),
+]
+DATA_SUBVOLUMES = [
+    ('@snapshots', '/.snapshots'),
+    ('@log', '/var/log'),
+    ('@cache', '/var/cache'),
+    ('@tmp', '/var/tmp'),
+    ('@opt', '/opt'),
+    ('@srv', '/srv'),
+    ('@swap', '/swap'),
+]
+ALLOWED_MOUNTS = {'/', '/home', '/.snapshots', '/var/log', '/var/cache',
+                  '/var/tmp', '/opt', '/srv', '/swap', '/recovery',
+                  '/boot/efi'}
+BTRFS_OPTS = 'noatime,compress=zstd:3'
+PRESERVE_SYSTEM_FILES = (
+    'etc/hostname', 'etc/hosts', 'etc/timezone', 'etc/localtime',
+    'etc/default/keyboard', 'etc/default/locale',
+)
+
+
+def say(msg):
+    print('i: %s' % msg, flush=True)
+
+
+def warn(msg):
+    print('warning: %s' % msg, flush=True)
+
+
+def die(msg, code=1):
+    print('celestial-refresh: %s' % msg, file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def run(argv, check=True, quiet=False):
+    if not quiet:
+        say('run: %s' % ' '.join(argv))
+    else:
+        say('run: %s %s' % (argv[0], ' '.join(argv[1:3])))
+    proc = subprocess.run(argv)
+    if check and proc.returncode != 0:
+        raise RuntimeError('%s exited with status %d' %
+                           (' '.join(argv[:3]), proc.returncode))
+    return proc.returncode
+
+
+def run_out(argv, check=False):
+    proc = subprocess.run(argv, capture_output=True, text=True)
+    if check and proc.returncode != 0:
+        raise RuntimeError('%s failed: %s' %
+                           (' '.join(argv[:3]), (proc.stderr or '').strip()))
+    return proc.returncode, (proc.stdout or '').strip()
+
+
+# ---- pure helpers (tested without root or Btrfs) ---------------------------
+def parse_os_release(text):
+    data = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
+        data[key.strip()] = value
+    return data
+
+
+def read_text(path, default=''):
+    try:
+        with open(path, errors='replace') as fh:
+            return fh.read()
+    except OSError:
+        return default
+
+
+def is_celestial_root(root):
+    """True when PATH holds a Celestial system root."""
+    if not os.path.isfile(os.path.join(root, 'etc/fstab')):
+        return False
+    if not os.path.isdir(os.path.join(root, 'etc/celestial')):
+        return False
+    info = parse_os_release(read_text(os.path.join(root, 'etc/os-release')))
+    if not info:
+        info = parse_os_release(read_text(os.path.join(root,
+                                                       'usr/lib/os-release')))
+    return info.get('ID') == 'celestial'
+
+
+def parse_fstab(text):
+    """Return (entries by mount point, extra entries) from an fstab."""
+    entries = {}
+    extra = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split()
+        if len(fields) < 4:
+            continue
+        device, mount, fstype, options = fields[0], fields[1], fields[2], \
+            fields[3]
+        item = {'line': line, 'device': device, 'mount': mount,
+                'fs': fstype, 'options': options}
+        if mount in entries:
+            extra.append(item)
+        else:
+            entries[mount] = item
+    return entries, extra
+
+
+def has_option(options, option):
+    return option in options.split(',')
+
+
+def has_subvol(options, name):
+    """True for subvol=@x, subvol=/@x and the same names without a slash."""
+    return ('subvol=' + name in options.split(',') or
+            'subvol=/' + name in options.split(','))
+
+
+def version_of(info):
+    value = info.get('VERSION', '') or info.get('PRETTY_NAME', '')
+    return value.split()[0] if value else 'unknown'
+
+
+def normal_users(passwd_text):
+    """Accounts a person can log in to: UID 1000..65533."""
+    users = []
+    seen = set()
+    for line in passwd_text.splitlines():
+        fields = line.split(':')
+        if len(fields) < 7 or not fields[2].isdigit():
+            continue
+        uid = int(fields[2])
+        if uid < 1000 or uid >= 65534:
+            continue
+        if fields[0] in seen:
+            continue
+        seen.add(fields[0])
+        users.append({'name': fields[0], 'uid': uid, 'gid': fields[3],
+                      'gecos': fields[4], 'home': fields[5],
+                      'shell': fields[6]})
+    return users
+
+
+def home_entries(home_root):
+    if not os.path.isdir(home_root):
+        return []
+    names = []
+    for name in sorted(os.listdir(home_root)):
+        if name == 'lost+found':
+            continue
+        path = os.path.join(home_root, name)
+        if os.path.isdir(path) or os.path.isfile(path) or os.path.islink(path):
+            names.append(name)
+    return names
+
+
+def inspect_fstab_layout(entries):
+    """Return an error string when the fstab is not the Celestial layout."""
+    root = entries.get('/')
+    home = entries.get('/home')
+    if not root:
+        return 'fstab has no / entry'
+    if root['fs'] != 'btrfs' or not has_subvol(root['options'], '@'):
+        return 'fstab / is not the Btrfs subvolume @'
+    if not home:
+        return 'fstab has no /home entry'
+    if home['fs'] != 'btrfs' or not has_subvol(home['options'], '@home'):
+        return 'fstab /home is not the separate Btrfs subvolume @home'
+    for mount in entries:
+        if mount not in ALLOWED_MOUNTS:
+            return 'fstab mounts %s, which is not part of the Celestial layout' \
+                % mount
+    return ''
+
+
+def inspect_top(top, is_subvol=None):
+    """Read-only checks and details of a mounted Btrfs top level."""
+    def default_is_subvol(path):
+        rc, _ = run_out(['btrfs', 'subvolume', 'show', path])
+        return rc == 0
+
+    if is_subvol is None:
+        is_subvol = default_is_subvol
+    info = {'ok': False}
+    old = os.path.join(top, '@')
+    if not os.path.isdir(old) or not is_subvol(old):
+        info['error'] = 'there is no @ root subvolume on this disk'
+        return info
+    if not is_celestial_root(old):
+        info['error'] = 'the @ subvolume does not hold a Celestial system'
+        return info
+    home = os.path.join(top, '@home')
+    if not os.path.isdir(home) or not is_subvol(home):
+        info['error'] = ('there is no separate @home subvolume on this disk; '
+                         'it is not the Celestial layout')
+        return info
+    entries, extra = parse_fstab(read_text(os.path.join(old, 'etc/fstab')))
+    err = inspect_fstab_layout(entries)
+    if err:
+        info['error'] = err
+        return info
+    for name, path in DATA_SUBVOLUMES:
+        full = os.path.join(top, name)
+        if os.path.exists(full) and not is_subvol(full):
+            info['error'] = '%s is not a Btrfs subvolume' % name
+            return info
+    missing = [name for name, _ in DATA_SUBVOLUMES
+               if not os.path.exists(os.path.join(top, name))]
+    osrel = parse_os_release(read_text(os.path.join(old,
+                                                    'usr/lib/os-release')))
+    if not osrel:
+        osrel = parse_os_release(read_text(os.path.join(old,
+                                                        'etc/os-release')))
+    passwd = read_text(os.path.join(old, 'etc/passwd'))
+    users = normal_users(passwd)
+    homes = home_entries(home)
+    account_homes = {u['name'] for u in users}
+    orphans = [name for name in homes if name not in account_homes]
+    missing_homes = [u['name'] for u in users
+                     if not os.path.isdir(os.path.join(home,
+                                                       os.path.basename(
+                                                           u['home'])))]
+    snaps = []
+    snapdir = os.path.join(top, '@snapshots')
+    if os.path.isdir(snapdir):
+        snaps = sorted(int(n) for n in os.listdir(snapdir)
+                       if n.isdigit() and
+                       os.path.isfile(os.path.join(snapdir, n, 'info.xml')))
+    next_snap = (max(snaps) + 1) if snaps else 1
+    esp = entries.get('/boot/efi')
+    info.update({
+        'ok': True,
+        'version': version_of(osrel),
+        'users': [u['name'] for u in users],
+        'user_details': users,
+        'homes': homes,
+        'orphans': orphans,
+        'missing_homes': missing_homes,
+        'snapshots': len(snaps),
+        'next_snapshot': next_snap,
+        'missing_subvolumes': missing,
+        'esp_line': esp['line'] if esp else None,
+        'fstab_extra': [e['mount'] for e in extra],
+    })
+    return info
+
+
+def _merge_keyed(new_text, old_text, keep_old, key_index=0):
+    """Merge old lines into new lines, matched by the colon field KEY_INDEX."""
+    new_lines = [line for line in new_text.splitlines() if line.strip()]
+    by_key = {}
+    for i, line in enumerate(new_lines):
+        key = line.split(':')[key_index]
+        by_key[key] = i
+    out = list(new_lines)
+    for line in old_text.splitlines():
+        if not line.strip() or line.startswith('#'):
+            continue
+        fields = line.split(':')
+        if len(fields) <= key_index:
+            continue
+        if not keep_old(fields):
+            continue
+        key = fields[key_index]
+        if key in by_key:
+            out[by_key[key]] = line
+        else:
+            by_key[key] = len(out)
+            out.append(line)
+    return '\n'.join(out) + ('\n' if out else '')
+
+
+def merge_accounts(old_root, new_root):
+    """Copy accounts from OLD_ROOT into NEW_ROOT without losing new base ones.
+
+    Returns the list of preserved login names.
+    """
+    old_passwd = read_text(os.path.join(old_root, 'etc/passwd'))
+    new_passwd = read_text(os.path.join(new_root, 'etc/passwd'))
+    users = normal_users(old_passwd)
+    user_names = {u['name'] for u in users}
+    user_gids = {u['gid'] for u in users}
+    # Keep root's password hash too: /root is kept and recovery may need it.
+    shadow_names = set(user_names) | {'root'}
+    passwd_names = set(user_names) | {'root'}
+    # If the fresh image has a different login account with the same UID as a
+    # kept old user (for example a live "user"), the old account wins.
+    old_uids = {str(u['uid']) for u in users}
+    conflict_names = set()
+    for line in new_passwd.splitlines():
+        fields = line.split(':')
+        if len(fields) >= 7 and fields[2].isdigit() and \
+                int(fields[2]) >= 1000 and fields[2] in old_uids and \
+                fields[0] not in user_names:
+            conflict_names.add(fields[0])
+    if conflict_names:
+        new_passwd = '\n'.join(
+            line for line in new_passwd.splitlines()
+            if line.split(':')[0] not in conflict_names) + '\n'
+
+    def old_groups():
+        out = []
+        for line in read_text(os.path.join(old_root, 'etc/group')).splitlines():
+            fields = line.split(':')
+            if len(fields) < 4:
+                continue
+            gid = int(fields[2]) if fields[2].isdigit() else -1
+            if fields[0] in user_names or fields[2] in user_gids or \
+                    1000 <= gid < 65534:
+                out.append(fields)
+        return out
+
+    old_groups_list = old_groups()
+    group_names = {g[0] for g in old_groups_list}
+    group_gids = {g[2] for g in old_groups_list}
+
+    def write(name, text):
+        path = os.path.join(new_root, 'etc', name)
+        old_exists = os.path.exists(path)
+        with open(path, 'w') as fh:
+            fh.write(text)
+        if not old_exists:
+            os.chmod(path, 0o640 if name in ('shadow', 'gshadow') else 0o644)
+
+    merged_passwd = _merge_keyed(
+        new_passwd, old_passwd, lambda f: f[0] in passwd_names)
+    write('passwd', merged_passwd)
+
+    old_shadow = read_text(os.path.join(old_root, 'etc/shadow'))
+    new_shadow = read_text(os.path.join(new_root, 'etc/shadow'))
+    if conflict_names:
+        new_shadow = '\n'.join(
+            line for line in new_shadow.splitlines()
+            if line.split(':')[0] not in conflict_names) + '\n'
+    write('shadow', _merge_keyed(
+        new_shadow, old_shadow, lambda f: f[0] in shadow_names))
+
+    old_group = read_text(os.path.join(old_root, 'etc/group'))
+    new_group = read_text(os.path.join(new_root, 'etc/group'))
+    write('group', _merge_keyed(
+        new_group, old_group,
+        lambda f: f[0] in group_names or (len(f) > 2 and
+                                          f[2] in group_gids)))
+
+    old_gshadow = read_text(os.path.join(old_root, 'etc/gshadow'))
+    new_gshadow = read_text(os.path.join(new_root, 'etc/gshadow'))
+    write('gshadow', _merge_keyed(
+        new_gshadow, old_gshadow, lambda f: f[0] in group_names))
+    return sorted(user_names)
+
+
+def copy_tree(src, dst):
+    """Copy SRC into DST, keeping modes, links and owners where possible."""
+    rc = subprocess.run(['cp', '-a', '--', src, dst]).returncode
+    if rc != 0:
+        raise RuntimeError('cannot copy %s to %s' % (src, dst))
+
+
+def preserve_system_files(old_root, new_root):
+    """Copy user-visible system settings and /root from OLD_ROOT to NEW_ROOT.
+
+    Account databases are merged by merge_accounts(), not copied here.
+    """
+    kept = []
+    for rel in PRESERVE_SYSTEM_FILES:
+        src = os.path.join(old_root, rel)
+        dst = os.path.join(new_root, rel)
+        if not os.path.lexists(src):
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.isdir(dst) and not os.path.islink(dst):
+            continue
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        if os.path.islink(src):
+            os.symlink(os.readlink(src), dst)
+        else:
+            copy_tree(src, dst)
+        kept.append('/' + rel)
+    sudo_src = os.path.join(old_root, 'etc/sudoers.d')
+    if os.path.isdir(sudo_src):
+        sudo_dst = os.path.join(new_root, 'etc/sudoers.d')
+        os.makedirs(sudo_dst, mode=0o750, exist_ok=True)
+        names = []
+        for name in sorted(os.listdir(sudo_src)):
+            src = os.path.join(sudo_src, name)
+            if os.path.isfile(src) and not os.path.islink(src):
+                copy_tree(src, os.path.join(sudo_dst, name))
+                names.append(name)
+        if names:
+            kept.append('/etc/sudoers.d (%s)' % ', '.join(names))
+    root_src = os.path.join(old_root, 'root')
+    root_dst = os.path.join(new_root, 'root')
+    if os.path.isdir(root_src):
+        os.makedirs(root_dst, mode=0o700, exist_ok=True)
+        for name in os.listdir(root_src):
+            src = os.path.join(root_src, name)
+            dst = os.path.join(root_dst, name)
+            if os.path.lexists(dst):
+                if os.path.isdir(dst) and not os.path.islink(dst):
+                    subprocess.run(['rm', '-rf', '--', dst]).check_returncode()
+                else:
+                    os.unlink(dst)
+            copy_tree(src, dst)
+        kept.append('/root')
+    return kept
+
+
+def ensure_kernel(live_dir, new_root):
+    """Make sure the new root has a kernel in /boot so GRUB can boot it.
+
+    Normal images already carry /boot/vmlinuz-* in their layers. If a layer
+    set leaves it out, copy the medium's live kernel into /boot. Returns the
+    kernel path or an empty string.
+    """
+    boot = os.path.join(new_root, 'boot')
+    existing = sorted(glob.glob(os.path.join(boot, 'vmlinuz-*')))
+    if existing:
+        return existing[-1]
+    os.makedirs(boot, exist_ok=True)
+    versioned = sorted(glob.glob(os.path.join(live_dir, 'vmlinuz-*')))
+    source = versioned[-1] if versioned else os.path.join(live_dir, 'vmlinuz')
+    if not os.path.isfile(source):
+        return ''
+    if versioned:
+        name = os.path.basename(versioned[-1])
+    else:
+        mods = sorted(n for n in os.listdir(os.path.join(new_root,
+                                                        'usr/lib/modules'))
+                      if os.path.isdir(os.path.join(new_root, 'usr/lib/modules',
+                                                    n))) \
+            if os.path.isdir(os.path.join(new_root, 'usr/lib/modules')) else []
+        name = 'vmlinuz-%s' % mods[-1] if mods else 'vmlinuz'
+    dest = os.path.join(boot, name)
+    shutil.copy2(source, dest)
+    os.chmod(dest, 0o644)
+    return dest
+
+
+def build_fstab(uuid, esp_line=None):
+    lines = ['# /etc/fstab: Celestial layout. Written by Refresh Celestial.']
+    for sv, mp in SUBVOLUMES:
+        lines.append('UUID=%s %s btrfs %s,subvol=%s 0 0' %
+                     (uuid, mp, BTRFS_OPTS, sv))
+    if esp_line:
+        lines.append(esp_line)
+    return '\n'.join(lines) + '\n'
+
+
+def next_snapshot_number(snapdir):
+    nums = []
+    if os.path.isdir(snapdir):
+        for name in os.listdir(snapdir):
+            if name.isdigit():
+                nums.append(int(name))
+    return (max(nums) + 1) if nums else 1
+
+
+def snapshot_info_xml(number, description):
+    return ('<?xml version="1.0"?>\n<snapshot>\n'
+            '  <type>single</type>\n'
+            '  <num>%d</num>\n'
+            '  <date>%s</date>\n'
+            '  <description>%s</description>\n'
+            '  <cleanup>number</cleanup>\n'
+            '  <userdata>\n    <important>yes</important>\n  </userdata>\n'
+            '</snapshot>\n' %
+            (number, time.strftime('%Y-%m-%d %H:%M:%S'),
+             xml_escape(description)))
+
+
+# ---- device and medium discovery ------------------------------------------
+def disk_of(device):
+    rc, out = run_out(['lsblk', '-ndo', 'PKNAME', device])
+    name = out.splitlines()[0].strip() if out else ''
+    return '/dev/%s' % name if name else device
+
+
+def live_medium_device():
+    rc, out = run_out(['findmnt', '-no', 'SOURCE', LIVE_MEDIUM])
+    if rc != 0 or not out:
+        return ''
+    return out.splitlines()[0].split('[')[0]
+
+
+def recovery_on_installed_disk():
+    rc, fstype = run_out(['findmnt', '-no', 'FSTYPE', LIVE_MEDIUM])
+    return (rc == 0 and fstype.strip() == 'btrfs' and
+            os.path.isdir(os.path.join(LIVE_MEDIUM, '@recovery')))
+
+
+def on_live_disk(device):
+    if recovery_on_installed_disk():
+        return False
+    live = live_medium_device()
+    if not live:
+        return False
+    return device == live or disk_of(device) == disk_of(live)
+
+
+def resolve_device(device):
+    if not device:
+        rc, out = run_out([TARGET_HELPER, 'find'])
+        targets = [line.split('=', 1)[1].strip()
+                   for line in out.splitlines()
+                   if line.startswith('TARGET=')]
+        if rc != 0 or not targets:
+            raise ValueError('no installed Celestial system found')
+        if len(targets) > 1:
+            raise ValueError('more than one Celestial disk found (%s); '
+                             'pass a device' % ', '.join(targets))
+        device = targets[0]
+    if not os.path.exists(device):
+        raise ValueError('%s does not exist' % device)
+    rc, fstype = run_out(['lsblk', '-no', 'FSTYPE', device])
+    fstype = fstype.splitlines()[0].strip() if fstype else ''
+    if fstype != 'btrfs':
+        raise ValueError('%s is not a btrfs file system' % device)
+    if on_live_disk(device):
+        raise ValueError('%s is the disk of the live medium' % device)
+    return device
+
+
+def find_live_dir():
+    for path in (os.path.join(LIVE_MEDIUM, 'live'),
+                 os.path.join(LIVE_MEDIUM, '@recovery', 'live')):
+        if glob.glob(os.path.join(path, '*.squashfs')):
+            return path
+    return None
+
+
+def list_layers(live_dir):
+    layered = sorted(glob.glob(os.path.join(live_dir,
+                                           '[0-9][0-9]-*.squashfs')))
+    if layered:
+        return layered
+    single = os.path.join(live_dir, 'filesystem.squashfs')
+    return [single] if os.path.isfile(single) else []
+
+
+def source_version(live_dir):
+    layer50 = os.path.join(live_dir, '50-celestial.squashfs')
+    if os.path.isfile(layer50):
+        rc, out = run_out(['unsquashfs', '-cat', layer50,
+                           'usr/lib/os-release'])
+        if rc == 0:
+            version = version_of(parse_os_release(out))
+            if version != 'unknown':
+                return version
+    for path in ('usr/lib/os-release', 'etc/os-release'):
+        info = parse_os_release(read_text('/' + path))
+        if info.get('VERSION'):
+            return version_of(info)
+    return 'unknown'
+
+
+def probe_mount(device):
+    """Mount the Btrfs top level read-only and return (path, owned)."""
+    if device == live_medium_device() and recovery_on_installed_disk():
+        return LIVE_MEDIUM, False
+    os.makedirs(BASE, exist_ok=True)
+    tmp = os.path.join(BASE, 'probe.%d' % os.getpid())
+    if os.path.isdir(tmp):
+        subprocess.run(['umount', '-l', tmp], stderr=subprocess.DEVNULL)
+        os.rmdir(tmp)
+    os.makedirs(tmp)
+    rc = run(['mount', '-t', 'btrfs', '-o', 'ro,subvolid=5', device, tmp],
+             check=False, quiet=True)
+    if rc != 0:
+        try:
+            os.rmdir(tmp)
+        except OSError:
+            pass
+        raise ValueError('cannot mount %s read-only' % device)
+    return tmp, True
+
+
+def unmount_path(path):
+    for _ in range(5):
+        if not os.path.ismount(path):
+            return
+        rc = subprocess.run(['umount', path],
+                            stderr=subprocess.DEVNULL).returncode
+        if rc != 0:
+            subprocess.run(['umount', '-l', path], stderr=subprocess.DEVNULL)
+        time.sleep(0.1)
+    if os.path.ismount(path):
+        raise RuntimeError('cannot unmount %s' % path)
+
+
+def unmount_quiet(path):
+    if os.path.ismount(path):
+        subprocess.run(['umount', path], stderr=subprocess.DEVNULL)
+        if os.path.ismount(path):
+            subprocess.run(['umount', '-l', path], stderr=subprocess.DEVNULL)
+
+
+# ---- plan ------------------------------------------------------------------
+def gather_plan(device):
+    """Return the plan record for DEVICE, or raise ValueError with a reason."""
+    device = resolve_device(device)
+    live_dir = find_live_dir()
+    if not live_dir:
+        raise ValueError('the running medium does not hold the Celestial '
+                         'layers')
+    layers = list_layers(live_dir)
+    if not layers:
+        raise ValueError('no Celestial squashfs image on the running medium')
+    top, owned = probe_mount(device)
+    try:
+        info = inspect_top(top)
+        if not info['ok']:
+            raise ValueError(info.get('error', 'unsupported disk layout'))
+    finally:
+        if owned:
+            unmount_quiet(top)
+            try:
+                os.rmdir(top)
+            except OSError:
+                pass
+    info['target'] = device
+    info['disk'] = disk_of(device)
+    info['new_version'] = source_version(live_dir)
+    info['layers'] = [os.path.basename(p) for p in layers]
+    info['live_dir'] = live_dir
+    return info
+
+
+def print_plan(info):
+    print('STATUS=ok')
+    for line in (
+            'TARGET=%s' % info['target'],
+            'DISK=%s' % info['disk'],
+            'OLD_VERSION=%s' % info['version'],
+            'NEW_VERSION=%s' % info['new_version'],
+            'USERS=%s' % ','.join(info['users']),
+            'USER_COUNT=%d' % len(info['users']),
+            'HOMES=%s' % ','.join(info['homes']),
+            'HOME_COUNT=%d' % len(info['homes']),
+            'ORPHANS=%s' % ','.join(info['orphans']),
+            'ORPHAN_COUNT=%d' % len(info['orphans']),
+            'MISSING_HOMES=%s' % ','.join(info['missing_homes']),
+            'SNAPSHOTS=%d' % info['snapshots'],
+            'SNAPSHOT_NEXT=%d' % info['next_snapshot'],
+            'ESP=%s' % ('yes' if info['esp_line'] else 'no'),
+            'MISSING_SUBVOLUMES=%s' % ','.join(info['missing_subvolumes']),
+            'LAYERS=%d' % len(info['layers'])):
+        print(line)
+    print('END')
+
+
+def cmd_plan(args):
+    try:
+        info = gather_plan(args.device)
+    except ValueError as exc:
+        print('STATUS=error')
+        print('MESSAGE=%s' % exc)
+        print('END')
+        return 1
+    print_plan(info)
+    return 0
+
+
+# ---- apply -----------------------------------------------------------------
+class RefreshSession:
+    def __init__(self, device, live_dir):
+        self.device = device
+        self.live_dir = live_dir
+        self.top = None
+        self.own_top = False
+        self.root = os.path.join(BASE, 'root')
+        self.media_view = os.path.join(BASE, 'media')
+        self.mounts = []
+        self.staging = None
+        self.stage_name = None
+        self.snapshot = None
+        self.swapped = False
+        self.old_kept = None
+        self.stamp = time.strftime('%Y%m%d-%H%M%S')
+
+    def track(self, path):
+        self.mounts.append(path)
+
+    def mount_top_rw(self):
+        if self.device == live_medium_device() and recovery_on_installed_disk():
+            say('using the installed disk top level at %s' % LIVE_MEDIUM)
+            if run(['mount', '-o', 'remount,rw', LIVE_MEDIUM],
+                   check=False) != 0:
+                die('cannot make %s writable' % LIVE_MEDIUM, 2)
+            self.top = LIVE_MEDIUM
+            self.own_top = False
+            return
+        if run_out(['findmnt', '-no', 'TARGET', self.device])[1]:
+            die('%s is mounted; run Refresh Celestial from the live or '
+                'recovery medium' % self.device, 2)
+        os.makedirs(BASE, exist_ok=True)
+        self.top = os.path.join(BASE, 'top')
+        os.makedirs(self.top, exist_ok=True)
+        run(['mount', '-t', 'btrfs', '-o', 'subvolid=5', self.device,
+             self.top], quiet=True)
+        self.own_top = True
+
+    def unmount_all(self):
+        while self.mounts:
+            path = self.mounts.pop()
+            try:
+                unmount_quiet(path)
+            except Exception:
+                pass
+        unmount_quiet(self.root)
+
+    def cleanup_failed(self):
+        if self.swapped:
+            self.rollback_swap()
+        self.unmount_all()
+        if self.top and self.stage_name:
+            stage_path = os.path.join(self.top, self.stage_name)
+            if os.path.exists(stage_path):
+                try:
+                    run(['btrfs', 'subvolume', 'delete', stage_path],
+                        check=False, quiet=True)
+                    say('removed the staging subvolume %s' % self.stage_name)
+                except Exception as exc:
+                    warn('cannot remove staging subvolume: %s' % exc)
+        if self.own_top and self.top:
+            unmount_quiet(self.top)
+            try:
+                os.rmdir(self.top)
+            except OSError:
+                pass
+
+    def snapshot_old_root(self):
+        top = self.top
+        old = os.path.join(top, '@')
+        snapdir = os.path.join(top, '@snapshots')
+        if not os.path.isdir(snapdir):
+            run(['btrfs', 'subvolume', 'create', snapdir], quiet=True)
+        number = next_snapshot_number(snapdir)
+        dest = os.path.join(snapdir, str(number))
+        if os.path.exists(dest):
+            raise RuntimeError('%s already exists' % dest)
+        os.makedirs(dest)
+        run(['btrfs', 'subvolume', 'snapshot', '-r', old,
+             os.path.join(dest, 'snapshot')], quiet=True)
+        desc = 'before refresh %s to %s' % (self.info['version'],
+                                            self.info['new_version'])
+        with open(os.path.join(dest, 'info.xml'), 'w') as fh:
+            fh.write(snapshot_info_xml(number, desc))
+        os.chmod(dest, 0o755)
+        self.snapshot = number
+        print('SNAPSHOT_TAKEN=%d' % number, flush=True)
+        say('snapshot %d taken: %s' % (number, desc))
+
+    def create_staging(self):
+        self.stage_name = '@.refresh-new-%s' % self.stamp
+        stage = os.path.join(self.top, self.stage_name)
+        if os.path.exists(stage):
+            raise RuntimeError('%s already exists' % stage)
+        run(['btrfs', 'subvolume', 'create', stage], quiet=True)
+        self.staging = stage
+        os.makedirs(self.root, exist_ok=True)
+        run(['mount', '-t', 'btrfs', '-o',
+             '%s,subvol=%s' % (BTRFS_OPTS, self.stage_name),
+             self.device, self.root], quiet=True)
+        self.track(self.root)
+
+    def unpack_layers(self, layers):
+        for layer in layers:
+            say('unpacking %s' % os.path.basename(layer))
+            run(['unsquashfs', '-f', '-no-progress', '-d', self.root, layer],
+                quiet=True)
+        kernel = ensure_kernel(self.live_dir, self.root)
+        if kernel:
+            say('kernel in new root: %s' % kernel)
+        else:
+            raise RuntimeError('the new root has no kernel in /boot')
+
+    def write_files(self):
+        old = os.path.join(self.top, '@')
+        users = merge_accounts(old, self.root)
+        say('accounts kept: %s' % (', '.join(users) if users else 'none'))
+        kept = preserve_system_files(old, self.root)
+        if kept:
+            say('settings kept: %s' % ', '.join(kept))
+        entries, _ = parse_fstab(read_text(os.path.join(old, 'etc/fstab')))
+        uuid = run_out(['blkid', '-s', 'UUID', '-o', 'value', self.device],
+                       check=True)[1]
+        uuid = uuid.splitlines()[0].strip()
+        if not uuid:
+            raise RuntimeError('cannot read the UUID of %s' % self.device)
+        esp = entries.get('/boot/efi')
+        with open(os.path.join(self.root, 'etc/fstab'), 'w') as fh:
+            fh.write(build_fstab(uuid, esp['line'] if esp else None))
+        say('fstab written with the @ layout and the same UUIDs')
+        for _, mount in SUBVOLUMES:
+            os.makedirs(self.root + mount, exist_ok=True)
+        os.makedirs(os.path.join(self.root, 'boot/efi'), exist_ok=True)
+        os.makedirs(os.path.join(self.root, 'recovery'), exist_ok=True)
+        # A fresh install gets a new machine id.
+        try:
+            with open(os.path.join(self.root, 'etc/machine-id'), 'w') as fh:
+                fh.write('')
+        except OSError:
+            pass
+        dbus_id = os.path.join(self.root, 'var/lib/dbus/machine-id')
+        if os.path.lexists(dbus_id):
+            try:
+                if os.path.islink(dbus_id):
+                    os.unlink(dbus_id)
+                else:
+                    with open(dbus_id, 'w') as fh:
+                        fh.write('')
+            except OSError:
+                pass
+        self.esp = esp['line'] if esp else None
+        self.fstab_entries = entries
+
+    def setup_chroot_mounts(self):
+        root = self.root
+        os.makedirs(os.path.join(root, 'run'), exist_ok=True)
+        run(['mount', '-t', 'tmpfs', 'tmpfs', os.path.join(root, 'run')],
+            quiet=True)
+        self.track(os.path.join(root, 'run'))
+        for path in ('run/lock', 'run/live', 'run/live/medium'):
+            os.makedirs(os.path.join(root, path), exist_ok=True)
+        run(['mount', '--bind', '/dev', os.path.join(root, 'dev')],
+            quiet=True)
+        self.track(os.path.join(root, 'dev'))
+        run(['mount', '-t', 'proc', 'proc', os.path.join(root, 'proc')],
+            quiet=True)
+        self.track(os.path.join(root, 'proc'))
+        run(['mount', '-t', 'sysfs', 'sys', os.path.join(root, 'sys')],
+            quiet=True)
+        self.track(os.path.join(root, 'sys'))
+        if os.path.isdir('/sys/firmware/efi'):
+            efi_dir = os.path.join(root, 'sys/firmware/efi/efivars')
+            os.makedirs(efi_dir, exist_ok=True)
+            if run(['mount', '-t', 'efivarfs', 'efivarfs', efi_dir],
+                   check=False, quiet=True) == 0:
+                self.track(efi_dir)
+        os.makedirs(os.path.join(self.media_view, 'live'), exist_ok=True)
+        run(['mount', '--bind', self.live_dir,
+             os.path.join(self.media_view, 'live')], quiet=True)
+        self.track(os.path.join(self.media_view, 'live'))
+        # --rbind keeps the live/ bind mount under media_view visible inside
+        # the chroot; a plain --bind would show an empty live directory.
+        run(['mount', '--rbind', self.media_view,
+             os.path.join(root, 'run/live/medium')], quiet=True)
+        self.track(os.path.join(root, 'run/live/medium'))
+        # Mount every data subvolume, but never @home.
+        for name, mount in DATA_SUBVOLUMES:
+            target = root + mount
+            os.makedirs(target, exist_ok=True)
+            run(['mount', '-t', 'btrfs', '-o',
+                 '%s,subvol=%s' % (BTRFS_OPTS, name), self.device, target],
+                quiet=True)
+            self.track(target)
+        if self.esp:
+            spec = self.esp.split()[0]
+            target = os.path.join(root, 'boot/efi')
+            os.makedirs(target, exist_ok=True)
+            if run(['mount', spec, target], check=False, quiet=True) != 0:
+                raise RuntimeError('cannot mount the EFI partition %s' % spec)
+            self.track(target)
+            say('EFI partition %s mounted at /boot/efi' % spec)
+        else:
+            say('no EFI partition in fstab; BIOS boot')
+
+    def chroot(self, command, env=None, check=True):
+        argv = ['chroot', self.root, '/usr/bin/env',
+                'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:'
+                '/sbin:/bin']
+        for key, value in (env or {}).items():
+            argv.append('%s=%s' % (key, value))
+        argv.extend(command)
+        say('chroot: %s' % ' '.join(command))
+        proc = subprocess.run(argv)
+        if check and proc.returncode != 0:
+            raise RuntimeError('chroot command failed: %s' %
+                               ' '.join(command[:3]))
+        return proc.returncode
+
+    def remove_live_packages(self):
+        script = (
+            'export DEBIAN_FRONTEND=noninteractive; '
+            'list=""; '
+            'for p in live-boot live-config live-config-systemd live-tools '
+            'calamares; do '
+            '  dpkg-query -W -f="${Status}" "$p" 2>/dev/null | '
+            '  grep -q "install ok installed" && list="$list $p"; '
+            'done; '
+            'if [ -n "$list" ]; then '
+            '  printf "#!/bin/sh\\nexit 101\\n" > /usr/sbin/policy-rc.d; '
+            '  chmod 0755 /usr/sbin/policy-rc.d; '
+            '  apt-get -y -o Dpkg::Options::=--force-confdef '
+            '  -o Dpkg::Options::=--force-confold remove $list; '
+            '  rc=$?; rm -f /usr/sbin/policy-rc.d; exit $rc; '
+            'fi')
+        self.chroot(['/bin/sh', '-c', script])
+
+    def configure_system(self):
+        self.remove_live_packages()
+        self.chroot(['/bin/sh',
+                     '/etc/calamares/scripts/celestial-target-setup.sh'],
+                    env={'CELESTIAL_BTRFS_DEV': self.device})
+        # Initramfs for every kernel in the new root. Use -c: -u exits 0
+        # without creating an initrd when /boot has no initrd file yet.
+        self.chroot(['update-initramfs', '-c', '-k', 'all'])
+
+    def mount_new_root(self):
+        os.makedirs(self.root, exist_ok=True)
+        run(['mount', '-t', 'btrfs', '-o',
+             '%s,subvol=@' % BTRFS_OPTS, self.device, self.root], quiet=True)
+        self.track(self.root)
+
+    def install_bootloader(self):
+        # GRUB stores the subvolume path in its boot image. Run this after the
+        # swap so it stores /@, not the staging subvolume name.
+        if os.path.isdir(os.path.join(self.root, 'sys/firmware/efi')) and \
+                self.esp:
+            rc = self.chroot(
+                ['grub-install', '--target=x86_64-efi',
+                 '--efi-directory=/boot/efi', '--bootloader-id=celestial',
+                 '--recheck'], check=False)
+            if rc != 0:
+                say('EFI NVRAM is read-only; installing the EFI loader '
+                    'without an NVRAM entry')
+                self.chroot(
+                    ['grub-install', '--target=x86_64-efi',
+                     '--efi-directory=/boot/efi', '--bootloader-id=celestial',
+                     '--recheck', '--no-nvram'])
+        else:
+            disk = disk_of(self.device)
+            self.chroot(['grub-install', '--target=i386-pc', '--recheck',
+                         disk])
+        self.chroot(['update-grub'])
+        self.chroot(['/bin/sh',
+                     '/etc/calamares/scripts/celestial-install-snapshot.sh'])
+
+    def swap_root(self):
+        old = os.path.join(self.top, '@')
+        self.old_kept = '@.before-refresh-%s' % self.stamp
+        old_kept_path = os.path.join(self.top, self.old_kept)
+        self.unmount_all()
+        if os.path.ismount(self.root):
+            raise RuntimeError('%s is still mounted' % self.root)
+        os.rename(old, old_kept_path)
+        try:
+            os.rename(self.staging, old)
+        except Exception:
+            os.rename(old_kept_path, old)
+            raise
+        self.swapped = True
+        subprocess.run(['sync'])
+        say('new @ is in place; the old root is kept as %s' % self.old_kept)
+
+    def rollback_swap(self):
+        """Put the old root back if a post-swap step fails."""
+        self.unmount_all()
+        old = os.path.join(self.top, '@')
+        kept = os.path.join(self.top, self.old_kept)
+        stage = os.path.join(self.top, self.stage_name)
+        if os.path.exists(old) and os.path.exists(kept) and \
+                not os.path.exists(stage):
+            os.rename(old, stage)
+            os.rename(kept, old)
+            self.swapped = False
+            subprocess.run(['sync'])
+            say('rolled back: the old @ is in place again')
+
+    def run(self, info, layers):
+        self.info = info
+        self.stage_name = None
+        try:
+            self.mount_top_rw()
+            check = inspect_top(self.top)
+            if not check['ok']:
+                raise RuntimeError(check.get('error', 'layout changed'))
+            self.snapshot_old_root()
+            # Create data subvolumes that a different (but valid) layout
+            # lacked. Existing ones are kept.
+            for name, _ in DATA_SUBVOLUMES:
+                full = os.path.join(self.top, name)
+                if not os.path.exists(full):
+                    run(['btrfs', 'subvolume', 'create', full], quiet=True)
+                    say('created missing subvolume %s' % name)
+            self.create_staging()
+            self.unpack_layers(layers)
+            self.write_files()
+            self.setup_chroot_mounts()
+            self.configure_system()
+            self.swap_root()
+            self.mount_new_root()
+            self.setup_chroot_mounts()
+            self.install_bootloader()
+        except KeyboardInterrupt:
+            say('cancelled; no change was made to @')
+            self.cleanup_failed()
+            print('REFRESH=cancelled')
+            return 130
+        except Exception as exc:
+            print('celestial-refresh: %s' % exc, file=sys.stderr, flush=True)
+            self.cleanup_failed()
+            if self.snapshot:
+                print('celestial-refresh: restore with: %s %d' %
+                      (ROLLBACK, self.snapshot), file=sys.stderr)
+            print('REFRESH=failed')
+            return 1
+        self.unmount_all()
+        if self.own_top and self.top:
+            unmount_quiet(self.top)
+            try:
+                os.rmdir(self.top)
+            except OSError:
+                pass
+        print('REFRESH=ok')
+        print('OLD_ROOT=%s' % self.old_kept)
+        if self.snapshot:
+            print('ROLLBACK=celestial-snapshot-rollback %d' % self.snapshot)
+        return 0
+
+
+def cmd_apply(args):
+    if not args.yes:
+        die('apply writes to the disk; pass --yes', 2)
+    try:
+        info = gather_plan(args.device)
+    except ValueError as exc:
+        die(str(exc), 2)
+    say('Refreshing %s: %s -> %s' %
+        (info['target'], info['version'], info['new_version']))
+    say('keeping @home (%s), accounts (%s) and data subvolumes' %
+        (', '.join(info['homes']) or 'empty',
+         ', '.join(info['users']) or 'none'))
+    layers = [os.path.join(info['live_dir'], name) for name in info['layers']]
+    session = RefreshSession(info['target'], info['live_dir'])
+    return session.run(info, layers)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description='Refresh Celestial and keep /home and user files.')
+    sub = parser.add_subparsers(dest='command')
+    plan = sub.add_parser('plan', help='show what will be kept and replaced')
+    plan.add_argument('device', nargs='?')
+    apply_cmd = sub.add_parser('apply', help='install the fresh root')
+    apply_cmd.add_argument('device', nargs='?')
+    apply_cmd.add_argument('--yes', action='store_true')
+    args = parser.parse_args(argv)
+    if args.command == 'plan':
+        return cmd_plan(args)
+    if args.command == 'apply':
+        return cmd_apply(args)
+    parser.print_help()
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())
