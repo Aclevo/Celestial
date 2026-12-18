@@ -61,7 +61,8 @@ The top level is a Windows Advanced Startup style menu with four rows:
 | Troubleshoot | Opens the task page below |
 | Turn off | Asks for a yes, then powers the computer off |
 
-**Troubleshoot** has nine tiles, in two columns:
+**Troubleshoot** has nine tiles, in two columns, plus **Update from ISO** at
+the bottom right:
 
 | Tile | What it does |
 |---|---|
@@ -74,10 +75,12 @@ The top level is a Windows Advanced Startup style menu with four rows:
 | Memory test | Arms the one-time GRUB entry `celestial-memtest` and restarts into memtest86+ |
 | Disk health (SMART) | Runs a read-only `smartctl` check on the target disk |
 | System health | Runs the read-only system health report (disks, services, memory, file system, free space) |
+| Update from ISO (bottom-right button, key **U**) | Updates Celestial-owned files from a newer ISO after a snapshot; see `doc/iso-update.md` |
 
 **Back** returns from Troubleshoot or Use a device to the top level; on task
 subpages it returns to Troubleshoot. Keys: **1** to **4** select the top
-level rows, **1** to **9** select Troubleshoot tiles in order, and **Esc** goes
+level rows, **1** to **9** select Troubleshoot tiles in order, **U** opens
+**Update from ISO**, and **Esc** goes
 back. The existing tasks, keys and confirmations keep their order and text;
 **Restart** and **Shut down** are still on the pages that use them.
 

@@ -56,6 +56,10 @@ the tool. Re-installing an older component uses its own signed manifest.
 Do not apply a component to a running live ISO. Kernel, firmware, and
 boot-critical changes wait for an offline or recovery-mode update.
 
+For a whole-release update of Celestial-owned files from a newer ISO, with a
+snapshot and rollback, see `doc/iso-update.md` and
+`/usr/local/sbin/celestial-iso-update`.
+
 ## Limits
 
 - A component cannot replace dpkg-owned files; later apt upgrades would undo
