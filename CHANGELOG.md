@@ -3,6 +3,33 @@
 All notable changes to this project will be documented in this file.  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [v5.2.2] - 2026-12-18
+
+Celestial 5.2.2 is a bug-fix release on top of 5.2.
+
+### Fixed
+
+* live boot: the seven stacked SquashFS layers now mount. The stacked overlay patch built each lowerdir path with a trailing slash, which the 6.12 kernel overlayfs rejected with EINVAL, so the live boot panicked on `/root`.
+
+### Changes since v5.2
+
+* boot: safe mode now masks recovery so `getty@tty1` starts
+* recovery: Recovery Mode terminals and the cursor display work correctly
+* fast startup: repeated Fast Startup use works reliably
+* crash screen: the sysrq crash screen matches the Crash Screen Command design and labels the Esc button `Restart now`
+* recovery: a cancelled reinstall is detected and returns to Recovery Options
+* build: the release ISO uses stacked SquashFS layers, a reusable cached tool image and the component updater
+
+### Tested in QEMU
+
+* 5.2.2 release ISO: BIOS boot and UEFI (OVMF) boot both reach the Plasma live desktop.
+* The live boot mounts all seven stacked layers (`00-base` through `60-state`).
+
+### Not tested in QEMU
+
+* The Calamares install and the installed system from the 5.2.2 ISO.
+* Recovery mode, Fast Startup, crash screen and Restart options on the 5.2.2 ISO.
+
 ## [v5.2.1] - 2026-12-18
 
 Celestial 5.2.1 is a bug-fix and build-system release on top of 5.2.

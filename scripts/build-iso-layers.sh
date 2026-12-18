@@ -23,13 +23,13 @@ cd "$REPO_ROOT"
 . "$REPO_ROOT/scripts/lib/tool.sh"
 
 WORK=${CELESTIAL_FAST_WORK:-$REPO_ROOT/.fast-build}
-REFERENCE=${CELESTIAL_REFERENCE_ISO:-$REPO_ROOT/iso/celestial-5.2.1-rootless-amd64.iso}
+REFERENCE=${CELESTIAL_REFERENCE_ISO:-$REPO_ROOT/iso/celestial-5.2.2-rootless-amd64.iso}
 MODE=
 CHANGES=()
 LAYER_NAMES=(00-base 10-kernel 20-firmware 30-desktop 40-apps 50-celestial 60-state)
 
-VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.2.1)
-VERSION=${VERSION:-5.2.1}
+VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.2.2)
+VERSION=${VERSION:-5.2.2}
 TEST_ISO=$REPO_ROOT/iso/celestial-${VERSION}-rootless-amd64-test.iso
 RELEASE_ISO=$REPO_ROOT/iso/celestial-${VERSION}-rootless-amd64.iso
 PROCESSORS=${CELESTIAL_PROCESSORS:-$(nproc 2>/dev/null || echo 2)}
