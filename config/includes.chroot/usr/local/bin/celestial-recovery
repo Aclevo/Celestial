@@ -32,6 +32,7 @@ except (ValueError, ImportError):
 TARGET_HELPER = '/usr/local/sbin/celestial-recovery-target'
 REPAIR_HELPER = '/usr/local/sbin/celestial-recovery-repair'
 HARDWARE_HELPER = '/usr/local/sbin/celestial-recovery-hardware'
+UPDATE_HELPER = '/usr/local/sbin/celestial-iso-update'
 HEALTH_HELPER = '/usr/local/bin/celestial-health-report'
 LOCK = '/run/lock/celestial-recovery.lock'
 SESSION = '/run/celestial-recovery/session.log'
@@ -128,6 +129,7 @@ class Recovery:
         self.prog_back_page = 'trouble'
         self._yes_cb = None
         self._back_page = 'home'
+        self._task_snapshot = None
 
         self.win = Gtk.Window(title='Celestial Recovery')
         self.win.set_decorated(False)
@@ -286,6 +288,9 @@ class Recovery:
         back = button('Back')
         back.connect('clicked', lambda *_: self.show('home'))
         put(f, back, 80, 690, 160, 52)
+        update = button('Update from ISO')
+        update.connect('clicked', lambda *_: self.confirm_iso_update())
+        put(f, update, 940, 690, 260, 52)
         self.stack.add_named(f, 'trouble')
 
     def build_snapshots(self):
@@ -607,6 +612,9 @@ class Recovery:
         if name == 'trouble' and key in '123456789':
             self.on_tile(None, trouble[int(key) - 1])
             return True
+        if name == 'trouble' and key.lower() == 'u':
+            self.confirm_iso_update()
+            return True
         if key == 'Escape':
             if name == 'dialog':
                 self.dialog_back()
@@ -650,6 +658,8 @@ class Recovery:
             self.confirm_memtest()
         elif key == 'smart':
             self.confirm_smart()
+        elif key == 'update':
+            self.confirm_iso_update()
         elif key == 'health':
             self.open_health()
 
@@ -827,6 +837,64 @@ class Recovery:
         self.health_view.get_buffer().set_text('\n'.join(details).strip())
         return False
 
+    # ---- update from a newer ISO ------------------------------------------
+    def confirm_iso_update(self):
+        if self.busy or not self.need_one_target():
+            return
+        t = self.target
+        out = child_proc([UPDATE_HELPER, 'probe', t['TARGET']], timeout=180)
+        info = {}
+        for line in out.splitlines():
+            if '=' in line:
+                key, value = line.split('=', 1)
+                info[key] = value
+        if info.get('STATUS') != 'ok':
+            msg = out.strip() or 'No newer Celestial ISO found.'
+            self.show_dialog('Update from ISO',
+                             'No newer Celestial ISO was found for %s.\n\n'
+                             'Boot the newer Celestial ISO, attach its ISO '
+                             'file, or insert the medium, then try again.\n\n%s' %
+                             (t['TARGET'], msg), None, None, 'Back')
+            return
+        installed = info.get('INSTALLED', '?')
+        iso = info.get('ISO', '?')
+        changes = ('%s add, %s replace, %s delete' %
+                   (info.get('ADD', '?'), info.get('REPLACE', '?'),
+                    info.get('DELETE', '?')))
+        lines = [
+            'Target: %s on %s.' % (t['TARGET'], t['DISK']),
+            'Update Celestial files from %s to %s.' % (installed, iso),
+            'Source: %s' % info.get('SOURCE', 'ISO'),
+            'Changes: %s (%s unchanged Celestial files).' %
+            (changes, info.get('UNCHANGED', '?')),
+            'A root snapshot of @ is taken before any file is written.',
+            'Home files in @home stay.',
+            'Kernel, firmware, boot loader and packages are not changed.',
+        ]
+        if info.get('PACKAGES_CHANGED', '0') != '0':
+            lines.append('%s package changes in the ISO are not applied.' %
+                         info.get('PACKAGES_CHANGED'))
+        if info.get('CRITICAL', '0') != '0':
+            lines.append('Kernel/firmware/boot packages changed in the ISO: '
+                         '%s. They stay as they are.' % info.get('CRITICAL'))
+        if info.get('KERNEL_INSTALLED', '') != info.get('KERNEL_ISO', ''):
+            lines.append('Kernel images stay as %s (ISO has %s).' %
+                         (info.get('KERNEL_INSTALLED') or 'unknown',
+                          info.get('KERNEL_ISO') or 'unknown'))
+        lines.append('If it fails, you can restore the snapshot taken before '
+                     'the update.')
+        body = '\n'.join(lines) + '\n'
+        self.show_dialog('Update Celestial %s to %s?' % (installed, iso), body,
+                         'Yes, update to %s' % iso,
+                         self.run_iso_update)
+
+    def run_iso_update(self):
+        self.run_task('Updating Celestial from ISO',
+                      [UPDATE_HELPER, 'apply', self.target['TARGET'], '--yes'],
+                      'The update finished. Reboot to use it. If something is '
+                      'wrong, restore the snapshot taken before the update.',
+                      reboot=True)
+
     # ---- snapshot restore -------------------------------------------------
     def open_restore(self):
         if not self.need_one_target():
@@ -983,6 +1051,7 @@ class Recovery:
         self.busy = True
         self.reboot_after = False
         self.prog_back_page = 'trouble'
+        self._task_snapshot = None
         self.task_title = title
         self.prog_title.set_text(title)
         self.prog_status.set_text('Running. Do not power off the computer.')
@@ -1007,7 +1076,12 @@ class Recovery:
                 for line in proc.stdout:
                     log.write(line)
                     log.flush()
-                    GLib.idle_add(self.append, line.rstrip('\n'))
+                    stripped = line.rstrip('\n')
+                    if stripped.startswith('SNAPSHOT_TAKEN='):
+                        snap = stripped.split('=', 1)[1].strip()
+                        if snap.isdigit():
+                            self._task_snapshot = snap
+                    GLib.idle_add(self.append, stripped)
                 rc = proc.wait()
                 log.write('=== exit %d\n' % rc)
                 log.flush()
@@ -1033,6 +1107,18 @@ class Recovery:
             self.prog_btn.set_label('Back to the menu')
         self.prog_btn.set_visible(True)
         threading.Thread(target=self.discover_worker, daemon=True).start()
+        if rc != 0 and getattr(self, '_task_snapshot', None) and \
+                'from ISO' in getattr(self, 'task_title', ''):
+            snap = self._task_snapshot
+            self.show_dialog(
+                'Update failed',
+                'The update failed. A snapshot of @ was taken before any '
+                'file was written: #%s.\n\n'
+                'Restore that snapshot now? The restore replaces @ and keeps '
+                '@home and @log. You can also go back and use Troubleshoot > '
+                'Restore to a snapshot later.' % snap,
+                'Yes, restore snapshot %s' % snap,
+                lambda n=snap: self.do_rollback(n), 'Back')
         return False
 
     def progress_clicked(self, *_):

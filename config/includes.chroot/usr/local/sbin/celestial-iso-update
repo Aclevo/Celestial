@@ -1,0 +1,1022 @@
+#!/usr/bin/python3
+"""Update the Celestial-owned files of an installed system from a newer ISO.
+
+Celestial's release ISO carries the Celestial-owned files in the
+live/50-celestial.squashfs layer. This tool compares that layer with the
+installed system, shows every change, takes a Btrfs/snapper snapshot, then
+writes only those files. /home, /boot, the kernel, firmware, the boot loader
+and the dpkg/apt state are never written. Package changes in the ISO are
+reported but not applied.
+
+It runs in two places:
+
+  * On a booted Celestial live or Recovery medium (the usual path). The
+    installed Btrfs top level is mounted for the run, and the snapshot goes
+    into @snapshots with the normal snapper info.xml layout.
+  * On the installed system itself. It updates @ directly and takes the
+    snapshot with snapper.
+
+The source ISO is found automatically: the booted medium, a mounted ISO, an
+attached ISO block device, or a .iso file under /media, /run/media or /mnt.
+Pass --source PATH to choose one.
+"""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import xml.sax.saxutils
+
+LAYER = "live/50-celestial.squashfs"
+LAYERS = (
+    "00-base",
+    "10-kernel",
+    "20-firmware",
+    "30-desktop",
+    "40-apps",
+    "50-celestial",
+    "60-state",
+)
+STATE_REL = "var/lib/celestial/iso-update.json"
+LIVE_MEDIUM = "/run/live/medium"
+TARGET_HELPER = "/usr/local/sbin/celestial-recovery-target"
+UPDATE_BASE = "/run/celestial-iso-update"
+SNAPSHOT_PREFIX = "before iso update"
+
+# Never replace these from the ISO. The existing kernel, firmware, boot
+# loader, package database and snapshot data stay as they are.
+DENY_PREFIXES = (
+    "boot",
+    "usr/lib/modules",
+    "lib/modules",
+    "usr/lib/firmware",
+    "lib/firmware",
+    "var/lib/dpkg",
+    "var/lib/apt",
+    "var/lib/alternatives",
+    "etc/alternatives",
+    "var/lib/celestial/components",
+    "var/lib/celestial/snapshots",
+    "var/lib/celestial/iso-update",
+    ".snapshots",
+    "home",
+    "root",
+)
+# Files the installer removes from an installed system. Do not put them back.
+EXCLUDE_EXACT = (
+    "usr/local/bin/celestial-install",
+    "usr/share/applications/celestial-install.desktop",
+    "etc/xdg/autostart/celestial-install.desktop",
+    "etc/skel/Desktop/celestial-install.desktop",
+    "etc/polkit-1/rules.d/49-celestial-calamares.rules",
+)
+EXCLUDE_PREFIXES = ("etc/calamares",)
+CRITICAL_PACKAGE_RE = re.compile(
+    r"^(linux-image|linux-modules|linux-headers|linux-kbuild|linux-perf|"
+    r"linux-tools|grub|shim|firmware|.*-firmware$|.*-microcode$|"
+    r"systemd-boot|efibootmgr|initramfs-tools|dracut|btrfs-progs)"
+)
+
+
+def die(msg):
+    print(f"celestial-iso-update: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def run(argv, check=True, timeout=None):
+    try:
+        res = subprocess.run(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError:
+        die(f"cannot run {argv[0]}: not found")
+    except subprocess.TimeoutExpired:
+        die(f"timed out: {' '.join(argv)}")
+    if check and res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        die(f"{' '.join(argv)} failed: {detail}")
+    return res
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sha256_text(text):
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def safe_rel(path):
+    if not isinstance(path, str) or not path or path.startswith("/"):
+        die(f"unsafe path: {path!r}")
+    if any(part in ("", ".", "..") for part in path.split("/")):
+        die(f"unsafe path: {path!r}")
+    if "\x00" in path or "\n" in path:
+        die(f"unsafe path: {path!r}")
+    return path
+
+
+def denied(rel):
+    if any(rel == p or rel.startswith(p + "/") for p in DENY_PREFIXES):
+        return True
+    if rel in EXCLUDE_EXACT:
+        return True
+    if any(rel == p or rel.startswith(p + "/") for p in EXCLUDE_PREFIXES):
+        return True
+    return False
+
+
+def parse_os_release(text):
+    data = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        data[key.strip()] = value.strip().strip('"').strip("'")
+    return data
+
+
+def read_os_release(root):
+    for rel in ("usr/lib/os-release", "etc/os-release"):
+        path = os.path.join(root, rel)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        data = parse_os_release(text)
+        if data:
+            version = ""
+            for key in ("VERSION", "PRETTY_NAME", "VERSION_ID"):
+                match = re.search(r"(\d+(?:\.\d+)+)", data.get(key, ""))
+                if match:
+                    version = match.group(1)
+                    break
+            if not version:
+                continue
+            return {
+                "version": version,
+                "codename": data.get("VERSION_CODENAME", ""),
+                "pretty": data.get("PRETTY_NAME", data.get("NAME", "")),
+                "id": data.get("ID", ""),
+            }
+    die(f"cannot find a Celestial os-release under {root}")
+
+
+def version_tuple(value):
+    return tuple(int(x) for x in value.split("."))
+
+
+def newer_than(candidate, installed):
+    a = version_tuple(candidate)
+    b = version_tuple(installed)
+    width = max(len(a), len(b))
+    a = a + (0,) * (width - len(a))
+    b = b + (0,) * (width - len(b))
+    return a > b
+
+
+def is_celestial_root(root):
+    if not os.path.isdir(os.path.join(root, "etc/celestial")):
+        return False
+    if not os.path.isfile(os.path.join(root, "etc/fstab")):
+        return False
+    try:
+        info = read_os_release(root)
+    except SystemExit:
+        return False
+    return info.get("id") == "celestial"
+
+
+def is_live():
+    return os.path.exists("/run/live/medium") or os.path.exists("/run/live")
+
+
+def scan_layer(stage):
+    """Return (entries, dirs) from an extracted layer root."""
+    entries = {}
+    dirs = {}
+    for current, names_dirs, names_files in os.walk(stage):
+        for name in list(names_dirs) + list(names_files):
+            full = os.path.join(current, name)
+            rel = os.path.relpath(full, stage).replace(os.sep, "/")
+            safe_rel(rel)
+            st = os.lstat(full)
+            if stat.S_ISDIR(st.st_mode):
+                dirs[rel] = stat.S_IMODE(st.st_mode)
+            elif stat.S_ISLNK(st.st_mode):
+                target = os.readlink(full)
+                entries[rel] = {
+                    "type": "l",
+                    "mode": "777",
+                    "sha256": sha256_text(target),
+                    "link": target,
+                }
+            elif stat.S_ISREG(st.st_mode):
+                entries[rel] = {
+                    "type": "f",
+                    "mode": format(stat.S_IMODE(st.st_mode), "o"),
+                    "sha256": sha256_file(full),
+                }
+            else:
+                continue
+    return entries, dirs
+
+
+def installed_entry(root, rel):
+    path = os.path.join(root, rel)
+    if not os.path.lexists(path):
+        return None
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode):
+        return {"type": "l", "mode": "777", "sha256": sha256_text(os.readlink(path))}
+    if stat.S_ISREG(st.st_mode):
+        return {
+            "type": "f",
+            "mode": format(stat.S_IMODE(st.st_mode), "o"),
+            "sha256": sha256_file(path),
+        }
+    return {"type": "o", "mode": "0", "sha256": ""}
+
+
+def load_state(root):
+    path = os.path.join(root, STATE_REL)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        return None
+    return data
+
+
+def dpkg_owned_set(root):
+    info = os.path.join(root, "var/lib/dpkg/info")
+    if not os.path.isdir(info):
+        return None
+    owned = set()
+    for name in os.listdir(info):
+        if not name.endswith(".list"):
+            continue
+        try:
+            with open(os.path.join(info, name), encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.rstrip("\n")
+                    if line.startswith("/"):
+                        owned.add(line[1:])
+        except OSError:
+            continue
+    return owned
+
+
+def installed_packages(root):
+    path = os.path.join(root, "var/lib/dpkg/status")
+    packages = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            blocks = fh.read().split("\n\n")
+    except OSError:
+        return packages
+    for block in blocks:
+        fields = {}
+        for line in block.splitlines():
+            if line.startswith(" ") or ":" not in line:
+                continue
+            key, value = line.split(":", 1)
+            fields[key.strip()] = value.strip()
+        if "Package" in fields and fields.get("Status", "").startswith("install ok"):
+            packages[fields["Package"]] = fields.get("Version", "")
+    return packages
+
+
+def iso_packages(source_dir):
+    path = os.path.join(source_dir, "live/filesystem.packages")
+    packages = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) >= 2:
+                    packages[parts[0]] = parts[1]
+    except OSError:
+        pass
+    return packages
+
+
+def package_delta(source_dir, root):
+    iso = iso_packages(source_dir)
+    installed = installed_packages(root)
+    changed = []
+    critical = []
+    for name, version in sorted(iso.items()):
+        current = installed.get(name)
+        if current != version:
+            changed.append(name)
+            if CRITICAL_PACKAGE_RE.match(name):
+                critical.append(f"{name} ({current or 'not installed'} -> {version})")
+    return changed, critical
+
+
+def kernels_in_boot(root):
+    boot = os.path.join(root, "boot")
+    try:
+        names = os.listdir(boot)
+    except OSError:
+        return []
+    versions = []
+    for name in names:
+        if name.startswith("vmlinuz-"):
+            versions.append(name[len("vmlinuz-"):])
+    return sorted(versions)
+
+
+def kernels_in_iso(source_dir):
+    live = os.path.join(source_dir, "live")
+    try:
+        names = os.listdir(live)
+    except OSError:
+        return []
+    versions = []
+    for name in names:
+        if name.startswith("vmlinuz-"):
+            versions.append(name[len("vmlinuz-"):])
+    return sorted(versions)
+
+
+def next_snapshot_number(snapdir):
+    highest = 0
+    try:
+        names = os.listdir(snapdir)
+    except OSError:
+        names = []
+    for name in names:
+        if name.isdigit():
+            highest = max(highest, int(name))
+    return highest + 1
+
+
+def write_snapshot_info(snap_root, number, description):
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+    body = (
+        '<?xml version="1.0"?>\n'
+        "<snapshot>\n"
+        "  <type>single</type>\n"
+        f"  <num>{number}</num>\n"
+        f"  <date>{stamp}</date>\n"
+        f"  <description>{xml.sax.saxutils.escape(description)}</description>\n"
+        "  <cleanup>number</cleanup>\n"
+        "  <userdata>\n"
+        "    <important>yes</important>\n"
+        "  </userdata>\n"
+        "</snapshot>\n"
+    )
+    path = os.path.join(snap_root, str(number), "info.xml")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(body)
+
+
+def snapshot_live(top, description):
+    snaps = os.path.join(top, "@snapshots")
+    if not os.path.isdir(snaps):
+        die(f"{top} has no @snapshots subvolume; cannot make a rollback snapshot")
+    number = next_snapshot_number(snaps)
+    root_dir = os.path.join(snaps, str(number))
+    os.makedirs(root_dir)
+    snap_path = os.path.join(root_dir, "snapshot")
+    res = run(["btrfs", "subvolume", "snapshot", "-r",
+               os.path.join(top, "@"), snap_path], check=False)
+    if res.returncode != 0:
+        shutil.rmtree(root_dir, ignore_errors=True)
+        die(f"cannot create root snapshot: {(res.stderr or '').strip()}")
+    write_snapshot_info(snaps, number, description)
+    os.chmod(root_dir, 0o755)
+    return str(number)
+
+
+def snapshot_installed(description):
+    res = run(
+        ["snapper", "-c", "root", "create",
+         "--description", description, "--print-number"],
+        check=False,
+    )
+    if res.returncode != 0:
+        die(f"cannot create a root snapshot: {(res.stderr or '').strip()}")
+    lines = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    number = lines[-1] if lines else ""
+    if not number.isdigit():
+        die(f"snapper returned no snapshot number: {res.stdout!r}")
+    if not os.path.isdir(f"/.snapshots/{number}/snapshot"):
+        die(f"snapshot {number} is not at /.snapshots/{number}/snapshot")
+    return number
+
+
+def source_has_layer(source_dir):
+    return os.path.isfile(os.path.join(source_dir, LAYER))
+
+
+def layer_os_release_text(layer_path):
+    for member in ("usr/lib/os-release", "etc/os-release"):
+        res = run(["unsquashfs", "-cat", layer_path, member], check=False)
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout
+    return ""
+
+
+def source_version(source_dir):
+    layer_path = os.path.join(source_dir, LAYER)
+    text = layer_os_release_text(layer_path)
+    if not text:
+        die(f"{layer_path} has no os-release")
+    data = parse_os_release(text)
+    version = ""
+    for key in ("VERSION", "PRETTY_NAME", "VERSION_ID"):
+        match = re.search(r"(\d+(?:\.\d+)+)", data.get(key, ""))
+        if match:
+            version = match.group(1)
+            break
+    if not version:
+        die(f"cannot read a Celestial version from {layer_path}")
+    return {"version": version, "codename": data.get("VERSION_CODENAME", "")}
+
+
+def mount_readonly(path):
+    base = UPDATE_BASE
+    os.makedirs(base, exist_ok=True)
+    mount_dir = tempfile.mkdtemp(prefix="source.", dir=base)
+    if os.path.isdir(path):
+        os.rmdir(mount_dir)
+        return path, (lambda: None)
+    if os.path.isfile(path):
+        opts = "loop,ro"
+    else:
+        opts = "ro"
+    res = run(["mount", "-o", opts, path, mount_dir], check=False)
+    if res.returncode != 0:
+        os.rmdir(mount_dir)
+        return None, (lambda: None)
+    def cleanup():
+        run(["umount", mount_dir], check=False)
+        try:
+            os.rmdir(mount_dir)
+        except OSError:
+            pass
+    return mount_dir, cleanup
+
+
+def find_source(explicit, installed_info, force=False):
+    """Return dict(dir, cleanup, version, codename, display)."""
+    candidates = []  # (label, path)
+    if explicit:
+        candidates.append((explicit, explicit))
+    else:
+        if os.path.isdir(LIVE_MEDIUM) and source_has_layer(LIVE_MEDIUM):
+            candidates.append(("booted medium", LIVE_MEDIUM))
+        seen = {os.path.realpath(p) for _, p in candidates}
+        mounted = run(["findmnt", "-rn", "-o", "TARGET,FSTYPE"], check=False)
+        for line in mounted.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 2 or parts[1] not in ("iso9660", "udf"):
+                continue
+            target = parts[0]
+            if os.path.isdir(target) and source_has_layer(target):
+                real = os.path.realpath(target)
+                if real not in seen:
+                    seen.add(real)
+                    candidates.append(("mounted ISO", target))
+        for base in ("/media", "/run/media", "/mnt"):
+            if not os.path.isdir(base):
+                continue
+            for current, dirs, files in os.walk(base):
+                depth = current[len(base):].count(os.sep)
+                if depth >= 3:
+                    dirs[:] = []
+                if source_has_layer(current):
+                    real = os.path.realpath(current)
+                    if real not in seen:
+                        seen.add(real)
+                        candidates.append(("mounted ISO", current))
+                for name in files:
+                    if name.lower().endswith(".iso"):
+                        full = os.path.join(current, name)
+                        real = os.path.realpath(full)
+                        if real not in seen:
+                            seen.add(real)
+                            candidates.append(("ISO file", full))
+        blocks = run(["lsblk", "-lnpo", "NAME,FSTYPE"], check=False)
+        for line in blocks.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 2 or parts[1] not in ("iso9660", "udf"):
+                continue
+            dev = parts[0]
+            if dev not in seen:
+                seen.add(dev)
+                candidates.append(("attached ISO", dev))
+
+    tried = []
+    for label, path in candidates:
+        source_dir, cleanup = mount_readonly(path)
+        if not source_dir or not source_has_layer(source_dir):
+            cleanup()
+            tried.append(f"{label} {path}: no {LAYER}")
+            continue
+        info = source_version(source_dir)
+        if not force:
+            if not newer_than(info["version"], installed_info["version"]):
+                cleanup()
+                tried.append(
+                    f"{label} {path}: {info['version']} is not newer than "
+                    f"installed {installed_info['version']}"
+                )
+                continue
+            if (info.get("codename") and installed_info.get("codename")
+                    and info["codename"] != installed_info["codename"]):
+                cleanup()
+                tried.append(
+                    f"{label} {path}: Debian base {info['codename']} differs "
+                    f"from installed {installed_info['codename']}"
+                )
+                continue
+        return {
+            "dir": source_dir,
+            "cleanup": cleanup,
+            "version": info,
+            "display": f"{path} ({label})",
+        }
+
+    detail = "; ".join(tried[:6]) if tried else "no mounted or attached ISO found"
+    die(f"no newer Celestial ISO with {LAYER} found: {detail}")
+
+
+def extract_layer(source_dir):
+    os.makedirs(UPDATE_BASE, exist_ok=True)
+    dest = tempfile.mkdtemp(prefix="layer.", dir=UPDATE_BASE)
+    layer_path = os.path.join(source_dir, LAYER)
+    res = run(["unsquashfs", "-no-progress", "-d", dest, layer_path], check=False)
+    if res.returncode != 0:
+        shutil.rmtree(dest, ignore_errors=True)
+        die(f"cannot extract {layer_path}: {(res.stderr or '').strip()}")
+    return dest
+
+
+class Target:
+    def __init__(self, root, top, device, live, display, snapshot_fn):
+        self.root = root
+        self.top = top
+        self.device = device
+        self.live = live
+        self.display = display
+        self.snapshot_fn = snapshot_fn
+
+
+@contextlib.contextmanager
+def open_target(args, writable):
+    if not is_live():
+        if not is_celestial_root("/"):
+            die("this is not an installed Celestial system; boot the ISO or Recovery")
+        yield Target("/", None, None, False, "installed system /", snapshot_installed)
+        return
+
+    os.makedirs(UPDATE_BASE, exist_ok=True)
+    device = getattr(args, "target", None)
+    scan = run([TARGET_HELPER, "find"], check=False)
+    found = []
+    for line in scan.stdout.splitlines():
+        if line.startswith("TARGET="):
+            found.append(line.split("=", 1)[1])
+    if device:
+        if device not in found:
+            die(f"{device} is not an installed Celestial system, or it is the live medium")
+    else:
+        if len(found) == 1:
+            device = found[0]
+        elif not found:
+            die("no installed Celestial system found")
+        else:
+            die("more than one installed Celestial system found; pass --target")
+
+    top = tempfile.mkdtemp(prefix="top.", dir=UPDATE_BASE)
+    opts = "subvolid=5,rw" if writable else "subvolid=5,ro"
+    res = run(["mount", "-o", opts, device, top], check=False)
+    if res.returncode != 0:
+        os.rmdir(top)
+        die(f"cannot mount {device}: {(res.stderr or '').strip()}")
+    try:
+        root = os.path.join(top, "@")
+        if not is_celestial_root(root):
+            die(f"{device} has no Celestial system on @")
+        display = device
+        run(["findmnt", "-no", "PKNAME", device], check=False)
+        yield Target(root, top, device, True, display,
+                     lambda desc: snapshot_live(top, desc))
+    finally:
+        run(["umount", top], check=False)
+        try:
+            os.rmdir(top)
+        except OSError:
+            pass
+
+
+def build_plan(stage, root, state, force=False):
+    entries, dirs = scan_layer(stage)
+    added = []
+    replaced = []
+    unchanged = 0
+    protected = []
+    for rel in sorted(entries):
+        if denied(rel):
+            protected.append(rel)
+            continue
+        current = installed_entry(root, rel)
+        if current is None:
+            added.append(rel)
+        elif (current["type"] != entries[rel]["type"]
+              or current["sha256"] != entries[rel]["sha256"]
+              or (entries[rel]["type"] == "f"
+                  and current["mode"] != entries[rel]["mode"])):
+            replaced.append(rel)
+        else:
+            unchanged += 1
+
+    deleted = []
+    skipped_deletes = []
+    previous = state.get("files", []) if state else []
+    previous_paths = set()
+    for item in previous:
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            previous_paths.add(item["path"].lstrip("/"))
+    if previous_paths:
+        owned = dpkg_owned_set(root)
+        for rel in sorted(previous_paths - set(entries)):
+            try:
+                safe_rel(rel)
+            except SystemExit:
+                continue
+            if denied(rel) or owned is None or rel in owned:
+                skipped_deletes.append(rel)
+                continue
+            if installed_entry(root, rel) is None:
+                continue
+            deleted.append(rel)
+
+    return {
+        "entries": entries,
+        "dirs": dirs,
+        "added": added,
+        "replaced": replaced,
+        "deleted": deleted,
+        "unchanged": unchanged,
+        "protected": protected,
+        "skipped_deletes": skipped_deletes,
+    }
+
+
+def print_plan(plan, target, source, installed_info, iso_info, source_dir, root):
+    changed_packages, critical_packages = package_delta(source_dir, root)
+    installed_kernels = kernels_in_boot(root)
+    iso_kernels = kernels_in_iso(source_dir)
+    print("Celestial ISO update plan")
+    print(f"  target:    {target.display}")
+    print(f"  source:    {source['display']}")
+    print(
+        f"  version:   {installed_info['version']} -> {source['version']['version']}"
+        f" ({source['version'].get('codename', 'unknown')})"
+    )
+    print(
+        f"  files:     {len(plan['added'])} add, {len(plan['replaced'])} replace, "
+        f"{len(plan['deleted'])} delete, {plan['unchanged']} unchanged"
+    )
+    for label, key in (("add", "added"), ("replace", "replaced"),
+                       ("delete", "deleted")):
+        for rel in plan[key]:
+            print(f"    {label}: /{rel}")
+    if plan["protected"]:
+        print(f"  protected paths in the ISO layer not written: "
+              f"{len(plan['protected'])}")
+        for rel in plan["protected"]:
+            print(f"    skip: /{rel}")
+    if plan["skipped_deletes"]:
+        print(f"  old recorded paths kept (protected or package-owned): "
+              f"{len(plan['skipped_deletes'])}")
+        for rel in plan["skipped_deletes"]:
+            print(f"    keep: /{rel}")
+    if changed_packages:
+        print(
+            f"  package changes in the ISO not applied: {len(changed_packages)}"
+        )
+        if critical_packages:
+            print("    kernel/firmware/boot packages changed in the ISO:")
+            for item in critical_packages[:12]:
+                print(f"      {item}")
+            if len(critical_packages) > 12:
+                print(f"      ... and {len(critical_packages) - 12} more")
+        else:
+            print("    no kernel/firmware/boot package changed in the ISO")
+    else:
+        print("  package changes in the ISO not applied: none")
+    if installed_kernels != iso_kernels:
+        print(
+            "  kernel images not changed: installed "
+            f"{', '.join(installed_kernels) or 'unknown'} ; ISO "
+            f"{', '.join(iso_kernels) or 'unknown'}"
+        )
+    print("  not changed: /home, /boot, kernel, firmware, boot loader, "
+          "dpkg/apt state")
+    return changed_packages, critical_packages, installed_kernels, iso_kernels
+
+
+def probe_lines(plan, target, source, installed_info, source_dir, root):
+    changed_packages, critical_packages = package_delta(source_dir, root)
+    installed_kernels = kernels_in_boot(root)
+    iso_kernels = kernels_in_iso(source_dir)
+    lines = [
+        "STATUS=ok",
+        f"TARGET={target.display}",
+        f"SOURCE={source['display']}",
+        f"INSTALLED={installed_info['version']}",
+        f"ISO={source['version']['version']}",
+        f"ADD={len(plan['added'])}",
+        f"REPLACE={len(plan['replaced'])}",
+        f"DELETE={len(plan['deleted'])}",
+        f"UNCHANGED={plan['unchanged']}",
+        f"SKIPPED={len(plan['protected'])}",
+        f"PACKAGES_CHANGED={len(changed_packages)}",
+        f"CRITICAL={len(critical_packages)}",
+        f"KERNEL_INSTALLED={','.join(installed_kernels)}",
+        f"KERNEL_ISO={','.join(iso_kernels)}",
+    ]
+    for name in ("added", "replaced", "deleted"):
+        for rel in plan[name][:8]:
+            lines.append(f"{name.upper()}_PATH=/{rel}")
+    for item in critical_packages[:8]:
+        lines.append(f"CRITICAL_PACKAGE={item}")
+    return lines
+
+
+def backup_path(root, rel, backup_dir, index):
+    src = os.path.join(root, rel)
+    if not (os.path.exists(src) or os.path.islink(src)):
+        return False
+    if os.path.islink(src):
+        with open(os.path.join(backup_dir, str(index) + ".link"), "w") as fh:
+            fh.write(os.readlink(src))
+    elif os.path.isfile(src):
+        shutil.copy2(src, os.path.join(backup_dir, str(index)))
+    return True
+
+
+def restore_backup(root, rel, backup_dir, index, existed):
+    dst = os.path.join(root, rel)
+    if existed:
+        link_file = os.path.join(backup_dir, str(index) + ".link")
+        if os.path.exists(link_file):
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            with open(link_file) as fh:
+                os.symlink(fh.read(), dst)
+        else:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            tmp = dst + ".celestial-restore.tmp"
+            shutil.copy2(os.path.join(backup_dir, str(index)), tmp)
+            os.replace(tmp, dst)
+    elif os.path.lexists(dst):
+        if os.path.isfile(dst) or os.path.islink(dst):
+            os.unlink(dst)
+
+
+def within_root(root, path):
+    real_root = os.path.realpath(root)
+    real_path = os.path.realpath(path)
+    if real_root == "/":
+        return True
+    return real_path == real_root or real_path.startswith(real_root + "/")
+
+
+def ensure_parents(root, rel, dirs):
+    prefixes = rel.split("/")[:-1]
+    current = ""
+    for part in prefixes:
+        current = f"{current}/{part}" if current else part
+        path = os.path.join(root, current)
+        if os.path.isdir(path):
+            continue
+        if os.path.lexists(path) and not os.path.isdir(path):
+            die(f"parent of /{rel} is not a directory")
+        if not within_root(root, os.path.dirname(path)):
+            die(f"path escapes the target root: /{rel}")
+        os.mkdir(path, dirs.get(current, 0o755))
+        os.chmod(path, dirs.get(current, 0o755))
+
+
+def state_payload(source, installed_info, snapshot, entries, plan):
+    return {
+        "format": 1,
+        "version": source["version"]["version"],
+        "previous_version": installed_info["version"],
+        "codename": source["version"].get("codename", ""),
+        "source": source["display"],
+        "snapshot": snapshot,
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "files": [
+            {
+                "path": "/" + rel,
+                "type": entries[rel]["type"],
+                "mode": entries[rel]["mode"],
+                "sha256": entries[rel]["sha256"],
+                **({"link": entries[rel]["link"]} if entries[rel]["type"] == "l" else {}),
+            }
+            for rel in sorted(entries)
+            if not denied(rel) and rel not in plan["deleted"]
+        ],
+    }
+
+
+def rollback_hint(snapshot, file=None):
+    if file is None:
+        file = sys.stdout
+    print(
+        "  Rollback: Celestial Recovery -> Troubleshoot -> Restore to a "
+        f"snapshot -> #{snapshot}",
+        file=file,
+    )
+    print(
+        f"            or from a snapshot boot: "
+        f"sudo celestial-snapshot-rollback {snapshot}",
+        file=file,
+    )
+
+
+def apply_plan(plan, stage, root, target, source, installed_info, force=False):
+    if not (plan["added"] or plan["replaced"] or plan["deleted"]):
+        print("No Celestial file changes to apply.")
+        return 0
+
+    description = (
+        f"{SNAPSHOT_PREFIX} {installed_info['version']} to "
+        f"{source['version']['version']}"
+    )
+    snapshot = target.snapshot_fn(description)
+    print(f"SNAPSHOT_TAKEN={snapshot}")
+    print(f"celestial-iso-update: snapshot {snapshot} taken: {description}")
+
+    backup_dir = tempfile.mkdtemp(prefix="backup.", dir=stage)
+    entries = plan["entries"]
+    dirs = plan["dirs"]
+    changes = []
+    try:
+        index = 0
+        for rel in plan["replaced"] + plan["deleted"]:
+            existed = backup_path(root, rel, backup_dir, index)
+            changes.append({"path": rel, "index": index, "existed": existed})
+            index += 1
+        # Additions have no old file, but record them so a failure removes them.
+        for rel in plan["added"]:
+            changes.append({"path": rel, "index": -1, "existed": False})
+
+        for rel in plan["added"] + plan["replaced"]:
+            entry = entries[rel]
+            src = os.path.join(stage, rel)
+            dst = os.path.join(root, rel)
+            ensure_parents(root, rel, dirs)
+            if not within_root(root, os.path.dirname(dst)):
+                die(f"path escapes the target root: /{rel}")
+            tmp = dst + f".celestial-iso-update.tmp.{os.getpid()}"
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            if entry["type"] == "l":
+                os.symlink(entry["link"], tmp)
+            else:
+                shutil.copyfile(src, tmp)
+                os.chmod(tmp, stat.S_IMODE(os.lstat(src).st_mode))
+                if os.geteuid() == 0:
+                    os.chown(tmp, 0, 0)
+            os.replace(tmp, dst)
+            if entry["type"] == "f" and os.geteuid() == 0:
+                os.chown(dst, 0, 0)
+
+        for rel in sorted(plan["deleted"], reverse=True):
+            dst = os.path.join(root, rel)
+            if os.path.lexists(dst) and (os.path.isfile(dst) or os.path.islink(dst)):
+                os.unlink(dst)
+
+        state = state_payload(source, installed_info, snapshot, entries, plan)
+        state_path = os.path.join(root, STATE_REL)
+        os.makedirs(os.path.dirname(state_path), exist_ok=True)
+        tmp_state = state_path + f".tmp.{os.getpid()}"
+        with open(tmp_state, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp_state, state_path)
+    except BaseException as exc:
+        restored = True
+        try:
+            for change in reversed(changes):
+                restore_backup(root, change["path"], backup_dir, change["index"],
+                               change["existed"])
+        except Exception:
+            restored = False
+        print(
+            f"celestial-iso-update: update failed: {exc}",
+            file=sys.stderr,
+        )
+        if restored:
+            print("celestial-iso-update: changed files were restored from backup",
+                  file=sys.stderr)
+        else:
+            print("celestial-iso-update: WARNING: backup restore was incomplete",
+                  file=sys.stderr)
+        print(
+            f"celestial-iso-update: snapshot {snapshot} is the full rollback point:",
+            file=sys.stderr,
+        )
+        rollback_hint(snapshot, file=sys.stderr)
+        raise SystemExit(1)
+    finally:
+        shutil.rmtree(backup_dir, ignore_errors=True)
+
+    print(
+        f"celestial-iso-update: updated Celestial files from "
+        f"{installed_info['version']} to {source['version']['version']}"
+    )
+    print(
+        f"  changed: {len(plan['added'])} added, {len(plan['replaced'])} replaced, "
+        f"{len(plan['deleted'])} deleted"
+    )
+    print(f"  snapshot: {snapshot} ({description})")
+    print("  not changed: /home, /boot, kernel, firmware, boot loader, packages")
+    print("  reboot to use the new version")
+    rollback_hint(snapshot)
+    return 0
+
+
+def do_command(args):
+    installed_info = read_os_release("/") if not is_live() else None
+    with open_target(args, writable=(args.command == "apply")) as target:
+        if installed_info is None:
+            installed_info = read_os_release(target.root)
+            if installed_info.get("id") != "celestial":
+                die(f"{target.display} is not a Celestial system")
+        source = find_source(args.source, installed_info, force=args.force)
+        try:
+            stage = extract_layer(source["dir"])
+            try:
+                plan = build_plan(stage, target.root, load_state(target.root),
+                                  force=args.force)
+                if args.command == "probe":
+                    for line in probe_lines(plan, target, source, installed_info,
+                                            source["dir"], target.root):
+                        print(line)
+                    return 0
+                print_plan(plan, target, source, installed_info,
+                           source["version"], source["dir"], target.root)
+                if args.command == "plan":
+                    return 0
+                if not args.yes:
+                    die("pass --yes to apply after you read the plan")
+                return apply_plan(plan, stage, target.root, target, source,
+                                  installed_info, force=args.force)
+            finally:
+                shutil.rmtree(stage, ignore_errors=True)
+        finally:
+            source["cleanup"]()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("probe", "plan", "apply"))
+    parser.add_argument("--target", help="installed btrfs device, for a live/recovery boot")
+    parser.add_argument("--source", help="ISO mount directory or .iso file")
+    parser.add_argument("--force", action="store_true",
+                        help="allow the same or older ISO version")
+    parser.add_argument("--yes", action="store_true",
+                        help="confirm apply after reading the plan")
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        die("run as root")
+    try:
+        rc = do_command(args)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        die(f"unexpected error: {exc}")
+    raise SystemExit(rc)
+
+
+if __name__ == "__main__":
+    main()

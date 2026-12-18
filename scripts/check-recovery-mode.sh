@@ -75,6 +75,7 @@ for f in /usr/local/bin/celestial-recovery \
 	/usr/local/sbin/celestial-recovery-repair \
 	/usr/local/sbin/celestial-recovery-hardware \
 	/usr/local/sbin/celestial-snapshot-rollback \
+	/usr/local/sbin/celestial-iso-update \
 	/etc/calamares/scripts/celestial-recovery-install.sh \
 	/etc/calamares/scripts/celestial-install-complete.sh \
 	/etc/grub.d/42_celestial_recovery; do
@@ -271,9 +272,23 @@ for helper in /usr/local/bin/celestial-health-report \
 		fail "$(basename "$helper") has a syntax error"
 	fi
 done
+cat_of /usr/local/sbin/celestial-iso-update >"$tmp/celestial-iso-update"
+if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2])' \
+	"$tmp/celestial-iso-update" "$tmp/iso-update.pyc" 2>/dev/null; then
+	pass "celestial-iso-update compiles"
+else
+	fail "celestial-iso-update does not compile"
+fi
+iso_update=$(cat_of /usr/local/sbin/celestial-iso-update)
+for needle in 'live/50-celestial.squashfs' 'SNAPSHOT_TAKEN=' \
+	'celestial-snapshot-rollback' 'DENY_PREFIXES' 'not applied'; do
+	printf '%s' "$iso_update" | grep -Fq -- "$needle" &&
+		pass "the ISO update helper handles '$needle'" ||
+		fail "the ISO update helper does not handle '$needle'"
+done
 for needle in 'Continue' 'Use a device' 'Troubleshoot' 'Turn off' \
 	'Memory test' 'Disk health (SMART)' 'System health' 'Crash reports' \
-	'HEALTH_HELPER' 'health_summary' 'health_loaded' \
+	'Update from ISO' 'HEALTH_HELPER' 'health_summary' 'health_loaded' \
 	'/var/log/celestial-crash/'; do
 	if printf '%s' "$ui" | grep -Fq -- "$needle"; then
 		pass "the screen has '$needle'"
