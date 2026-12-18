@@ -61,37 +61,90 @@ trap cleanup EXIT
 mount -t btrfs -o subvolid=5,compress=zstd:3,noatime "$dev" "$TMP" ||
 	die "cannot mount the btrfs top level of $dev"
 
-if btrfs subvolume show "$TMP/@recovery" >/dev/null 2>&1; then
-	btrfs property set -t s "$TMP/@recovery" ro false || true
-	btrfs subvolume delete "$TMP/@recovery" ||
-		die "cannot remove the old @recovery"
-fi
-btrfs subvolume create "$TMP/@recovery" || die "cannot create @recovery"
-mkdir -p "$TMP/@recovery/live"
+# Build the new @recovery beside the old one and replace it only when the copy
+# is complete. Refresh can run from the installed disk's own @recovery, so the
+# source layers may live inside the old subvolume while they are copied.
+NEW_RECOVERY="$TMP/@recovery.new-$$"
+OLD_RECOVERY=
+cleanup_new_recovery() {
+	if [ -n "${NEW_RECOVERY:-}" ] &&
+		btrfs subvolume show "$NEW_RECOVERY" >/dev/null 2>&1; then
+		btrfs property set -t s "$NEW_RECOVERY" ro false >/dev/null 2>&1 || true
+		btrfs subvolume delete "$NEW_RECOVERY" >/dev/null 2>&1 || true
+	fi
+}
+n=0
+while btrfs subvolume show "$NEW_RECOVERY" >/dev/null 2>&1; do
+	n=$((n + 1))
+	NEW_RECOVERY="$TMP/@recovery.new-$$-$n"
+done
+btrfs subvolume create "$NEW_RECOVERY" || die "cannot create @recovery"
+mkdir -p "$NEW_RECOVERY/live"
 
-[ -f "$MEDIA/live/vmlinuz" ] || die "no live/vmlinuz on the medium"
-[ -f "$MEDIA/live/initrd.img" ] || die "no live/initrd.img on the medium"
-cp -f "$MEDIA/live/vmlinuz" "$TMP/@recovery/vmlinuz"
-cp -f "$MEDIA/live/initrd.img" "$TMP/@recovery/initrd.img"
+[ -f "$MEDIA/live/vmlinuz" ] || {
+	cleanup_new_recovery
+	die "no live/vmlinuz on the medium"
+}
+[ -f "$MEDIA/live/initrd.img" ] || {
+	cleanup_new_recovery
+	die "no live/initrd.img on the medium"
+}
+cp -f "$MEDIA/live/vmlinuz" "$NEW_RECOVERY/vmlinuz" || {
+	cleanup_new_recovery
+	die "cannot copy live/vmlinuz into @recovery"
+}
+cp -f "$MEDIA/live/initrd.img" "$NEW_RECOVERY/initrd.img" || {
+	cleanup_new_recovery
+	die "cannot copy live/initrd.img into @recovery"
+}
 
 found=0
 for sq in "$MEDIA"/live/*.squashfs; do
 	[ -f "$sq" ] || continue
-	cp -f "$sq" "$TMP/@recovery/live/${sq##*/}"
+	cp -f "$sq" "$NEW_RECOVERY/live/${sq##*/}" || {
+		cleanup_new_recovery
+		die "cannot copy ${sq##*/} into @recovery"
+	}
 	found=1
 done
-[ "$found" = 1 ] || die "no live/*.squashfs on the medium"
+if [ "$found" != 1 ]; then
+	cleanup_new_recovery
+	die "no live/*.squashfs on the medium"
+fi
 
 memtest=no
 for m in memtest.bin memtest.efi; do
 	if [ -f "$MEDIA/live/$m" ]; then
-		cp -f "$MEDIA/live/$m" "$TMP/@recovery/$m"
+		cp -f "$MEDIA/live/$m" "$NEW_RECOVERY/$m" || {
+			cleanup_new_recovery
+			die "cannot copy live/$m into @recovery"
+		}
 		[ "$m" = memtest.bin ] && memtest=yes
 	fi
 done
 sync
-btrfs property set -t s "$TMP/@recovery" ro true ||
+btrfs property set -t s "$NEW_RECOVERY" ro true || {
+	cleanup_new_recovery
 	die "cannot make @recovery read-only"
+}
+if btrfs subvolume show "$TMP/@recovery" >/dev/null 2>&1; then
+	btrfs property set -t s "$TMP/@recovery" ro false || true
+	OLD_RECOVERY="$TMP/@recovery.old-$$"
+	mv "$TMP/@recovery" "$OLD_RECOVERY" || {
+		cleanup_new_recovery
+		die "cannot move the old @recovery"
+	}
+fi
+if ! mv "$NEW_RECOVERY" "$TMP/@recovery"; then
+	[ -n "$OLD_RECOVERY" ] && mv "$OLD_RECOVERY" "$TMP/@recovery"
+	cleanup_new_recovery
+	die "cannot install the new @recovery"
+fi
+NEW_RECOVERY=
+if [ -n "$OLD_RECOVERY" ]; then
+	btrfs subvolume delete "$OLD_RECOVERY" ||
+		say "warning: cannot remove the old @recovery ($OLD_RECOVERY)"
+fi
 size=$(du -sb "$TMP/@recovery" | cut -f1)
 say "@recovery ready and read-only: $size bytes ($(du -sh "$TMP/@recovery" | cut -f1) on disk)"
 
