@@ -4,8 +4,11 @@
 # background, Celestial blue #4040d9 bar across the top, the moon-and-star
 # logo at the top left, Noto Sans title and subtitle, and a small light blue
 # #5c5cee spinner in the middle.  No boot log text is drawn by default.
-# Plymouth's built-in Escape key toggles the text/details view, and Plymouth
-# falls back to its text splash if the graphical mode cannot start.
+# Plymouth's built-in Escape key toggles its details view (the real boot log
+# in Plymouth, not a switch to a plain text TTY), and Plymouth falls back to
+# its text splash if the graphical mode cannot start.  The subtitle follows
+# Plymouth.GetMode(): "Starting up" at boot, "Shutting down" on poweroff and
+# halt, and "Restarting" on reboot.
 
 BG_R = 20 / 255;
 BG_G = 24 / 255;
@@ -42,7 +45,16 @@ title_image = Image("title.png");
 title_sprite = Sprite(title_image);
 title_sprite.SetPosition(screen_x + screen_w * 12 / 100, header_y, 2);
 
-subtitle_image = Image("subtitle.png");
+mode = Plymouth.GetMode();
+if (mode == "shutdown") {
+    subtitle_image = Image("subtitle-shutdown.png");
+} else {
+    if (mode == "reboot") {
+        subtitle_image = Image("subtitle-reboot.png");
+    } else {
+        subtitle_image = Image("subtitle.png");
+    }
+}
 subtitle_sprite = Sprite(subtitle_image);
 subtitle_sprite.SetPosition(screen_x + screen_w * 12 / 100,
                             header_y + title_image.GetHeight() + 2, 2);
@@ -89,7 +101,7 @@ Plymouth.SetRefreshRate(20);
 Plymouth.SetRefreshFunction(refresh_callback);
 
 # Message callbacks: keep the calm boot screen. Plymouth still switches to its
-# text/details view on Escape.
+# built-in details view (the real boot log) on Escape.
 fun display_message_callback (text)
 {
 }

@@ -6,7 +6,9 @@ and uses Plymouth's "script" plugin, so the assets are tiny:
 
   logo.png      64x64 Celestial moon-and-star logo (same source as GRUB)
   title.png     "Celestial Linux" in Noto Sans Bold 32, white
-  subtitle.png  "Starting up  .  Esc: boot messages" in Noto Sans Regular 16
+  subtitle.png           "Starting up  .  Esc: boot messages" in Noto Sans Regular 16
+  subtitle-shutdown.png  "Shutting down  .  Esc: boot messages" (poweroff/halt)
+  subtitle-reboot.png    "Restarting  .  Esc: boot messages" (reboot)
   dot.png       8x8 Celestial blue spinner dot
   bar.png       1x8 Celestial blue top bar, scaled in celestial.script
   divider.png   1x2 header divider, scaled in celestial.script
@@ -40,7 +42,9 @@ WHITE = "#ffffff"
 MUTED = "#93a0ae"
 
 TITLE = "Celestial Linux"
-SUBTITLE = "Starting up  \u00b7  Esc: boot messages"
+SUBTITLE_BOOT = "Starting up  \u00b7  Esc: boot messages"
+SUBTITLE_SHUTDOWN = "Shutting down  \u00b7  Esc: boot messages"
+SUBTITLE_REBOOT = "Restarting  \u00b7  Esc: boot messages"
 FONT_DIRS = [
     "/usr/share/fonts/truetype/noto",
     "/usr/share/fonts/noto",
@@ -114,9 +118,14 @@ def write_pngs(outdir, rsvg, noto_dir):
     make_logo(rsvg).save(os.path.join(outdir, "logo.png"), optimize=True)
     text_png(TITLE, find_font(noto_dir, "NotoSans-Bold.ttf"), 32, WHITE).save(
         os.path.join(outdir, "title.png"), optimize=True)
-    text_png(SUBTITLE, find_font(noto_dir, "NotoSans-Regular.ttf"), 16,
-             MUTED).save(
-        os.path.join(outdir, "subtitle.png"), optimize=True)
+    subtitle_font = find_font(noto_dir, "NotoSans-Regular.ttf")
+    for name, text in (
+        ("subtitle.png", SUBTITLE_BOOT),
+        ("subtitle-shutdown.png", SUBTITLE_SHUTDOWN),
+        ("subtitle-reboot.png", SUBTITLE_REBOOT),
+    ):
+        text_png(text, subtitle_font, 16, MUTED).save(
+            os.path.join(outdir, name), optimize=True)
     make_dot().save(os.path.join(outdir, "dot.png"), optimize=True)
     make_solid(1, 8, BLUE).save(os.path.join(outdir, "bar.png"),
                                 optimize=True)
