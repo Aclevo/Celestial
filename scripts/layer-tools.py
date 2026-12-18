@@ -621,6 +621,99 @@ def cpio_find(buf, suffix, marker):
     return False
 
 
+def cpio_extract(buf, suffix, marker):
+    """Return the content of the first matching cpio entry, or None."""
+    offset = 0
+    while offset + 110 <= len(buf):
+        if buf[offset : offset + 6] not in (b"070701", b"070702"):
+            break
+        try:
+            namesize = int(buf[offset + 94 : offset + 102], 16)
+            filesize = int(buf[offset + 54 : offset + 62], 16)
+        except ValueError:
+            break
+        name_start = offset + 110
+        name_end = name_start + namesize
+        name = buf[name_start:name_end].split(b"\x00", 1)[0].decode("utf-8", "replace")
+        data_start = (name_end + 3) & ~3
+        data_end = data_start + filesize
+        if data_end > len(buf):
+            break
+        if name.endswith(suffix):
+            body = buf[data_start:data_end]
+            if marker.encode("utf-8") in body:
+                return body
+        offset = (data_end + 3) & ~3
+        if name == "TRAILER!!!":
+            break
+    return None
+
+
+def cmd_verify_overlay_stack(args):
+    marker = "celestial: stack every read-only image"
+    with open(args.initrd, "rb") as fh:
+        data = fh.read()
+    body = cpio_extract(data, "9990-overlay.sh", marker)
+    if body is None:
+        start = 0
+        while body is None:
+            index = data.find(b"\x1f\x8b\x08", start)
+            if index < 0:
+                break
+            start = index + 1
+            try:
+                dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                out = dec.decompress(data[index:]) + dec.flush()
+            except zlib.error:
+                continue
+            body = cpio_extract(out, "9990-overlay.sh", marker)
+    if body is None:
+        die(f"initrd {args.initrd} has no patched 9990-overlay.sh")
+    text = body.decode("utf-8")
+    index = text.find('rootfs_dir=""')
+    if index < 0:
+        die("the stacked-overlay loop is missing from 9990-overlay.sh")
+    match = re.search(
+        r'rootfs_dir=""\n\t\tfor _celestial_root in \$\{rootfslist\}; do\n'
+        r'(.*?)\t\tdone\n',
+        text[index:],
+        re.S,
+    )
+    if not match:
+        die("the stacked-overlay loop in 9990-overlay.sh cannot be parsed")
+    loop = 'rootfs_dir=""\nfor _celestial_root in ${rootfslist}; do\n' + match.group(1) + "done\n"
+    rootfslist = (
+        "/run/live/rootfs/60-state.squashfs "
+        "/run/live/rootfs/50-celestial.squashfs "
+        "/run/live/rootfs/00-base.squashfs"
+    )
+    for dirname in ("/", "/var/tmp"):
+        script = (
+            f'rootfslist="{rootfslist}"\n'
+            f"dir={dirname}\n"
+            + loop
+            + 'printf "%s\\n" "$rootfs_dir"\n'
+        )
+        res = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+        if res.returncode != 0:
+            die(f"the stacked-overlay loop does not run: {res.stderr.strip()}")
+        got = res.stdout.split()
+        suffix = "" if dirname == "/" else dirname
+        want = [
+            "/run/live/rootfs/60-state.squashfs" + suffix,
+            "/run/live/rootfs/50-celestial.squashfs" + suffix,
+            "/run/live/rootfs/00-base.squashfs" + suffix,
+        ]
+        if got != want:
+            die(
+                "stacked lowerdir list is wrong for dir="
+                + dirname
+                + ": "
+                + " ".join(got)
+            )
+    print(f"verify-overlay-stack: OK in {args.initrd}")
+
+
 def cmd_verify_initrd(args):
     with open(args.initrd, "rb") as fh:
         data = fh.read()
@@ -691,6 +784,10 @@ def main():
     p.add_argument("marker")
     p.add_argument("--suffix", default="9990-overlay.sh")
     p.set_defaults(func=cmd_verify_initrd)
+
+    p = sub.add_parser("verify-overlay-stack")
+    p.add_argument("initrd")
+    p.set_defaults(func=cmd_verify_overlay_stack)
 
     args = parser.parse_args()
     args.func(args)

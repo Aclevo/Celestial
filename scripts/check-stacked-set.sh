@@ -29,6 +29,11 @@ trap cleanup EXIT
 python3 scripts/layer-tools.py verify-initrd "$BIN/live/initrd.img" \
 	'celestial: stack every read-only image' >/dev/null ||
 	die "live/initrd.img is not patched to stack images"
+# Regression: the patched initrd must build lowerdir paths without a trailing
+# slash. Kernel 6.12 overlayfs rejects them with EINVAL, which panics the live
+# boot before the overlay mount.
+python3 scripts/layer-tools.py verify-overlay-stack "$BIN/live/initrd.img" >/dev/null ||
+	die "live/initrd.img does not build a valid stacked lowerdir list"
 
 layer_args=()
 for name in "${LAYERS[@]}"; do

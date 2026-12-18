@@ -64,10 +64,13 @@ if text.count(old) != 1:
 
 new = (
     "\t\t# " + marker + ": pass the whole rootfslist, so a layer over the\n"
-    "\t\t# base image is part of the union too.\n"
+    "\t\t# base image is part of the union too. Each lowerdir path must not\n"
+    "\t\t# end in a slash: kernel 6.12 overlayfs rejects a trailing slash in\n"
+    "\t\t# a colon separated lowerdir list with EINVAL. With dir=/,\n"
+    "\t\t# ${dir%/} keeps the path plain while other dirs keep their prefix.\n"
     '\t\trootfs_dir=""\n'
     "\t\tfor _celestial_root in ${rootfslist}; do\n"
-    '\t\t\trootfs_dir="${rootfs_dir} ${_celestial_root}${dir}"\n'
+    '\t\t\trootfs_dir="${rootfs_dir} ${_celestial_root}${dir%/}"\n'
     "\t\tdone\n"
 )
 with open(path, "w", encoding="utf-8") as handle:
