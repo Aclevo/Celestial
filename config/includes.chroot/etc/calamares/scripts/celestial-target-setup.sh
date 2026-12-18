@@ -121,6 +121,26 @@ esac
 EOF
 say "GRUB: crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 will be in the kernel command line"
 
+# 4c. The Celestial graphical boot screen (Plymouth). Add splash to the normal
+#     installed boot. Remove quiet so a machine where Plymouth cannot start
+#     (no usable framebuffer/mode) shows plain text boot messages instead of a
+#     black screen. The snapshot entries carry their own splash. Safe mode
+#     strips splash and quiet and stays on the text console.
+cat >/etc/default/grub.d/99-celestial-splash.cfg <<'EOF'
+# Celestial graphical boot screen (Plymouth); see doc/boot-screen/README.md.
+case " $GRUB_CMDLINE_LINUX_DEFAULT " in
+*" splash "*) ;;
+*) GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT splash" ;;
+esac
+case " $GRUB_CMDLINE_LINUX_DEFAULT " in
+*" quiet "*)
+	GRUB_CMDLINE_LINUX_DEFAULT=$(printf ' %s ' "$GRUB_CMDLINE_LINUX_DEFAULT" |
+		sed 's/ quiet / /g; s/  */ /g; s/^ //; s/ $//')
+	;;
+esac
+EOF
+say "GRUB: splash (without quiet) will be in the kernel command line"
+
 # 5. Test hook: celestial.console=ttyS0,115200 on the installer cmdline keeps a
 #    serial console on the installed system, so the test harness can drive it.
 CONSOLE=$(sed -n 's/.*[ ]celestial\.console=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null || true)

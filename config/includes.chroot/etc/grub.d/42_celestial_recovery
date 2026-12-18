@@ -23,10 +23,10 @@ echo "  insmod btrfs"
 echo "  insmod part_gpt"
 echo "  insmod part_msdos"
 echo "  search --no-floppy --fs-uuid --set=root $UUID"
-# No splash: the recovery service waits for plymouth-quit-wait, and with the
-# display manager disabled nothing would end the splash. quiet alone keeps
-# plymouth from starting.
-echo "  linux /@recovery/vmlinuz boot=live config live-media-path=@recovery/live celestial.recovery=1 quiet"
+# The same Celestial Plymouth boot screen as the normal boot. plymouth-quit
+# runs at multi-user.target before the recovery service takes the display; no
+# quiet, so a machine without a usable graphical mode shows plain text.
+echo "  linux /@recovery/vmlinuz boot=live config live-media-path=@recovery/live celestial.recovery=1 splash"
 echo "  initrd /@recovery/initrd.img"
 echo "}"
 

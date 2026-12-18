@@ -122,6 +122,13 @@ That entry and its picker are two Celestial-owned files,
 `/etc/grub.d/43_celestial_last_good_snapshot` and
 `/usr/local/sbin/celestial-last-good-snapshot`; they need no new package,
 subvolume or `fstab` change. See `doc/last-good-snapshot/README.md`.
+The Celestial boot screen is delivered as
+`/usr/share/plymouth/themes/celestial/` plus
+`/etc/plymouth/plymouthd.conf` and
+`/usr/share/plymouth/plymouthd.defaults` (and
+`/etc/default/grub.d/99-celestial-splash.cfg` adds `splash` without `quiet`),
+so after the update also run `sudo update-initramfs -u -k all`. See
+`doc/boot-screen/README.md`.
 
 ## What the user does
 

@@ -210,7 +210,7 @@ for needle in "Celestial (last good snapshot)" \
 	'rootflags=subvol=@snapshots/$n/snapshot' \
 	'/@snapshots/$n/snapshot/boot/vmlinuz-$ver' \
 	'/@snapshots/$n/snapshot/boot/initrd.img-$ver' \
-	'ro quiet splash' 'exit 0'; do
+	'ro splash' 'exit 0'; do
 	printf '%s' "$lastgen" | grep -Fq -- "$needle" &&
 		pass "last-good-snapshot entry has '$needle'" ||
 		fail "last-good-snapshot entry is missing '$needle'"

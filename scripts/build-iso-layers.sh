@@ -77,6 +77,7 @@ BASEINITRD=$WORK/base.initrd.img
 LAYERS=$WORK/layers
 STAGING=$WORK/staging
 MARKER=$WORK/layers-v1
+SPLASH_STAMP=$WORK/base.initrd.splash
 
 compression() {
 	COMPRESSION_TYPE=$(sed -n 's/.*--chroot-squashfs-compression-type "\(.*\)" .*/\1/p' auto/config)
@@ -144,6 +145,41 @@ pack_layer_from_stage() {
 	STEP "packed $name.squashfs in $(($(now) - start))s: $(stat -c %s "$out") bytes"
 }
 
+splash_key() {
+	(cd "$REPO_ROOT" &&
+		find config/includes.chroot/etc/plymouth/plymouthd.conf \
+			config/includes.chroot/usr/share/plymouth/plymouthd.defaults \
+			config/includes.chroot/usr/share/plymouth/themes/celestial \
+			-type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) |
+		sha256sum | cut -d' ' -f1
+}
+
+refresh_initrd_splash() {
+	local key tree=$WORK/initrd-tree
+	key=$(splash_key)
+	if [ -f "$SPLASH_STAMP" ] &&
+		[ "$(cat "$SPLASH_STAMP" 2>/dev/null || true)" = "$key" ]; then
+		return 0
+	fi
+	STEP "refreshing the initrd with the Celestial Plymouth theme"
+	rm -rf "$tree"
+	mkdir -p "$tree"
+	cp -a --reflink=auto "$BASE/." "$tree"/ 2>/dev/null ||
+		cp -a "$BASE/." "$tree"/
+	chmod -R u+w "$tree"
+	install -d -m 0755 "$tree/usr/share/plymouth/themes/celestial"
+	cp -f config/includes.chroot/usr/share/plymouth/themes/celestial/* \
+		"$tree/usr/share/plymouth/themes/celestial/"
+	install -D -m 0644 config/includes.chroot/etc/plymouth/plymouthd.conf \
+		"$tree/etc/plymouth/plymouthd.conf"
+	install -D -m 0644 config/includes.chroot/usr/share/plymouth/plymouthd.defaults \
+		"$tree/usr/share/plymouth/plymouthd.defaults"
+	prepare_initrd "$tree" "$BASEINITRD.new"
+	mv -f "$BASEINITRD.new" "$BASEINITRD"
+	rm -rf "$tree"
+	printf '%s\n' "$key" >"$SPLASH_STAMP"
+}
+
 prepare_initrd() {
 	local tree=$1 out=$2 overlay=$1/usr/lib/live/boot/9990-overlay.sh stock
 	stock=$(mktemp)
@@ -179,6 +215,29 @@ link_layers_into_binary() {
 	cp -f "$BASEINITRD" "$bin/live/initrd.img-$kver"
 }
 
+brand_binary() {
+	local bin=$1 f
+	# The base binary tree comes from the reference ISO, so its .disk/info,
+	# boot menus and theme still carry the reference version.  Brand them with
+	# $VERSION before prepare-calamares copies the theme and syncs its title.
+	chmod -R u+w "$bin/isolinux" "$bin/boot/grub/live-theme" \
+		"$bin/dists/trixie" "$bin/.disk" 2>/dev/null || true
+	for f in "$bin/isolinux/menu.cfg" "$bin/isolinux/live.cfg" \
+		"$bin/boot/grub/live-theme/theme.txt"; do
+		[ -f "$f" ] || continue
+		sed -i -E "s/Celestial Linux [0-9]+\.[0-9]+(\.[0-9]+)?/Celestial Linux $VERSION/g" "$f"
+	done
+	printf 'Celestial Linux %s (Debian 13.8) - Live amd64 Binary\n' "$VERSION" >"$bin/.disk/info"
+	if [ -f "$bin/dists/trixie/Release" ]; then
+		sed -i -E "s/^(Description: Celestial Linux) [0-9]+\.[0-9]+(\.[0-9]+)?/\1 $VERSION/" \
+			"$bin/dists/trixie/Release"
+	fi
+	if [ -f "$bin/.disk/mkisofs" ]; then
+		sed -i -E "s/Celestial Linux [0-9]+\.[0-9]+(\.[0-9]+)?/Celestial Linux $VERSION/g; s/Celestial-[0-9]+\.[0-9]+(\.[0-9]+)?/Celestial-$VERSION/g" \
+			"$bin/.disk/mkisofs"
+	fi
+}
+
 prepare_binary() {
 	local dest=$1
 	if [ -e "$dest" ]; then
@@ -189,6 +248,7 @@ prepare_binary() {
 	cp -a --reflink=auto "$BASEBIN/." "$dest"/ 2>/dev/null ||
 		cp -a "$BASEBIN/." "$dest"/
 	link_layers_into_binary "$dest"
+	brand_binary "$dest"
 	./scripts/prepare-calamares.sh binary "$dest"
 }
 
@@ -231,6 +291,7 @@ cmd_make_base() {
 	STEP "building the stacked initrd"
 	start=$(now)
 	prepare_initrd "$WORK/work/rootfs" "$BASEINITRD"
+	splash_key >"$SPLASH_STAMP"
 	STEP "stacked initrd built in $(($(now) - start))s"
 
 	mkdir -p "$BASE"
@@ -293,6 +354,7 @@ cmd_build_iso() {
 	need_base
 	total=$(now)
 	start=$(now)
+	refresh_initrd_splash
 	STEP "building 50-celestial from config/includes.chroot"
 	build_celestial_layer
 	STEP "50-celestial ready in $(($(now) - start))s"

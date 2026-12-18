@@ -1,0 +1,107 @@
+# Celestial boot screen for Plymouth's script plugin.
+#
+# The look matches the Celestial GRUB theme and crash screen: dark #14181d
+# background, Celestial blue #4040d9 bar across the top, the moon-and-star
+# logo at the top left, Noto Sans title and subtitle, and a small light blue
+# #5c5cee spinner in the middle.  No boot log text is drawn by default.
+# Plymouth's built-in Escape key toggles the text/details view, and Plymouth
+# falls back to its text splash if the graphical mode cannot start.
+
+BG_R = 20 / 255;
+BG_G = 24 / 255;
+BG_B = 29 / 255;
+DOTS = 12;
+
+Window.SetBackgroundTopColor(BG_R, BG_G, BG_B);
+Window.SetBackgroundBottomColor(BG_R, BG_G, BG_B);
+
+screen_x = Window.GetX();
+screen_y = Window.GetY();
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+
+# Celestial blue bar across the top, scaled to the screen width.
+bar_image = Image("bar.png").Scale(screen_w, 8);
+bar_sprite = Sprite(bar_image);
+bar_sprite.SetPosition(screen_x, screen_y, 1);
+
+# Header divider, 5% margins, like the GRUB theme.
+margin = screen_w * 5 / 100;
+divider_image = Image("divider.png").Scale(screen_w - margin * 2, 2);
+divider_sprite = Sprite(divider_image);
+divider_sprite.SetPosition(screen_x + margin, screen_y + screen_h * 16 / 100, 1);
+
+# Header: logo top left, title and subtitle to its right (GRUB layout).
+header_x = screen_x + screen_w * 5 / 100;
+header_y = screen_y + screen_h * 5 / 100;
+logo_image = Image("logo.png");
+logo_sprite = Sprite(logo_image);
+logo_sprite.SetPosition(header_x, header_y, 2);
+
+title_image = Image("title.png");
+title_sprite = Sprite(title_image);
+title_sprite.SetPosition(screen_x + screen_w * 12 / 100, header_y, 2);
+
+subtitle_image = Image("subtitle.png");
+subtitle_sprite = Sprite(subtitle_image);
+subtitle_sprite.SetPosition(screen_x + screen_w * 12 / 100,
+                            header_y + title_image.GetHeight() + 2, 2);
+
+# Subtle spinner: twelve dots in a ring, one bright head with a fading trail.
+center_x = screen_x + screen_w / 2;
+center_y = screen_y + screen_h / 2;
+dot_image = Image("dot.png");
+dot_w = dot_image.GetWidth();
+dot_h = dot_image.GetHeight();
+dots = [];
+for (i = 0; i < DOTS; i++) {
+    angle = i * 360 / DOTS * Math.Pi / 180;
+    dots[i] = Sprite(dot_image);
+    dots[i].SetPosition(center_x + Math.Sin(angle) * 22 - dot_w / 2,
+                        center_y - Math.Cos(angle) * 22 - dot_h / 2, 3);
+    dots[i].SetOpacity(0.12);
+}
+
+tick = 0;
+head = 0;
+
+fun refresh_callback ()
+{
+    global.tick = global.tick + 1;
+    if (global.tick >= 2) {
+        global.tick = 0;
+        global.head = global.head + 1;
+        if (global.head >= DOTS) {
+            global.head = 0;
+        }
+        for (i = 0; i < DOTS; i++) {
+            d = i - global.head;
+            if (d < 0) {
+                d = d + DOTS;
+            }
+            opacity = 0.12 + 0.88 * (DOTS - d) / DOTS;
+            global.dots[i].SetOpacity(opacity);
+        }
+    }
+}
+
+Plymouth.SetRefreshRate(20);
+Plymouth.SetRefreshFunction(refresh_callback);
+
+# Message callbacks: keep the calm boot screen. Plymouth still switches to its
+# text/details view on Escape.
+fun display_message_callback (text)
+{
+}
+
+fun display_password_callback (prompt, bullets)
+{
+}
+
+fun display_normal_callback ()
+{
+}
+
+Plymouth.SetMessageFunction(display_message_callback);
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
