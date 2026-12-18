@@ -89,6 +89,10 @@ test_last_good_snapshot:
 test_grub_theme:
 	bash tests/test-grub-theme.sh
 
+.PHONY: test_plymouth_theme # fast: check the Celestial Plymouth boot screen assets and wiring
+test_plymouth_theme:
+	bash tests/test-plymouth-theme.sh
+
 .PHONY: check # run all ten gates against an existing squashfs (SQUASHFS=...)
 check: check_modes check_startup check_recovery check_restart_options check_crash_ui check_boot_guard check_pre_update_snapshot
 	./scripts/check-package-manifest.sh "$(SQUASHFS)" "$(MANIFEST)"

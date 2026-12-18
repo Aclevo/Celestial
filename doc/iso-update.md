@@ -122,9 +122,15 @@ Celestial GRUB theme appear. That entry and its picker are two Celestial-owned
 files, `/etc/grub.d/43_celestial_last_good_snapshot` and
 `/usr/local/sbin/celestial-last-good-snapshot`; the theme is delivered as
 `/usr/share/grub/themes/celestial/` plus
-`/etc/default/grub.d/99-celestial-theme.cfg`. They need no new package,
-subvolume or `fstab` change. See `doc/last-good-snapshot/README.md` and
-`doc/grub-theme/README.md`.
+`/etc/default/grub.d/99-celestial-theme.cfg`. The Celestial boot screen is
+delivered as `/usr/share/plymouth/themes/celestial/` plus
+`/etc/plymouth/plymouthd.conf` and
+`/usr/share/plymouth/plymouthd.defaults` (and
+`/etc/default/grub.d/99-celestial-splash.cfg` adds `splash` without `quiet`),
+so after the update run both
+`sudo update-grub` and `sudo update-initramfs -u -k all`. They need no new
+package, subvolume or `fstab` change. See `doc/last-good-snapshot/README.md`,
+`doc/grub-theme/README.md` and `doc/boot-screen/README.md`.
 
 ## What the user does
 

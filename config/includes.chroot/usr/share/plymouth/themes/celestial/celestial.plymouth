@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Celestial
+Description=Celestial Linux graphical boot screen
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/celestial
+ScriptFile=/usr/share/plymouth/themes/celestial/celestial.script
