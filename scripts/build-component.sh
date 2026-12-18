@@ -27,7 +27,7 @@ shift 3
 PREVIOUS=
 OWNED_ROOT=$REPO_ROOT/config/includes.chroot
 OUTDIR=$REPO_ROOT/component-output
-BASE_VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.2)
+BASE_VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.2.1)
 MIN_BASE=
 MAX_BASE=
 SIGN_KEY=

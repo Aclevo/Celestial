@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [v5.2.1] - 2026-12-18
+
+Celestial 5.2.1 is a bug-fix and build-system release on top of 5.2.
+
+### Fixed
+
+* boot: safe mode now masks recovery so `getty@tty1` starts
+* recovery: Recovery Mode terminals and the cursor display work correctly
+* fast startup: repeated Fast Startup use works reliably
+* crash screen: the sysrq crash screen matches the Crash Screen Command design and labels the Esc button `Restart now`
+* recovery: a cancelled reinstall is detected and returns to Recovery Options
+
+### Changed
+
+* build: the release ISO uses stacked SquashFS layers, a reusable cached tool image and the component updater
+
+### Notes
+
+* The 5.2.1 ISO has not been boot-tested in QEMU yet.
+
 ## [v5.1] - 2026-12-16
 
 ### Added

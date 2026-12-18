@@ -5,8 +5,8 @@
 
 project = 'Celestial Linux'
 author = 'Celestial Linux contributors'
-version = '5.2'
-release = '5.2'
+version = '5.2.1'
+release = '5.2.1'
 html_show_copyright = True
 
 # -- General configuration ---------------------------------------------------
