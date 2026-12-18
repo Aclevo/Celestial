@@ -1,0 +1,24 @@
+[Unit]
+Description=Celestial ISO Update
+# The boot entry "Update Celestial from this ISO" puts celestial.update=1 on
+# the kernel command line. Only that entry starts this service; the sddm
+# drop-in switches the display manager off for the same flag.
+ConditionKernelCommandLine=celestial.update=1
+After=plymouth-quit-wait.service systemd-user-sessions.service local-fs.target
+Conflicts=getty@tty1.service
+Before=celestial-default-session.service
+
+[Service]
+Type=simple
+# Root: the update needs to mount the installed disk and write to it.
+Environment=HOME=/root
+Environment=TERM=linux
+Environment=XCURSOR_THEME=Adwaita
+Environment=XCURSOR_SIZE=24
+ExecStart=/usr/bin/xinit /usr/local/bin/celestial-recovery --update -- :0 vt1 -nolisten tcp -s 0 -dpms
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

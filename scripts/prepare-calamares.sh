@@ -312,6 +312,79 @@ PY
 	grep -q 'menuentry "Celestial Recovery"' "$bin/boot/grub/grub.cfg" ||
 		die "boot/grub/grub.cfg has no Celestial Recovery entry"
 
+	# The ISO update entry. It uses the same live image with celestial.update=1
+	# on the kernel line: that flag starts celestial-update.service, which runs
+	# the recovery screen directly on the Update from ISO step. It is added in a
+	# pass of its own, so an image built before this change still gains it.
+	python3 - "$bin" <<'PY'
+import os
+import re
+import sys
+
+b = sys.argv[1]
+
+
+def read(path):
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def write(path, text):
+    tmp = path + '.new'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+live = os.path.join(b, 'isolinux/live.cfg')
+s = read(live)
+if 'label update' not in s:
+    m = re.search(r'^label live[^\n]*\n(?:[ \t]+[^\n]*\n)+', s, flags=re.M)
+    if not m:
+        sys.exit('isolinux/live.cfg: no live entry to copy the append line from')
+    app = re.search(r'^[ \t]*append[ \t]+(.*)$', m.group(0), flags=re.M)
+    if not app:
+        sys.exit('isolinux/live.cfg: the live entry has no append line')
+    entry = (
+        '\nlabel update\n'
+        '\tmenu label ^Update Celestial from this ISO\n'
+        '\tlinux /live/vmlinuz\n'
+        '\tinitrd /live/initrd.img\n'
+        '\tappend %s celestial.update=1\n' % app.group(1)
+    )
+    marker = '\nmenu begin advanced\n'
+    if marker not in s:
+        sys.exit('isolinux/live.cfg: no Advanced menu to insert before')
+    s = s.replace(marker, entry + marker, 1)
+    write(live, s)
+
+grub = os.path.join(b, 'boot/grub/grub.cfg')
+s = read(grub)
+if 'Update Celestial from this ISO' not in s:
+    m = re.search(r'^menuentry "Live system[^\n]*\n(?:[ \t]+[^\n]*\n)+\}\n', s, flags=re.M)
+    if not m:
+        sys.exit('boot/grub/grub.cfg: no live menuentry to copy')
+    entry = re.sub(
+        r'^menuentry "[^\n]*',
+        'menuentry "Update Celestial from this ISO" --hotkey=u {',
+        m.group(0), count=1, flags=re.M)
+    entry, n = re.subn(r'^(?P<line>\tlinux[^\n]*)',
+                       r'\g<line> celestial.update=1',
+                       entry, count=1, flags=re.M)
+    if n != 1:
+        sys.exit('boot/grub/grub.cfg: the live menuentry has no linux line')
+    marker = '# You can add more entries like this\n'
+    if marker not in s:
+        sys.exit('boot/grub/grub.cfg: no insertion point for the update entry')
+    s = s.replace(marker, entry + '\n' + marker, 1)
+    write(grub, s)
+print('I: boot entry: Update Celestial from this ISO added to isolinux and GRUB')
+PY
+	grep -q 'celestial.update=1' "$bin/isolinux/live.cfg" ||
+		die "isolinux/live.cfg has no Update Celestial entry"
+	grep -q 'menuentry "Update Celestial from this ISO"' "$bin/boot/grub/grub.cfg" ||
+		die "boot/grub/grub.cfg has no Update Celestial entry"
+
 	# The crash screen. Every normal live entry gets the crashkernel= memory
 	# reservation and the panic settings on its kernel line: the kexec crash
 	# kernel is only loaded when the running kernel reserved that memory at

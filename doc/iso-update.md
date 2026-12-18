@@ -35,15 +35,20 @@ modes:
 
 ### Finding the ISO
 
+The source does not have to be a plain `.iso` file. A CD/DVD drive (for
+example `/dev/sr0` under QEMU/KVM), a USB stick with the ISO written to it, a
+mounted ISO directory, and an `.iso` file all work.
+
 The tool looks for a source that carries `live/50-celestial.squashfs`, in this
 order:
 
-1. `--source DIR` or `--source FILE.iso` (a `.iso` file is loop-mounted
-   read-only).
+1. `--source DIR`, `--source FILE.iso`, or `--source /dev/sr0` (a `.iso` file
+   or a CD/DVD block device is mounted read-only for the run).
 2. `/run/live/medium`, when booted from a Celestial ISO.
 3. Mounted `iso9660`/`udf` file systems, and directories under `/media`,
    `/run/media` and `/mnt` (including `.iso` files).
-4. Attached `iso9660`/`udf` block devices (for example a CD-ROM or a USB ISO).
+4. A CD/DVD drive (`/dev/sr0` is tried directly), and attached
+   `iso9660`/`udf` block devices such as a CD-ROM or a USB ISO.
 
 It reads the ISO version from `usr/lib/os-release` inside `50-celestial`. It
 refuses an ISO that is not newer than the installed version, and refuses one
@@ -137,14 +142,27 @@ package, subvolume or `fstab` change. See `doc/last-good-snapshot/README.md`,
 ### From the newer ISO or Recovery screen
 
 1. Boot the newer Celestial ISO, or boot the installed system's **Celestial
-   Recovery** entry with the newer ISO attached (CD-ROM, USB or `.iso` file).
-2. Open **Troubleshoot** and press **Update from ISO** (key **U**).
+   Recovery** entry, with the newer ISO attached as a CD/DVD drive (for
+   example `/dev/sr0`), a USB stick, an `.iso` file, or a mounted ISO.
+2. From the ISO boot menu choose **Update Celestial from this ISO**, or from
+   the live desktop open **Update Celestial from ISO**. Both open the update
+   screen on the installed disk. From Celestial Recovery, open
+   **Troubleshoot** and press **Update from ISO or CD** (key **U**).
 3. The screen shows the target disk, old and new version, the source, the
    number of adds/replaces/deletes, and the skipped package/kernel changes.
 4. Press **Yes, update to NEW**. The screen shows the plan and command output,
    takes the snapshot, applies the files, and offers **Reboot now**.
 5. If it fails, the screen offers to restore the snapshot taken before the
    update. You can also use **Troubleshoot -> Restore to a snapshot** later.
+
+### From the Calamares installer boot entry
+
+Calamares installs a fresh system and erases the chosen disk. The first
+Calamares page has an **Update existing system** note that says this in plain
+words and points to the update path above. If you started Calamares by mistake,
+close it and choose **Update Celestial from this ISO** in the boot menu (or
+open Celestial Recovery -> Troubleshoot -> Update from ISO or CD). The same
+update screen is also on the live desktop as **Update Celestial from ISO**.
 
 ### From a terminal in the live or Recovery session
 
@@ -155,8 +173,11 @@ package, subvolume or `fstab` change. See `doc/last-good-snapshot/README.md`,
 Useful options:
 
     --target /dev/sdX    choose the installed Btrfs device when more than one exists
-    --source PATH        ISO mount directory or .iso file
+    --source PATH        .iso file, CD/DVD drive (for example /dev/sr0), or ISO mount directory
     --force              allow the same or older ISO version (same-codename rule still applies)
+
+When no source is passed, the tool also probes `/dev/sr0` and other
+`iso9660`/`udf` block devices, so a CD/DVD drive works without `--source`.
 
 The menu entries and steps are in the recovery screen under **Troubleshoot**.
 The helper is installed on the live ISO and in `@recovery` at
@@ -164,8 +185,14 @@ The helper is installed on the live ISO and in `@recovery` at
 
 ### From the installed system with an ISO attached
 
+The newer ISO can be a `.iso` file, a mounted ISO directory, or a CD/DVD drive
+such as `/dev/sr0`. Run without `--source` to let the tool find it, or name it:
+
     sudo celestial-iso-update plan --source /path/to/celestial-5.2.2.iso
     sudo celestial-iso-update apply --source /path/to/celestial-5.2.2.iso --yes
+
+    sudo celestial-iso-update plan --source /dev/sr0
+    sudo celestial-iso-update apply --source /dev/sr0 --yes
 
 This updates `@` directly. Reboot after it finishes. The same snapshot and
 rollback rules apply.
@@ -206,6 +233,7 @@ The scripted test covers:
 - apply of files, modes, symlinks, deletions, state recording, and keeping
   `/home`, boot, installer and dpkg-owned paths untouched;
 - failed write restoring changed files and printing the snapshot rollback;
+- `--help` and the helper docstring name a CD/DVD drive and `/dev/sr0`;
 - source discovery, layer extraction and package delta reporting;
 - real ISO data when `iso/celestial-5.2.1-rootless-amd64.iso` and
   `iso/celestial-5.2.2-rootless-amd64.iso` are present: plan and apply from

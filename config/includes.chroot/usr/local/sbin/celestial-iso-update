@@ -17,8 +17,10 @@ It runs in two places:
     snapshot with snapper.
 
 The source ISO is found automatically: the booted medium, a mounted ISO, an
-attached ISO block device, or a .iso file under /media, /run/media or /mnt.
-Pass --source PATH to choose one.
+ISO file under /media, /run/media or /mnt, or an attached ISO block device
+such as a CD/DVD drive (/dev/sr0, the usual device in QEMU/KVM). Pass
+--source PATH to choose a .iso file, a mounted ISO directory, or a CD/DVD
+drive such as /dev/sr0.
 """
 import argparse
 import contextlib
@@ -519,6 +521,12 @@ def find_source(explicit, installed_info, force=False):
                         if real not in seen:
                             seen.add(real)
                             candidates.append(("ISO file", full))
+        # The first CD/DVD drive is tried explicitly: a virtual CD-ROM in
+        # QEMU/KVM is often /dev/sr0 and can be missed when lsblk reports no
+        # filesystem type before the medium is read.
+        if os.path.exists("/dev/sr0") and "/dev/sr0" not in seen:
+            seen.add("/dev/sr0")
+            candidates.append(("CD/DVD drive", "/dev/sr0"))
         blocks = run(["lsblk", "-lnpo", "NAME,FSTYPE"], check=False)
         for line in blocks.stdout.splitlines():
             parts = line.split()
@@ -527,7 +535,7 @@ def find_source(explicit, installed_info, force=False):
             dev = parts[0]
             if dev not in seen:
                 seen.add(dev)
-                candidates.append(("attached ISO", dev))
+                candidates.append(("CD/DVD drive or attached ISO", dev))
 
     tried = []
     for label, path in candidates:
@@ -560,7 +568,11 @@ def find_source(explicit, installed_info, force=False):
             "display": f"{path} ({label})",
         }
 
-    detail = "; ".join(tried[:6]) if tried else "no mounted or attached ISO found"
+    detail = "; ".join(tried[:6]) if tried else (
+        "no mounted or attached ISO found (insert the newer ISO in a CD/DVD "
+        "drive such as /dev/sr0, attach a USB ISO, mount the ISO, or pass "
+        "--source FILE.iso)"
+    )
     die(f"no newer Celestial ISO with {LAYER} found: {detail}")
 
 
@@ -1001,7 +1013,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("probe", "plan", "apply"))
     parser.add_argument("--target", help="installed btrfs device, for a live/recovery boot")
-    parser.add_argument("--source", help="ISO mount directory or .iso file")
+    parser.add_argument(
+        "--source",
+        help="ISO file, CD/DVD drive (for example /dev/sr0), or ISO mount directory"
+    )
     parser.add_argument("--force", action="store_true",
                         help="allow the same or older ISO version")
     parser.add_argument("--yes", action="store_true",

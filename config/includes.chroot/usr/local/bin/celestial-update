@@ -1,0 +1,26 @@
+#!/bin/sh
+# Start the Celestial ISO update screen on the live desktop.
+#
+# The boot entry "Update Celestial from this ISO" starts the same screen with
+# celestial.update=1 and celestial-update.service. This launcher is for a user
+# who booted the normal live session with the newer ISO attached.
+#
+# Like celestial-install, it runs as root through sudo because the live account
+# has passwordless sudo and the update helpers need root. The X authority file
+# is found the same way: sddm keeps it in a directory the live account may not
+# list, but root can read it.
+auth=${XAUTHORITY:-}
+if [ -z "$auth" ] || [ ! -r "$auth" ]; then
+	for _f in "/run/user/$(id -u)"/xauth_* /tmp/xauth_* /run/sddm/xauth_* \
+		"$HOME/.Xauthority"
+	do
+		if [ -r "$_f" ]; then
+			auth=$_f
+			break
+		fi
+	done
+fi
+[ -n "$auth" ] || auth="$HOME/.Xauthority"
+
+exec sudo -n env DISPLAY="${DISPLAY:-:0}" XAUTHORITY="$auth" \
+	/usr/local/bin/celestial-recovery --update

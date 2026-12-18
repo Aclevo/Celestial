@@ -35,6 +35,15 @@ label recovery
 	initrd @INITRD@
 	append @APPEND_LIVE@ celestial.recovery=1
 
+# Update an existing Celestial install from this ISO. The flag starts the
+# recovery screen directly on the Update from ISO step; no disk is written
+# before the user confirms the plan.
+label update
+	menu label ^Update Celestial from this ISO
+	linux @LINUX@
+	initrd @INITRD@
+	append @APPEND_LIVE@ celestial.update=1
+
 menu begin advanced
 	menu title Advanced options
 	include stdmenu.cfg

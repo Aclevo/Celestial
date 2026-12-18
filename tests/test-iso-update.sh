@@ -34,6 +34,14 @@ def check(cond, msg):
         raise SystemExit("FAIL: " + msg)
     print("ok:", msg)
 
+# Help and documentation make clear that a CD/DVD drive or mounted ISO works.
+help_out = subprocess.run([sys.executable, mod_path, "--help"],
+                          capture_output=True, text=True, check=True).stdout
+check("CD/DVD" in help_out and "/dev/sr0" in help_out,
+      "--help mentions a CD/DVD drive and /dev/sr0")
+check("CD/DVD" in (mod.__doc__ or "") and "/dev/sr0" in (mod.__doc__ or ""),
+      "the helper docstring mentions a CD/DVD drive and /dev/sr0")
+
 def write(path, data, mode=0o644):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as fh:
