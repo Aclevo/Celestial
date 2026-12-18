@@ -261,7 +261,9 @@ class Recovery:
         put(f, text_label('Troubleshoot', 'page-title'), 80, 36)
         put(f, text_label('Choose a task. Tasks that change a disk show the '
                           'target and ask for a yes before they change '
-                          'anything.', 'status', 1120), 80, 86)
+                          'anything. On the installed desktop, Celestial Hub '
+                          'in the application menu brings updates, snapshots '
+                          'and recovery together.', 'status', 1120), 80, 86)
         tiles = [
             ('restore', 'Restore to a snapshot',
              'Go back to a state that snapper recorded.'),

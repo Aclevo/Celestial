@@ -1,0 +1,1417 @@
+#!/usr/bin/python3
+"""Celestial Hub: updates, snapshots and recovery in one place.
+
+One GTK3 window with three tabs:
+
+  Updates    pending package updates, snapshot-first note, install with log
+  Snapshots  snapshot list, last-good marker, create and roll back
+  Recovery   Celestial Recovery entry, health report, Refresh and ISO update
+
+Read-only views run as the desktop user. Every action that changes the
+system goes through /usr/local/sbin/celestial-hub-helper with pkexec (the
+standard password prompt), and destructive actions ask for confirmation
+first. The helpers behind it are the existing Celestial tools:
+celestial-pre-update-snapshot (apt hook), celestial-snapshot-rollback,
+celestial-recovery-target, celestial-refresh, celestial-iso-update,
+celestial-last-good-snapshot and celestial-health-report.
+
+usage: celestial-hub [--page updates|snapshots|recovery]
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+
+import gi
+
+gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+
+APP_ID = 'celestial-hub'
+APP_NAME = 'Celestial Hub'
+HELPER = '/usr/local/sbin/celestial-hub-helper'
+HEALTH_HELPER = os.environ.get(
+    'CELESTIAL_HEALTH_HELPER',
+    shutil.which('celestial-health-report') or
+    '/usr/local/bin/celestial-health-report')
+LAST_GOOD_HELPER = os.environ.get(
+    'CELESTIAL_LAST_GOOD_SNAPSHOT_HELPER',
+    '/usr/local/sbin/celestial-last-good-snapshot')
+SNAPSHOT_DIR = os.environ.get('CELESTIAL_SNAPSHOTS_DIR', '/.snapshots')
+STATE_FILE = os.environ.get('CELESTIAL_BOOTGUARD_STATE',
+                            '/var/log/celestial-bootguard/state')
+ICON_PATH = '/usr/share/icons/hicolor/scalable/apps/celestial-hub.svg'
+
+CSS = b"""
+window, dialog { background-color: #14181d; color: #cfd8e3; }
+label { color: #cfd8e3; }
+label.h1 { color: #ffffff; font-size: 24px; font-weight: bold; }
+label.page-title { color: #ffffff; font-size: 20px; font-weight: bold; }
+label.sub { color: #93a0ae; font-size: 13px; }
+label.body { color: #cfd8e3; font-size: 14px; }
+label.warn { color: #f0c674; font-size: 13px; }
+label.status { color: #93a0ae; font-size: 12px; }
+label.good { color: #7ecf8f; font-weight: bold; }
+label.problem { color: #f0a674; font-weight: bold; }
+label.notavailable { color: #93a0ae; font-weight: bold; }
+label.section { color: #ffffff; font-size: 15px; font-weight: bold; }
+label.detail { color: #a9b5c2; font-size: 12px; font-family: monospace; }
+box.topbar { background-color: #4040d9; min-height: 6px; }
+box.header { background-color: #1a2027; border-bottom: 1px solid #33404e;
+         padding: 12px 18px; }
+notebook { background-color: #14181d; }
+notebook tab { background-color: #1a2027; color: #93a0ae;
+               border: 1px solid #33404e; border-bottom: none;
+               border-radius: 4px 4px 0 0; padding: 8px 18px; }
+notebook tab:checked { background-color: #232a33; color: #ffffff;
+                       border-top: 2px solid #4040d9; font-weight: bold; }
+notebook tab:focus { border-color: #f2d44c; }
+button { background-image: none; background-color: #232a33; color: #e6edf5;
+         border: 1px solid #33404e; border-radius: 4px; padding: 7px 14px;
+         font-size: 13px; }
+button:hover { background-color: #2d3743; }
+button:active { background-color: #3a4655; }
+button:focus { border-color: #f2d44c; }
+button:disabled { color: #6b7683; }
+button.primary { background-color: #4040d9; border-color: #5c5cee;
+                 color: #ffffff; font-weight: bold; }
+button.primary:hover { background-color: #4c4ce6; }
+button.primary:disabled { background-color: #2a2f55; color: #8f97b5; }
+textview, textview text { background-color: #0f1317; color: #d7e0ea;
+                          font-family: monospace; font-size: 12px; }
+scrolledwindow { border: 1px solid #33404e; border-radius: 4px; }
+treeview.view { background-color: #1a2027; color: #dbe4ee; }
+treeview.view:selected { background-color: #283082; color: #ffffff; }
+treeview.view header button { background-color: #232a33; color: #cfd8e3;
+                              border-radius: 0; border: none;
+                              border-bottom: 1px solid #33404e;
+                              padding: 6px 8px; font-weight: bold; }
+frame > border { border: 1px solid #33404e; border-radius: 4px; }
+"""
+
+
+# ---- pure helpers (tested without a display) ------------------------------
+def _xml_field(text, tag):
+    match = re.search(r'<%s>(.*?)</%s>' % (tag, tag), text or '', re.S)
+    if not match:
+        return ''
+    value = match.group(1)
+    return (value.replace('&amp;', '&').replace('&lt;', '<')
+            .replace('&gt;', '>').strip())
+
+
+def parse_health(text):
+    """Turn celestial-health-report text into summary + sections."""
+    summary = ''
+    sections = []
+    current = None
+    for raw in (text or '').splitlines():
+        line = raw.rstrip()
+        if line.startswith('Summary: '):
+            summary = line[len('Summary: '):].strip()
+            continue
+        if line and not line[0].isspace() and ' [' in line and \
+                line.endswith(']'):
+            label, rest = line.rsplit(' [', 1)
+            current = {'label': label.strip(),
+                       'status': rest[:-1].strip(),
+                       'details': []}
+            sections.append(current)
+            continue
+        if current is not None and (raw.startswith('  ') or
+                                    raw.startswith('\t')):
+            stripped = raw.strip()
+            if stripped:
+                current['details'].append(stripped)
+            continue
+        if current is not None and line:
+            current['details'].append(line)
+    if not summary and not sections:
+        summary = (text or '').strip() or 'No report output.'
+    return {'summary': summary, 'sections': sections}
+
+
+def parse_upgradable(text):
+    """Parse 'apt list --upgradable' into a list of package dicts."""
+    packages = []
+    for line in (text or '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith(('Listing', 'WARNING', 'NOTE', 'N:')):
+            continue
+        if '/' not in line:
+            continue
+        name, rest = line.split('/', 1)
+        if not name or ' ' in name:
+            continue
+        parts = rest.split()
+        new = parts[1] if len(parts) > 1 else ''
+        old_match = re.search(r'upgradable from:\s*([^\]\s]+)', line)
+        old = old_match.group(1) if old_match else ''
+        packages.append({'name': name, 'new': new, 'old': old})
+    return packages
+
+
+def read_bad_snapshots(state_file):
+    bad = set()
+    try:
+        with open(state_file, encoding='utf-8', errors='replace') as handle:
+            for line in handle:
+                line = line.strip()
+                if line.startswith('bad_snapshots='):
+                    for item in line.split('=', 1)[1].split():
+                        if item.isdigit():
+                            bad.add(int(item))
+    except OSError:
+        pass
+    return bad
+
+
+def default_ro_check(snapshot_path):
+    try:
+        done = subprocess.run(
+            ['btrfs', 'property', 'get', '-t', 's', snapshot_path, 'ro'],
+            capture_output=True, text=True, timeout=10)
+    except Exception:
+        return False
+    return done.returncode == 0 and done.stdout.strip() == 'ro=true'
+
+
+def read_snapshots(snapshot_dir=None, state_file=None, last_good=None,
+                   ro_check=None):
+    """Read snapshots from SNAPSHOT_DIR. Newest first.
+
+    A snapshot is usable when it has info.xml, a read-only snapshot
+    subvolume with /etc and a kernel (/boot/vmlinuz-*), and is not marked bad
+    in the boot guard state. This matches celestial-last-good-snapshot.
+    """
+    snapshot_dir = snapshot_dir or SNAPSHOT_DIR
+    state_file = state_file or STATE_FILE
+    ro_check = ro_check or default_ro_check
+    bad = read_bad_snapshots(state_file)
+    snaps = []
+    try:
+        names = sorted((n for n in os.listdir(snapshot_dir) if n.isdigit()),
+                       key=int, reverse=True)
+    except OSError:
+        names = []
+    for name in names:
+        d = os.path.join(snapshot_dir, name)
+        info = os.path.join(d, 'info.xml')
+        if not os.path.isfile(info):
+            continue
+        try:
+            with open(info, encoding='utf-8', errors='replace') as handle:
+                xml = handle.read()
+        except OSError:
+            continue
+        num = int(name)
+        snap = os.path.join(d, 'snapshot')
+        date = _xml_field(xml, 'date') or 'unknown'
+        desc = _xml_field(xml, 'description') or ('snapshot %d' % num)
+        stype = _xml_field(xml, 'type') or 'single'
+        reason = ''
+        if num in bad:
+            reason = 'marked bad by boot guard'
+        elif not os.path.isdir(snap):
+            reason = 'no snapshot subvolume'
+        elif not os.path.isdir(os.path.join(snap, 'etc')):
+            reason = 'no /etc'
+        elif not _has_kernel(snap):
+            reason = 'no kernel'
+        elif not ro_check(snap):
+            reason = 'not read-only'
+        snaps.append({
+            'num': num,
+            'date': date,
+            'desc': desc,
+            'type': stype,
+            'usable': not reason,
+            'reason': reason,
+            'last_good': last_good == num,
+        })
+    return snaps
+
+
+def _has_kernel(snap):
+    boot = os.path.join(snap, 'boot')
+    try:
+        names = set(os.listdir(boot))
+    except OSError:
+        return False
+    for name in names:
+        if name.startswith('vmlinuz-'):
+            version = name[len('vmlinuz-'):]
+            if 'initrd.img-' + version in names:
+                return True
+    return False
+
+
+def get_last_good(snapshot_dir=None, state_file=None):
+    """Return the snapshot number celestial-last-good-snapshot picks, or None."""
+    snapshot_dir = snapshot_dir or SNAPSHOT_DIR
+    state_file = state_file or STATE_FILE
+    try:
+        done = subprocess.run(
+            [LAST_GOOD_HELPER, '--snapshots', snapshot_dir,
+             '--state', state_file],
+            capture_output=True, text=True, timeout=30)
+    except Exception:
+        return None
+    if done.returncode != 0:
+        return None
+    for line in done.stdout.splitlines():
+        if line.startswith('SNAPSHOT='):
+            value = line.split('=', 1)[1].strip()
+            if value.isdigit():
+                return int(value)
+    return None
+
+
+def _findmnt_value(field, target='/'):
+    try:
+        done = subprocess.run(['findmnt', '-no', field, target],
+                              capture_output=True, text=True, timeout=10)
+    except Exception:
+        return ''
+    return done.stdout.strip() if done.returncode == 0 else ''
+
+
+def update_confirm_text(packages):
+    names = [p['name'] for p in packages]
+    shown = ', '.join(names[:10])
+    if len(names) > 10:
+        shown += ', ... and %d more' % (len(names) - 10)
+    return (
+        'Install %d pending package update(s)?\n\n'
+        'Packages:\n  %s\n\n'
+        'What changes:\n'
+        '  - The listed packages are upgraded with apt (full-upgrade).\n'
+        '  - A read-only Btrfs snapshot is taken first, automatically, '
+        'before packages change\n'
+        '    (apt hook celestial-pre-update-snapshot).\n'
+        '  - /home files and existing snapshots are not changed.\n\n'
+        'Undo:\n'
+        '  - After the update, open Snapshots or Celestial Recovery -> '
+        'Restore to a snapshot\n'
+        '    and choose the new pre-update snapshot.\n'
+        '  - Or from a snapshot boot: sudo celestial-snapshot-rollback N\n\n'
+        'Administrator rights are requested next.'
+        % (len(packages), shown or '(none)'))
+
+
+def rollback_confirm_text(snap, device):
+    return (
+        'Roll back the installed system to snapshot #%(num)s?\n\n'
+        '  Snapshot: #%(num)s - %(desc)s (%(date)s)\n'
+        '  Target:   %(device)s\n\n'
+        'What changes:\n'
+        '  - The system root @ is replaced by a writable copy of snapshot '
+        '#%(num)s.\n'
+        '  - The current root is kept as @.rolledback-<time>.\n'
+        '  - A read-only safety copy of the current root is made first as\n'
+        '    @.before-rollback-<time>.\n\n'
+        'Not changed:\n'
+        '  - /home files (@home), logs (@log), snapshots (@snapshots) and the\n'
+        '    EFI partition.\n\n'
+        'After the rollback:\n'
+        '  - Reboot to use the restored system. This session keeps running on\n'
+        '    the old root until you reboot.\n\n'
+        'Undo:\n'
+        '  - The old root stays at @.rolledback-<time>; from Celestial '
+        'Recovery ->\n'
+        '    Terminal you can rename it back, or restore a newer snapshot.\n'
+        '  - Celestial Recovery -> Troubleshoot -> Restore to a snapshot can\n'
+        '    restore any other snapshot.\n\n'
+        'Administrator rights are requested next.'
+        % {'num': snap['num'], 'desc': snap['desc'], 'date': snap['date'],
+           'device': device or 'installed system /'})
+
+
+def recovery_confirm_text():
+    return (
+        'Restart to Celestial Recovery on the next boot?\n\n'
+        'What changes:\n'
+        '  - Sets the one-shot GRUB variable next_entry=celestial-recovery.\n'
+        '  - The next boot opens Celestial Recovery instead of the normal\n'
+        '    desktop.\n'
+        '  - No disk files are changed.\n\n'
+        'Undo:\n'
+        '  - Before rebooting, run:\n'
+        '    sudo grub-editenv /boot/grub/grubenv unset next_entry\n'
+        '  - Or on the next boot choose Continue to start Celestial '
+        'normally.\n\n'
+        'Administrator rights are requested next.')
+
+
+def iso_confirm_text(iso_path, plan_text):
+    return (
+        'Update Celestial from this ISO?\n\n'
+        'Source: %s\n\n'
+        '%s\n\n'
+        'What changes:\n'
+        '  - The Celestial-owned files listed above as add/replace/delete are\n'
+        '    written to the system root (/).\n'
+        '  - A Btrfs snapshot is taken first, automatically, before the '
+        'first write.\n\n'
+        'Not changed:\n'
+        '  - /home, /boot, the kernel, firmware, the boot loader and the\n'
+        '    dpkg/apt package state.\n\n'
+        'Undo:\n'
+        '  - Restore the snapshot taken before the update from Snapshots or\n'
+        '    Celestial Recovery -> Restore to a snapshot.\n'
+        '  - Or from a snapshot boot: sudo celestial-snapshot-rollback N\n\n'
+        'Administrator rights are requested next.'
+        % (iso_path, (plan_text or '').strip()))
+
+
+# ---- GUI -------------------------------------------------------------------
+class Hub:
+    def __init__(self, page='updates'):
+        self.busy = False
+        self.pending = []
+        self.snapshots = []
+        self.health_report = ''
+        self._build_window()
+        self._build_updates()
+        self._build_snapshots()
+        self._build_recovery()
+        self.win.show_all()
+        self._select_page(page)
+        self.win.connect('key-press-event', self._on_key)
+        self.reload_all()
+
+    # -- window chrome ------------------------------------------------------
+    def _build_window(self):
+        self.win = Gtk.Window(title=APP_NAME)
+        self.win.set_default_size(1120, 800)
+        self.win.set_icon_name(APP_ID)
+        icon = ICON_PATH
+        if not os.path.isfile(icon):
+            here = os.path.dirname(os.path.abspath(__file__))
+            icon = os.path.normpath(os.path.join(
+                here, '../../share/icons/hicolor/scalable/apps/'
+                'celestial-hub.svg'))
+        if os.path.isfile(icon):
+            try:
+                self.win.set_icon_from_file(icon)
+            except Exception:
+                pass
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        topbar = Gtk.Box()
+        topbar.get_style_context().add_class('topbar')
+        outer.pack_start(topbar, False, False, 0)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        header.get_style_context().add_class('header')
+        logo = Gtk.Image()
+        if os.path.isfile(icon):
+            try:
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(icon, 48, 48)
+                logo.set_from_pixbuf(pixbuf)
+            except Exception:
+                logo.set_from_icon_name('system-software-update',
+                                        Gtk.IconSize.DIALOG)
+        header.pack_start(logo, False, False, 0)
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        title = Gtk.Label(label=APP_NAME)
+        title.get_style_context().add_class('h1')
+        title.set_xalign(0)
+        sub = Gtk.Label(label='Updates, snapshots and recovery in one place')
+        sub.get_style_context().add_class('sub')
+        sub.set_xalign(0)
+        titles.pack_start(title, False, False, 0)
+        titles.pack_start(sub, False, False, 0)
+        header.pack_start(titles, True, True, 0)
+        outer.pack_start(header, False, False, 0)
+
+        self.notebook = Gtk.Notebook()
+        self.notebook.set_tab_pos(Gtk.PositionType.TOP)
+        outer.pack_start(self.notebook, True, True, 0)
+        self.win.add(outer)
+
+        accel = Gtk.AccelGroup()
+        self.win.add_accel_group(accel)
+        for index, key in ((0, '1'), (1, '2'), (2, '3')):
+            keyval = Gdk.keyval_from_name(key)
+            accel.connect(keyval, Gdk.ModifierType.CONTROL_MASK, 0,
+                          self._make_page_cb(index))
+
+    def _make_page_cb(self, index):
+        def callback(_group, _acceleratable, _keyval, _modifier):
+            self.notebook.set_current_page(index)
+            return True
+        return callback
+
+    def _on_key(self, _widget, event):
+        if event.keyval == Gdk.KEY_F5:
+            self.reload_current()
+            return True
+        return False
+
+    def _select_page(self, page):
+        names = {'updates': 0, 'snapshots': 1, 'recovery': 2}
+        self.notebook.set_current_page(names.get(page, 0))
+
+    def add_tab(self, box, title):
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(box)
+        tab = Gtk.Label(label=title)
+        tab.set_use_underline(True)
+        self.notebook.append_page(scroll, tab)
+
+    def _page_box(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        box.set_margin_top(14)
+        box.set_margin_bottom(18)
+        return box
+
+    def _label(self, text, cls='body', width=None):
+        label = Gtk.Label(label=text)
+        label.set_xalign(0)
+        label.get_style_context().add_class(cls)
+        label.set_line_wrap(True)
+        if width:
+            label.set_max_width_chars(width)
+        return label
+
+    def _button(self, text, cls=None):
+        button = Gtk.Button.new_with_label(text)
+        if cls:
+            button.get_style_context().add_class(cls)
+        return button
+
+    def _textview(self, height):
+        view = Gtk.TextView()
+        view.set_editable(False)
+        view.set_cursor_visible(False)
+        view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        view.set_left_margin(8)
+        view.set_right_margin(8)
+        view.set_top_margin(6)
+        view.set_bottom_margin(6)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_size_request(-1, height)
+        sw.add(view)
+        return sw, view
+
+    @staticmethod
+    def _view_text(view):
+        buf = view.get_buffer()
+        return buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+
+    @staticmethod
+    def _view_set(view, text):
+        view.get_buffer().set_text(text or '')
+
+    @staticmethod
+    def _view_append(view, text):
+        buf = view.get_buffer()
+        buf.insert(buf.get_end_iter(), text)
+
+    @staticmethod
+    def _clear_box(box):
+        for child in box.get_children():
+            box.remove(child)
+
+    # -- dialogs ------------------------------------------------------------
+    def show_message(self, title, body, on_close=None, extra_button=None,
+                     extra_cb=None):
+        dialog = Gtk.Dialog(title=title, transient_for=self.win, modal=True)
+        dialog.set_default_size(680, -1)
+        area = dialog.get_content_area()
+        area.set_margin_start(20)
+        area.set_margin_end(20)
+        area.set_margin_top(16)
+        area.set_margin_bottom(12)
+        area.set_spacing(12)
+        label = self._label(body, 'body', 74)
+        label.set_selectable(True)
+        area.pack_start(label, False, False, 0)
+        if extra_button:
+            button = self._button(extra_button)
+            button.connect('clicked', lambda *_: (dialog.destroy(),
+                                                  extra_cb() if extra_cb
+                                                  else None))
+            area.pack_start(button, False, False, 0)
+        dialog.add_button('Close', Gtk.ResponseType.CLOSE)
+        dialog.set_default_response(Gtk.ResponseType.CLOSE)
+        dialog.connect('response', lambda *_: (dialog.destroy(),
+                                                on_close() if on_close
+                                                else None))
+        dialog.show_all()
+
+    def show_confirm(self, title, body, confirm_label, on_yes):
+        dialog = Gtk.Dialog(title=title, transient_for=self.win, modal=True)
+        dialog.set_default_size(760, -1)
+        area = dialog.get_content_area()
+        area.set_margin_start(20)
+        area.set_margin_end(20)
+        area.set_margin_top(16)
+        area.set_margin_bottom(12)
+        area.set_spacing(14)
+        sw, view = self._textview(360)
+        self._view_set(view, body)
+        area.pack_start(sw, True, True, 0)
+        dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
+        yes = dialog.add_button(confirm_label, Gtk.ResponseType.ACCEPT)
+        yes.get_style_context().add_class('primary')
+        # Enter must not confirm a destructive action by accident.
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        dialog.connect('response', self._on_confirm_response,
+                       dialog, on_yes)
+        dialog.show_all()
+
+    def _on_confirm_response(self, dialog, response, on_yes):
+        dialog.destroy()
+        if response == Gtk.ResponseType.ACCEPT:
+            on_yes()
+
+    def _run_task_dialog(self, title, intro, argv, on_done):
+        dialog = Gtk.Dialog(title=title, transient_for=self.win, modal=True)
+        dialog.set_default_size(820, 560)
+        area = dialog.get_content_area()
+        area.set_margin_start(18)
+        area.set_margin_end(18)
+        area.set_margin_top(14)
+        area.set_margin_bottom(12)
+        area.set_spacing(10)
+        if intro:
+            area.pack_start(self._label(intro, 'body', 88), False, False, 0)
+        sw, view = self._textview(340)
+        area.pack_start(sw, True, True, 0)
+        status = self._label('Running...', 'warn')
+        area.pack_start(status, False, False, 0)
+        close =         dialog.add_button('Close', Gtk.ResponseType.CLOSE)
+        close.set_sensitive(False)
+        dialog.connect('response', lambda *_: dialog.destroy())
+
+        def on_delete(_dialog, _event):
+            if close.get_sensitive():
+                dialog.response(Gtk.ResponseType.CLOSE)
+            return True
+
+        dialog.connect('delete-event', on_delete)
+
+        def append(line):
+            self._view_append(view, line)
+            return False
+
+        def worker():
+            lines = []
+            rc = 1
+            try:
+                proc = subprocess.Popen(
+                    argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1)
+                for line in proc.stdout:
+                    lines.append(line)
+                    GLib.idle_add(append, line)
+                rc = proc.wait()
+            except Exception as exc:
+                msg = 'cannot run %s: %s\n' % (argv[0], exc)
+                lines.append(msg)
+                GLib.idle_add(append, msg)
+            output = ''.join(lines)
+            GLib.idle_add(finished, rc, output)
+
+        def finished(rc, output):
+            close.set_sensitive(True)
+            dialog.set_default_response(Gtk.ResponseType.CLOSE)
+            summary, cls = on_done(rc, output, dialog)
+            status.set_text(summary)
+            ctx = status.get_style_context()
+            for name in ('warn', 'good', 'problem'):
+                ctx.remove_class(name)
+            ctx.add_class(cls)
+            return False
+
+        dialog.show_all()
+        threading.Thread(target=worker, daemon=True).start()
+        return dialog
+
+    def _run_capture_privileged(self, extra, callback):
+        argv = self._priv_argv(extra)
+        if argv is None:
+            self.show_message(
+                'Administrator rights needed',
+                'pkexec is missing. Run Celestial Hub from an administrator '
+                'terminal, or install polkit.')
+            return
+
+        def worker():
+            try:
+                done = subprocess.run(argv, capture_output=True, text=True,
+                                      timeout=1800)
+                out = (done.stdout or '') + (done.stderr or '')
+                rc = done.returncode
+            except Exception as exc:
+                out = 'cannot run %s: %s' % (argv[0], exc)
+                rc = 1
+            GLib.idle_add(lambda: callback(rc, out) and False)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _priv_argv(self, extra):
+        if os.geteuid() == 0:
+            return [HELPER] + extra
+        pkexec = shutil.which('pkexec') or '/usr/bin/pkexec'
+        if not os.path.exists(pkexec):
+            return None
+        return [pkexec, HELPER] + extra
+
+    # -- Updates tab --------------------------------------------------------
+    def _build_updates(self):
+        box = self._page_box()
+        box.pack_start(self._label('Updates',
+                                   'page-title'), False, False, 0)
+        box.pack_start(self._label(
+            'Install pending system updates. Celestial takes a read-only '
+            'Btrfs snapshot before packages change, automatically through the '
+            'apt hook (celestial-pre-update-snapshot).', 'body', 96),
+            False, False, 0)
+        note = self._label(
+            'Snapshot first: the pre-update snapshot is automatic before '
+            'dpkg runs. Restore it later from the Snapshots tab or from '
+            'Celestial Recovery. Pending updates come from the package lists '
+            'apt last downloaded; use Refresh package lists to fetch new '
+            'ones.', 'warn', 96)
+        box.pack_start(note, False, False, 0)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.pending_btn = self._button('Reload pending list')
+        self.pending_btn.connect('clicked', lambda *_: self.load_pending())
+        self.refresh_lists_btn = self._button('Refresh package lists...')
+        self.refresh_lists_btn.connect('clicked',
+                                       lambda *_: self.confirm_refresh_lists())
+        self.install_btn = self._button('Install updates...', 'primary')
+        self.install_btn.set_sensitive(False)
+        self.install_btn.connect('clicked',
+                                 lambda *_: self.confirm_install())
+        buttons.pack_start(self.pending_btn, False, False, 0)
+        buttons.pack_start(self.refresh_lists_btn, False, False, 0)
+        buttons.pack_end(self.install_btn, False, False, 0)
+        box.pack_start(buttons, False, False, 0)
+
+        self.pending_status = self._label('Reading pending updates...',
+                                          'status')
+        box.pack_start(self.pending_status, False, False, 0)
+        box.pack_start(self._label('Pending updates', 'section'),
+                       False, False, 0)
+        sw, self.pending_view = self._textview(130)
+        box.pack_start(sw, False, False, 0)
+
+        box.pack_start(self._label('Progress and result', 'section'),
+                       False, False, 4)
+        sw2, self.progress_view = self._textview(230)
+        box.pack_start(sw2, True, True, 0)
+        self.add_tab(box, '_Updates')
+
+    def load_pending(self):
+        self.pending_btn.set_sensitive(False)
+        self.pending_status.set_text('Reading pending updates...')
+        self.pending_status.get_style_context().remove_class('problem')
+        self.pending_status.get_style_context().add_class('status')
+
+        def worker():
+            env = dict(os.environ, LC_ALL='C')
+            try:
+                done = subprocess.run(
+                    ['apt', 'list', '--upgradable'], capture_output=True,
+                    text=True, env=env, timeout=60)
+                text = (done.stdout or '') + (done.stderr or '')
+                rc = done.returncode
+            except Exception as exc:
+                text = 'cannot run apt: %s' % exc
+                rc = 1
+            GLib.idle_add(self._pending_loaded, rc, text)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _pending_loaded(self, rc, text):
+        self.pending_btn.set_sensitive(True)
+        self.pending = parse_upgradable(text) if rc == 0 else []
+        if rc != 0:
+            self.pending_status.set_text(
+                'Could not read pending updates from apt.')
+            self._view_set(self.pending_view, text.strip())
+            self.install_btn.set_sensitive(False)
+            return False
+        if not self.pending:
+            self.pending_status.set_text(
+                'No pending updates found. If package lists are old, press '
+                'Refresh package lists.')
+            self._view_set(self.pending_view,
+                           'No packages are waiting to be updated.')
+            self.install_btn.set_sensitive(False)
+            return False
+        lines = []
+        for pkg in self.pending:
+            if pkg['old']:
+                lines.append('%-32s %s -> %s' % (pkg['name'], pkg['old'],
+                                                 pkg['new']))
+            else:
+                lines.append('%-32s -> %s' % (pkg['name'], pkg['new']))
+        self.pending_status.set_text(
+            '%d package(s) can be updated. A snapshot is taken first.'
+            % len(self.pending))
+        self._view_set(self.pending_view, '\n'.join(lines))
+        self.install_btn.set_sensitive(True)
+        return False
+
+    def confirm_refresh_lists(self):
+        self.show_confirm(
+            'Refresh package lists?',
+            'Run apt-get update to fetch the newest package lists from the '
+            'configured mirrors?\n\nWhat changes:\n'
+            '  - Only the package lists in /var/lib/apt/lists.\n'
+            '  - No packages are installed and no snapshot is taken.\n\n'
+            'Administrator rights are requested next.',
+            'Yes, refresh lists', self.do_refresh_lists)
+
+    def do_refresh_lists(self):
+        self.busy = True
+        self._view_set(self.progress_view, 'Refreshing package lists...\n')
+        self.progress_status_set('Refreshing package lists...', 'warn')
+
+        def on_result(rc, out):
+            self.busy = False
+            self._view_append(self.progress_view, out)
+            if rc == 0:
+                self.progress_status_set(
+                    'Package lists refreshed. Reloading pending updates.',
+                    'good')
+                self.load_pending()
+            else:
+                self.progress_status_set(
+                    'Refreshing package lists failed (exit %d).' % rc,
+                    'problem')
+            return False
+
+        self._run_capture_privileged(['refresh-lists', '--yes'], on_result)
+
+    def progress_status_set(self, text, cls):
+        self.pending_status.set_text(text)
+        ctx = self.pending_status.get_style_context()
+        for name in ('status', 'good', 'problem', 'warn'):
+            ctx.remove_class(name)
+        ctx.add_class(cls)
+
+    def confirm_install(self):
+        if self.busy or not self.pending:
+            return
+        self.show_confirm(
+            'Install system updates?',
+            update_confirm_text(self.pending),
+            'Yes, install %d update(s)' % len(self.pending),
+            self.do_install)
+
+    def do_install(self):
+        argv = self._priv_argv(['update', '--yes'])
+        if argv is None:
+            self.show_message('Administrator rights needed',
+                              'pkexec is missing; install polkit or run from '
+                              'an administrator terminal.')
+            return
+        self.busy = True
+        self.install_btn.set_sensitive(False)
+        self._view_set(self.progress_view, '')
+        self.progress_status_set('Installing updates...', 'warn')
+
+        def worker():
+            try:
+                proc = subprocess.Popen(
+                    argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1)
+                for line in proc.stdout:
+                    GLib.idle_add(self._view_append, self.progress_view, line)
+                rc = proc.wait()
+            except Exception as exc:
+                GLib.idle_add(self._view_append, self.progress_view,
+                              'cannot run %s: %s\n' % (argv[0], exc))
+                rc = 1
+            GLib.idle_add(self._install_done, rc)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _install_done(self, rc):
+        self.busy = False
+        text = self._view_text(self.progress_view)
+        snap = ''
+        match = re.search(r'^SNAPSHOT_TAKEN=(\d+|none)\s*$', text, re.M)
+        if match:
+            snap = match.group(1)
+        if rc == 0:
+            if snap and snap != 'none':
+                self.progress_status_set(
+                    'Update finished. Pre-update snapshot: #%s. Restore it '
+                    'from Snapshots if something is wrong.' % snap, 'good')
+            else:
+                self.progress_status_set(
+                    'Update finished. No snapshot was needed (no package '
+                    'changed).', 'good')
+            self.load_pending()
+            self.load_snapshots()
+        else:
+            self.progress_status_set(
+                'Update failed (exit %d). Nothing in the system root was '
+                'changed after the automatic rollback point; read the log '
+                'above.' % rc, 'problem')
+            self.install_btn.set_sensitive(bool(self.pending))
+        return False
+
+    # -- Snapshots tab ------------------------------------------------------
+    def _build_snapshots(self):
+        box = self._page_box()
+        box.pack_start(self._label('Snapshots', 'page-title'), False, False, 0)
+        box.pack_start(self._label(
+            'GRUB last-good boot entry: the GRUB boot menu has '
+            "'Celestial (last good snapshot)'. Pick it to boot the newest "
+            'usable snapshot read-only, even when the normal system does not '
+            'start.', 'body', 96), False, False, 0)
+        self.snap_note = self._label(
+            'A snapshot is usable when it is read-only and holds /etc and a '
+            'kernel. Snapshots marked bad by the boot guard are not used.',
+            'sub', 96)
+        box.pack_start(self.snap_note, False, False, 0)
+        self.snap_status = self._label('Reading snapshots...', 'status')
+        box.pack_start(self.snap_status, False, False, 0)
+
+        self.store = Gtk.ListStore(int, str, str, str, str)
+        self.tree = Gtk.TreeView(model=self.store)
+        self.tree.set_headers_clickable(False)
+        for index, title, width in ((0, 'No.', 56), (1, 'Date', 170),
+                                    (2, 'Description', 430),
+                                    (3, 'Usable', 240),
+                                    (4, 'Last good', 100)):
+            renderer = Gtk.CellRendererText()
+            column = Gtk.TreeViewColumn(title, renderer, text=index)
+            column.set_resizable(True)
+            column.set_min_width(width)
+            if index == 3:
+                column.set_cell_data_func(renderer, self._usable_color)
+            self.tree.append_column(column)
+        select = self.tree.get_selection()
+        select.set_mode(Gtk.SelectionMode.SINGLE)
+        select.connect('changed', lambda *_: self._update_snap_buttons())
+        self.tree.connect('row-activated', self._on_snap_activated)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        sw.set_size_request(-1, 340)
+        sw.add(self.tree)
+        box.pack_start(sw, True, True, 0)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.snap_reload_btn = self._button('Refresh list')
+        self.snap_reload_btn.connect('clicked', lambda *_: self.load_snapshots())
+        self.snap_create_btn = self._button('Create snapshot...')
+        self.snap_create_btn.connect('clicked', lambda *_: self.confirm_create())
+        self.rollback_btn = self._button('Roll back to selected snapshot...',
+                                         'primary')
+        self.rollback_btn.set_sensitive(False)
+        self.rollback_btn.connect('clicked', lambda *_: self.confirm_rollback())
+        buttons.pack_start(self.snap_reload_btn, False, False, 0)
+        buttons.pack_start(self.snap_create_btn, False, False, 0)
+        buttons.pack_end(self.rollback_btn, False, False, 0)
+        box.pack_start(buttons, False, False, 0)
+
+        self.snap_result = self._label(
+            'Snapshots are listed from %s. Creating and rolling back need '
+            'administrator rights.' % SNAPSHOT_DIR, 'status', 96)
+        box.pack_start(self.snap_result, False, False, 0)
+        self.add_tab(box, '_Snapshots')
+
+    def _usable_color(self, _column, renderer, model, tree_iter, _data):
+        text = model[tree_iter][3]
+        renderer.set_property('foreground', '#7ecf8f'
+                              if text == 'yes' else '#f0a674')
+
+    def load_snapshots(self):
+        self.snap_status.set_text('Reading snapshots...')
+
+        def worker():
+            last_good = get_last_good()
+            snaps = read_snapshots(last_good=last_good)
+            GLib.idle_add(self._snapshots_loaded, snaps, last_good)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _snapshots_loaded(self, snaps, last_good):
+        self.snapshots = snaps
+        self.store.clear()
+        selected_first = None
+        for snap in snaps:
+            usable = 'yes' if snap['usable'] else 'no (%s)' % snap['reason']
+            last = 'last good' if snap['num'] == last_good else ''
+            tree_iter = self.store.append([
+                snap['num'], snap['date'], snap['desc'], usable, last])
+            if usable == 'yes' and selected_first is None:
+                selected_first = tree_iter
+        if not snaps:
+            self.snap_status.set_text(
+                'No snapshots found in %s. Snapshots are available on an '
+                'installed Celestial Btrfs system.' % SNAPSHOT_DIR)
+            self._update_snap_buttons()
+            return False
+        if last_good is not None:
+            match = [s for s in snaps if s['num'] == last_good]
+            desc = match[0]['desc'] if match else ''
+            self.snap_status.set_text(
+                '%d snapshot(s). Last good snapshot: #%d (%s). GRUB entry '
+                "'Celestial (last good snapshot)' boots it." %
+                (len(snaps), last_good, desc))
+        elif any(s['usable'] for s in snaps):
+            self.snap_status.set_text(
+                '%d snapshot(s). No snapshot is selected as last good; '
+                'restore a usable snapshot or check the boot guard state.'
+                % len(snaps))
+        else:
+            self.snap_status.set_text(
+                '%d snapshot(s). No usable snapshot: the GRUB last-good entry '
+                'will not appear.' % len(snaps))
+        if selected_first is not None:
+            self.tree.get_selection().select_iter(selected_first)
+        else:
+            self.tree.get_selection().unselect_all()
+        self._update_snap_buttons()
+        return False
+
+    def _selected_snapshot(self):
+        model, tree_iter = self.tree.get_selection().get_selected()
+        if tree_iter is None:
+            return None
+        num = model[tree_iter][0]
+        for snap in self.snapshots:
+            if snap['num'] == num:
+                return snap
+        return None
+
+    def _update_snap_buttons(self):
+        snap = self._selected_snapshot()
+        self.rollback_btn.set_sensitive(
+            bool(snap and snap['usable'] and not self.busy))
+
+    def _on_snap_activated(self, _tree, _path, _column):
+        snap = self._selected_snapshot()
+        if snap and snap['usable'] and not self.busy:
+            self.confirm_rollback()
+
+    def confirm_create(self):
+        self.show_confirm(
+            'Create a snapshot?',
+            'Create a manual Btrfs snapshot of the system root @ now?\n\n'
+            '  - A read-only snapshot is saved in %s with the description\n'
+            '    "manual-<time> via Celestial Hub".\n'
+            '  - /home files and the running system are not changed.\n'
+            '  - The snapshot appears in the list, in GRUB and in Celestial\n'
+            '    Recovery.\n\n'
+            'Administrator rights are requested next.' % SNAPSHOT_DIR,
+            'Yes, create snapshot', self.do_create_snapshot)
+
+    def do_create_snapshot(self):
+        self.snap_result.set_text('Creating snapshot...')
+        self.snap_create_btn.set_sensitive(False)
+
+        def done(rc, out):
+            self.snap_create_btn.set_sensitive(True)
+            match = re.search(r'^SNAPSHOT_TAKEN=(\d+)\s*$', out, re.M)
+            desc = re.search(r'^DESCRIPTION=(.*)$', out, re.M)
+            if rc == 0 and match:
+                self.snap_result.set_text(
+                    'Snapshot #%s created: %s' %
+                    (match.group(1),
+                     desc.group(1).strip() if desc else 'manual'))
+            else:
+                self.snap_result.set_text(
+                    'Creating the snapshot failed (exit %d).' % rc)
+                self.show_message('Snapshot failed',
+                                  (out or 'The helper returned no output.')
+                                  .strip())
+            self.load_snapshots()
+            return False
+
+        self._run_capture_privileged(['snapshot', '--yes'], done)
+
+    def confirm_rollback(self):
+        snap = self._selected_snapshot()
+        if not snap or not snap['usable'] or self.busy:
+            return
+        device = _findmnt_value('SOURCE', '/')
+        self.show_confirm(
+            'Roll back to snapshot #%d?' % snap['num'],
+            rollback_confirm_text(snap, device),
+            'Yes, roll back to #%d' % snap['num'],
+            lambda: self.do_rollback(snap))
+
+    def do_rollback(self, snap):
+        self.busy = True
+        self._update_snap_buttons()
+        self.snap_result.set_text('Rolling back to snapshot #%d...' %
+                                  snap['num'])
+        argv = self._priv_argv(['rollback', str(snap['num']), '--yes'])
+        if argv is None:
+            self.busy = False
+            self.show_message('Administrator rights needed',
+                              'pkexec is missing; install polkit or run from '
+                              'an administrator terminal.')
+            return
+
+        def on_done(rc, output, dialog):
+            self.busy = False
+            self._update_snap_buttons()
+            if rc == 0:
+                self.snap_result.set_text(
+                    'Rolled back to snapshot #%d. Reboot to use it. Undo: '
+                    'the old root is kept at @.rolledback-<time>; restore '
+                    'another snapshot from Celestial Recovery.' % snap['num'])
+                self.load_snapshots()
+                return ('Rollback finished. Reboot to use snapshot #%d. The '
+                        'old root and a safety copy stay available.' %
+                        snap['num'], 'good')
+            self.snap_result.set_text(
+                'Rollback failed (exit %d).' % rc)
+            return ('Rollback failed (exit %d). The system was not changed '
+                    'when the helper refused before the swap; read the log '
+                    'above.' % rc, 'problem')
+
+        self._run_task_dialog(
+            'Rolling back to snapshot #%d' % snap['num'],
+            'Replacing the system root @ with snapshot #%d (%s). The current '
+            'root is kept as @.rolledback-<time> and a read-only safety copy '
+            'as @.before-rollback-<time>. Reboot after it finishes.' %
+            (snap['num'], snap['desc']),
+            argv, on_done)
+
+    # -- Recovery tab -------------------------------------------------------
+    def _build_recovery(self):
+        box = self._page_box()
+        box.pack_start(self._label('Recovery', 'page-title'),
+                       False, False, 0)
+
+        box.pack_start(self._label('Celestial Recovery (GRUB boot menu)',
+                                   'section'), False, False, 4)
+        box.pack_start(self._label(
+            "Celestial Recovery is a boot menu entry. Restart the computer "
+            "and choose 'Celestial Recovery' (or the read-only 'Celestial "
+            "snapshots' entries, or 'Celestial (last good snapshot)'). "
+            "Celestial Recovery has Restore to a snapshot, Repair the system, "
+            "terminal, logs, hardware checks, Refresh Celestial and Update "
+            "from ISO. On the installed desktop, Celestial Hub is in the "
+            "application menu under System > Celestial Hub, and on the "
+            "desktop as the Celestial Hub launcher.", 'body', 100),
+            False, False, 0)
+        recovery_btn = self._button(
+            'Set next boot to Celestial Recovery...')
+        recovery_btn.connect('clicked',
+                             lambda *_: self.confirm_recovery_next())
+        box.pack_start(recovery_btn, False, False, 0)
+
+        box.pack_start(self._label('System health', 'section'),
+                       False, False, 6)
+        box.pack_start(self._label(
+            'Read-only checks from celestial-health-report. Nothing is '
+            'written, mounted or changed. The report runs without root; some '
+            'checks (kernel log, Btrfs) are complete only as administrator.',
+            'sub', 100), False, False, 0)
+        health_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
+                                 spacing=10)
+        health_again = self._button('Check again')
+        health_again.connect('clicked', lambda *_: self.load_health())
+        health_admin = self._button('Run full check as administrator...')
+        health_admin.connect('clicked', lambda *_: self.load_health_admin())
+        health_buttons.pack_start(health_again, False, False, 0)
+        health_buttons.pack_start(health_admin, False, False, 0)
+        box.pack_start(health_buttons, False, False, 0)
+        self.health_summary = self._label('Reading the health report...',
+                                          'warn', 96)
+        box.pack_start(self.health_summary, False, False, 0)
+        health_scroll = Gtk.ScrolledWindow()
+        health_scroll.set_policy(Gtk.PolicyType.NEVER,
+                                 Gtk.PolicyType.AUTOMATIC)
+        health_scroll.set_size_request(-1, 260)
+        self.health_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                  spacing=8)
+        self.health_box.set_margin_start(10)
+        self.health_box.set_margin_end(10)
+        self.health_box.set_margin_top(8)
+        self.health_box.set_margin_bottom(8)
+        health_scroll.add(self.health_box)
+        box.pack_start(health_scroll, False, False, 0)
+
+        box.pack_start(self._label('Refresh Celestial', 'section'),
+                       False, False, 6)
+        box.pack_start(self._label(
+            'Refresh Celestial installs a fresh Celestial root (@) from the '
+            'running live ISO or Celestial Recovery medium. It keeps /home '
+            '(@home), accounts, snapshots and the data subvolumes, and takes '
+            'a snapshot first. It cannot run from the running desktop; it '
+            'refuses a mounted target.\n\n'
+            'To use it: Celestial Recovery -> Troubleshoot -> Refresh '
+            'Celestial (key R). On the live medium the command line form is '
+            'sudo celestial-refresh plan (read-only) and sudo '
+            'celestial-refresh apply --yes.', 'body', 100),
+            False, False, 0)
+        refresh_btn = self._button(
+            'Set next boot to Celestial Recovery...')
+        refresh_btn.connect('clicked',
+                            lambda *_: self.confirm_recovery_next())
+        box.pack_start(refresh_btn, False, False, 0)
+
+        box.pack_start(self._label('Update from ISO', 'section'),
+                       False, False, 6)
+        box.pack_start(self._label(
+            'Update Celestial-owned files from a newer Celestial ISO on the '
+            'installed system. Celestial Hub shows the plan first, then asks '
+            'you to confirm; a Btrfs snapshot is taken automatically before '
+            'the first write. It does not change /home, /boot, the kernel, '
+            'firmware, the boot loader or packages. After a successful '
+            'update, run sudo update-grub and sudo update-initramfs -u -k '
+            'all, then reboot.', 'body', 100), False, False, 0)
+        iso_btn = self._button('Choose ISO and update...')
+        iso_btn.connect('clicked', lambda *_: self.choose_iso())
+        box.pack_start(iso_btn, False, False, 0)
+        self.recovery_result = self._label('', 'status', 100)
+        box.pack_start(self.recovery_result, False, False, 0)
+        self.add_tab(box, '_Recovery')
+
+    def confirm_recovery_next(self):
+        self.show_confirm(
+            'Restart to Celestial Recovery on next boot?',
+            recovery_confirm_text(),
+            'Yes, set next boot to Recovery',
+            self.do_recovery_next)
+
+    def do_recovery_next(self):
+        self.recovery_result.set_text('Setting next boot entry...')
+
+        def done(rc, out):
+            if rc == 0:
+                self.recovery_result.set_text(
+                    "Next boot will open Celestial Recovery. Reboot when "
+                    "ready. Undo: sudo grub-editenv /boot/grub/grubenv unset "
+                    "next_entry")
+                self.show_message(
+                    'Celestial Recovery on next boot',
+                    'The next boot will open Celestial Recovery instead of '
+                    'the normal desktop.\n\nReboot when ready. To undo '
+                    'before rebooting:\n'
+                    '  sudo grub-editenv /boot/grub/grubenv unset next_entry\n\n'
+                    'On the next boot, choose Continue to start Celestial '
+                    'normally.')
+            else:
+                self.recovery_result.set_text(
+                    'Could not set the next boot entry (exit %d).' % rc)
+                self.show_message('Recovery boot entry failed',
+                                  (out or 'The helper returned no output.')
+                                  .strip())
+            return False
+
+        self._run_capture_privileged(['recovery-next', '--yes'], done)
+
+    # -- health report ------------------------------------------------------
+    def load_health(self):
+        self.health_summary.set_text('Checking the system...')
+        self.health_summary.get_style_context().remove_class('good')
+        self.health_summary.get_style_context().remove_class('problem')
+        self.health_summary.get_style_context().add_class('warn')
+
+        def worker():
+            try:
+                done = subprocess.run([HEALTH_HELPER], capture_output=True,
+                                      text=True, timeout=300)
+                text = (done.stdout or '') + (done.stderr or '')
+                rc = done.returncode
+            except Exception as exc:
+                text = 'cannot run %s: %s' % (HEALTH_HELPER, exc)
+                rc = 1
+            GLib.idle_add(self._health_loaded, rc, text)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def load_health_admin(self):
+        self.health_summary.set_text('Running the full health check as '
+                                     'administrator...')
+        self.health_summary.get_style_context().remove_class('good')
+        self.health_summary.get_style_context().remove_class('problem')
+        self.health_summary.get_style_context().add_class('warn')
+        self._run_capture_privileged(
+            ['health'],
+            lambda rc, out: self._health_loaded(rc, out))
+
+    def _health_loaded(self, rc, text):
+        self.health_report = text
+        parsed = parse_health(text)
+        self._clear_box(self.health_box)
+        summary = parsed['summary']
+        if rc != 0 and not parsed['sections']:
+            self.health_summary.set_text(
+                'The health report could not be read.')
+            self.health_summary.get_style_context().remove_class('warn')
+            self.health_summary.get_style_context().add_class('problem')
+        elif 'problem' in summary.lower() and not summary.lower().startswith(
+                'no problems'):
+            self.health_summary.set_text(summary)
+            self.health_summary.get_style_context().remove_class('warn')
+            self.health_summary.get_style_context().add_class('problem')
+        else:
+            self.health_summary.set_text(summary)
+            self.health_summary.get_style_context().remove_class('warn')
+            self.health_summary.get_style_context().add_class('good')
+        for section in parsed['sections']:
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            title = self._label(section['label'], 'section')
+            status = section['status']
+            cls = {'OK': 'good', 'PROBLEM': 'problem'}.get(status,
+                                                           'notavailable')
+            badge = self._label('[%s]' % status, cls)
+            head.pack_start(title, True, True, 0)
+            head.pack_end(badge, False, False, 0)
+            row.pack_start(head, False, False, 0)
+            for detail in section['details']:
+                label = self._label(detail, 'detail')
+                label.set_selectable(True)
+                row.pack_start(label, False, False, 0)
+            self.health_box.pack_start(row, False, False, 0)
+        if not parsed['sections'] and rc != 0:
+            detail = self._label(text.strip() or 'No report output.', 'detail')
+            detail.set_selectable(True)
+            self.health_box.pack_start(detail, False, False, 0)
+        self.health_box.show_all()
+        return False
+
+    # -- ISO update ---------------------------------------------------------
+    def choose_iso(self):
+        chooser = Gtk.FileChooserDialog(
+            title='Choose a Celestial ISO', transient_for=self.win,
+            action=Gtk.FileChooserAction.OPEN)
+        chooser.add_buttons('Cancel', Gtk.ResponseType.CANCEL,
+                            'Plan update', Gtk.ResponseType.ACCEPT)
+        chooser.set_default_response(Gtk.ResponseType.CANCEL)
+        iso_filter = Gtk.FileFilter()
+        iso_filter.set_name('Celestial ISO images (*.iso)')
+        iso_filter.add_pattern('*.iso')
+        chooser.add_filter(iso_filter)
+        all_filter = Gtk.FileFilter()
+        all_filter.set_name('All files')
+        all_filter.add_pattern('*')
+        chooser.add_filter(all_filter)
+
+        def response(dialog, resp):
+            path = dialog.get_filename()
+            dialog.destroy()
+            if resp == Gtk.ResponseType.ACCEPT and path:
+                self.plan_iso(path)
+
+        chooser.connect('response', response)
+        chooser.show_all()
+
+    def plan_iso(self, path):
+        if not os.path.isabs(path) or not os.path.isfile(path) or \
+                not path.lower().endswith('.iso'):
+            self.show_message(
+                'Choose a Celestial ISO',
+                'Pick a Celestial .iso file. A file or directory without the '
+                '.iso suffix is not accepted.')
+            return
+        self.recovery_result.set_text('Reading the update plan from %s...'
+                                      % path)
+        self._run_capture_privileged(
+            ['iso-plan', path],
+            lambda rc, out: self._iso_plan_ready(rc, out, path))
+
+    def _iso_plan_ready(self, rc, out, path):
+        if rc != 0 or 'ISO_PLAN_RESULT=ok' not in out:
+            self.recovery_result.set_text('The ISO update plan failed.')
+            self.show_message('Update from ISO cannot run',
+                              (out or 'The helper returned no output.')
+                              .strip())
+            return False
+        plan = '\n'.join(line for line in out.splitlines()
+                         if not line.startswith('ISO_PLAN_RESULT='))
+        self.recovery_result.set_text(
+            'Plan read for %s. Confirm the update in the dialog.' % path)
+        self.show_confirm(
+            'Update Celestial from ISO?',
+            iso_confirm_text(path, plan),
+            'Yes, update Celestial', lambda: self.do_iso_apply(path))
+        return False
+
+    def do_iso_apply(self, path):
+        argv = self._priv_argv(['iso-apply', path, '--yes'])
+        if argv is None:
+            self.show_message('Administrator rights needed',
+                              'pkexec is missing; install polkit or run from '
+                              'an administrator terminal.')
+            return
+        self.recovery_result.set_text('Updating Celestial from %s...' % path)
+
+        def on_done(rc, output, dialog):
+            snap = re.search(r'snapshot:\s*(\d+)', output)
+            if rc == 0:
+                num = snap.group(1) if snap else '?'
+                self.recovery_result.set_text(
+                    'Update from ISO finished. Snapshot: #%s. Run sudo '
+                    'update-grub and sudo update-initramfs -u -k all, then '
+                    'reboot. Undo: restore snapshot #%s.' % (num, num))
+                self.load_snapshots()
+                return ('Update finished. Snapshot #%s is the rollback point. '
+                        'Run sudo update-grub and sudo update-initramfs '
+                        '-u -k all, then reboot.' % num, 'good')
+            self.recovery_result.set_text(
+                'Update from ISO failed (exit %d).' % rc)
+            return ('Update from ISO failed (exit %d). If files were changed, '
+                    'restore the snapshot named above from Snapshots or '
+                    'Celestial Recovery.' % rc, 'problem')
+
+        self._run_task_dialog(
+            'Updating Celestial from ISO',
+            'Applying the Celestial-owned files from %s. A snapshot is taken '
+            'automatically before the first write. /home, /boot, the kernel, '
+            'firmware, the boot loader and packages are not changed.' % path,
+            argv, on_done)
+
+    # -- shared reload ------------------------------------------------------
+    def reload_all(self):
+        self.load_pending()
+        self.load_snapshots()
+        self.load_health()
+
+    def reload_current(self):
+        page = self.notebook.get_current_page()
+        if page == 0:
+            self.load_pending()
+        elif page == 1:
+            self.load_snapshots()
+        else:
+            self.load_health()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=APP_NAME)
+    parser.add_argument('--page', choices=('updates', 'snapshots', 'recovery'),
+                        default='updates', help='tab to open first')
+    args = parser.parse_args(argv)
+    hub = Hub(page=args.page)
+    hub.win.connect('destroy', Gtk.main_quit)
+    Gtk.main()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
