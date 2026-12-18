@@ -1,0 +1,318 @@
+#!/usr/bin/python3
+"""Root helper for Celestial Hub.
+
+Celestial Hub runs as the desktop user and calls this helper through pkexec
+for the actions that need administrator rights. The helper only runs fixed
+commands with fixed arguments; it never evaluates a shell string.
+
+Actions:
+  refresh-lists --yes              apt-get update
+  update --yes                     apt-get update, then apt-get -y full-upgrade
+  snapshot --yes                   create a manual snapper snapshot
+  rollback NUMBER --yes            roll back @ to snapshot NUMBER
+                                   (celestial-recovery-target rollback ->
+                                    celestial-snapshot-rollback --top)
+  recovery-next --yes              set next_entry=celestial-recovery in grubenv
+  iso-plan FILE.iso                read-only plan (celestial-iso-update plan)
+  iso-apply FILE.iso --yes         apply a newer ISO (celestial-iso-update apply)
+  health                           read-only health report as root
+
+Destructive actions refuse to run without --yes. The GUI asks its own clear
+confirmation first and passes --yes only after the user agrees.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+
+# Keep the system tools ahead of anything unusual, but let a test directory
+# placed first in PATH supply mock commands.
+PATH = os.environ.get('PATH', '')
+for _d in ('/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin',
+           '/sbin', '/bin'):
+    if _d not in PATH.split(':'):
+        PATH = PATH + ':' + _d if PATH else _d
+os.environ['PATH'] = PATH
+
+SNAPSHOT_DIR = os.environ.get('CELESTIAL_SNAPSHOTS_DIR', '/.snapshots')
+ROLLBACK_TARGET = '/usr/local/sbin/celestial-recovery-target'
+ISO_UPDATE = '/usr/local/sbin/celestial-iso-update'
+HEALTH_HELPER = '/usr/local/bin/celestial-health-report'
+GRUBENV = '/boot/grub/grubenv'
+ROLLBACK_HELPER = '/usr/local/sbin/celestial-snapshot-rollback'
+
+
+class HelperError(Exception):
+    pass
+
+
+def die(msg, code=1):
+    print('celestial-hub-helper: %s' % msg, file=sys.stderr)
+    raise SystemExit(code)
+
+
+def run_capture(argv, timeout=None):
+    """Run a command and return (rc, merged output)."""
+    try:
+        done = subprocess.run(argv, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True,
+                              timeout=timeout)
+    except FileNotFoundError:
+        return 127, '%s: not found' % argv[0]
+    except subprocess.TimeoutExpired:
+        return 124, '%s: timed out' % argv[0]
+    return done.returncode, done.stdout or ''
+
+
+def run_stream(argv, env=None):
+    """Run a command with its output on our stdout/stderr. Return exit code."""
+    print('i: run: %s' % ' '.join(argv), flush=True)
+    try:
+        return subprocess.run(argv, env=env).returncode
+    except FileNotFoundError:
+        print('%s: not found' % argv[0], flush=True)
+        return 127
+
+
+def snapshot_numbers(directory=None):
+    directory = directory or SNAPSHOT_DIR
+    nums = []
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return nums
+    for name in names:
+        if name.isdigit() and os.path.isfile(
+                os.path.join(directory, name, 'info.xml')):
+            nums.append(int(name))
+    return sorted(nums)
+
+
+def root_is_btrfs():
+    rc, out = run_capture(['findmnt', '-no', 'FSTYPE', '/'])
+    return rc == 0 and out.strip() == 'btrfs'
+
+
+def root_subvolume():
+    rc, out = run_capture(['findmnt', '-no', 'OPTIONS', '/'])
+    if rc != 0:
+        return ''
+    match = re.search(r'subvol=([^,]+)', out)
+    if not match:
+        return ''
+    return match.group(1).strip().lstrip('/')
+
+
+def require_yes(args, what):
+    if not getattr(args, 'yes', False):
+        raise HelperError('refusing to %s without --yes' % what)
+
+
+def cmd_refresh_lists(args):
+    require_yes(args, 'refresh package lists')
+    env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+    rc = run_stream(['apt-get', 'update'], env=env)
+    print('RESULT=%s' % ('ok' if rc == 0 else 'failed'))
+    return rc
+
+
+def cmd_update(args):
+    require_yes(args, 'install updates')
+    if not root_is_btrfs():
+        raise HelperError('updates need an installed Celestial Btrfs system')
+    before = set(snapshot_numbers())
+    env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+    print('i: Refreshing package lists...', flush=True)
+    rc = run_stream(['apt-get', 'update'], env=env)
+    if rc != 0:
+        print('RESULT=failed')
+        print('i: apt-get update failed; nothing was changed.')
+        return rc
+    # The apt hook /etc/apt/apt.conf.d/80celestial-pre-update-snapshot runs
+    # /usr/local/sbin/celestial-pre-update-snapshot before dpkg changes
+    # packages, so a read-only snapshot is taken before the first write.
+    print('i: Installing updates. A snapshot is taken first automatically '
+          'before packages change.', flush=True)
+    rc = run_stream(['apt-get', '-y', 'full-upgrade'], env=env)
+    if rc != 0:
+        print('RESULT=failed')
+        print('i: the update failed. Check the log above.')
+        return rc
+    after = snapshot_numbers()
+    new = sorted(set(after) - before)
+    if new:
+        print('SNAPSHOT_TAKEN=%d' % new[-1])
+    else:
+        print('SNAPSHOT_TAKEN=none')
+    print('RESULT=ok')
+    return 0
+
+
+def cmd_snapshot(args):
+    require_yes(args, 'create a snapshot')
+    if not root_is_btrfs() or not os.path.isdir(SNAPSHOT_DIR):
+        raise HelperError('snapshots need an installed Celestial Btrfs system')
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    name = 'manual-%s via Celestial Hub' % stamp
+    rc, out = run_capture(['snapper', '-c', 'root', 'create', '-d', name,
+                           '-c', 'number', '-p'], timeout=600)
+    if rc != 0:
+        raise HelperError('snapshot failed: %s' % out.strip())
+    num = ''
+    for line in out.splitlines():
+        if line.strip().isdigit():
+            num = line.strip()
+    if not num:
+        raise HelperError('snapper returned no snapshot number: %s'
+                          % out.strip())
+    path = os.path.join(SNAPSHOT_DIR, num, 'snapshot')
+    if not os.path.isdir(path):
+        raise HelperError('snapshot %s is not at %s' % (num, path))
+    print('SNAPSHOT_TAKEN=%s' % num)
+    print('DESCRIPTION=%s' % name)
+    print('RESULT=ok')
+    return 0
+
+
+def cmd_rollback(args):
+    require_yes(args, 'roll back')
+    num = str(args.number)
+    if not num.isdigit():
+        raise HelperError('snapshot number must be a number')
+    if root_subvolume() not in ('@', ''):
+        raise HelperError('the running root is not subvolume @; use Celestial '
+                          'Recovery to restore the snapshot')
+    if not os.path.isdir(os.path.join(SNAPSHOT_DIR, num, 'snapshot')):
+        raise HelperError('no snapshot %s in %s' % (num, SNAPSHOT_DIR))
+    rc, src = run_capture(['findmnt', '-no', 'SOURCE', '/'])
+    if rc != 0 or not src.strip():
+        raise HelperError('cannot find the root device')
+    dev = src.strip().split('[')[0]
+    rc, out = run_capture([ROLLBACK_TARGET, 'rollback', dev, num],
+                          timeout=900)
+    print(out.rstrip())
+    if rc != 0:
+        raise HelperError('the rollback failed (exit %d)' % rc)
+    print('ROLLBACK=%s' % num)
+    print('REBOOT_REQUIRED=yes')
+    print('UNDO=@.rolledback-<time> keeps the old root; '
+          'the safety copy is @.before-rollback-<time>')
+    print('RESULT=ok')
+    return 0
+
+
+def cmd_recovery_next(args):
+    require_yes(args, 'set the next boot entry')
+    if not which('grub-editenv'):
+        raise HelperError('grub-editenv is not installed')
+    if not os.path.exists(GRUBENV):
+        rc, out = run_capture(['grub-editenv', GRUBENV, 'create'])
+        if rc != 0:
+            raise HelperError('cannot create %s: %s' % (GRUBENV, out.strip()))
+    rc, out = run_capture(['grub-editenv', GRUBENV, 'set',
+                           'next_entry=celestial-recovery'])
+    if rc != 0:
+        raise HelperError('cannot set next_entry: %s' % out.strip())
+    print('NEXT_ENTRY=celestial-recovery')
+    print('GRUBENV=%s' % GRUBENV)
+    print('RESULT=ok')
+    return 0
+
+
+def which(name):
+    for directory in os.environ.get('PATH', PATH).split(':'):
+        path = os.path.join(directory, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return ''
+
+
+def validate_iso(path):
+    if not path or not os.path.isabs(path):
+        raise HelperError('choose an absolute path to a Celestial .iso file')
+    if not os.path.isfile(path):
+        raise HelperError('%s is not a file' % path)
+    if not path.lower().endswith('.iso'):
+        raise HelperError('%s is not a .iso file' % path)
+    return path
+
+
+def cmd_iso_plan(args):
+    path = validate_iso(args.iso)
+    rc, out = run_capture([ISO_UPDATE, 'plan', '--source', path],
+                          timeout=1800)
+    print(out.rstrip())
+    print('ISO_PLAN_RESULT=%s' % ('ok' if rc == 0 else 'failed'))
+    return rc
+
+
+def cmd_iso_apply(args):
+    require_yes(args, 'apply the ISO update')
+    path = validate_iso(args.iso)
+    rc = run_stream([ISO_UPDATE, 'apply', '--source', path, '--yes'])
+    print('ISO_APPLY_RESULT=%s' % ('ok' if rc == 0 else 'failed'))
+    return rc
+
+
+def cmd_health(args):
+    rc, out = run_capture([HEALTH_HELPER], timeout=300)
+    print(out.rstrip())
+    return rc
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description='Celestial Hub root helper')
+    sub = parser.add_subparsers(dest='command')
+    sub.required = True
+
+    p = sub.add_parser('refresh-lists')
+    p.add_argument('--yes', action='store_true')
+    p.set_defaults(func=cmd_refresh_lists)
+
+    p = sub.add_parser('update')
+    p.add_argument('--yes', action='store_true')
+    p.set_defaults(func=cmd_update)
+
+    p = sub.add_parser('snapshot')
+    p.add_argument('--yes', action='store_true')
+    p.set_defaults(func=cmd_snapshot)
+
+    p = sub.add_parser('rollback')
+    p.add_argument('number')
+    p.add_argument('--yes', action='store_true')
+    p.set_defaults(func=cmd_rollback)
+
+    p = sub.add_parser('recovery-next')
+    p.add_argument('--yes', action='store_true')
+    p.set_defaults(func=cmd_recovery_next)
+
+    p = sub.add_parser('iso-plan')
+    p.add_argument('iso')
+    p.set_defaults(func=cmd_iso_plan)
+
+    p = sub.add_parser('iso-apply')
+    p.add_argument('iso')
+    p.add_argument('--yes', action='store_true')
+    p.set_defaults(func=cmd_iso_apply)
+
+    p = sub.add_parser('health')
+    p.set_defaults(func=cmd_health)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if os.geteuid() != 0:
+        die('run as root (Celestial Hub uses pkexec)', 1)
+    try:
+        return args.func(args)
+    except HelperError as exc:
+        print('celestial-hub-helper: %s' % exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

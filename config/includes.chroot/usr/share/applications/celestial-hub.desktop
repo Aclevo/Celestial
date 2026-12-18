@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Celestial Hub
+GenericName=Updates, snapshots and recovery
+Comment=Install updates, manage snapshots, run recovery and check system health
+Exec=/usr/local/bin/celestial-hub
+TryExec=/usr/local/bin/celestial-hub
+Icon=celestial-hub
+Terminal=false
+Categories=System;Settings;Utility;
+Keywords=celestial;update;upgrade;snapshot;rollback;recovery;health;refresh;iso;restore;
+StartupNotify=true

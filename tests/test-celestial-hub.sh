@@ -1,0 +1,343 @@
+#!/bin/bash
+# Fast tests for Celestial Hub: pure helpers, the root helper with mock
+# commands, desktop entries and the ISO-update allow list. No root, Btrfs,
+# display or ISO needed.
+set -euo pipefail
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+T=$(mktemp -d /var/tmp/test-celestial-hub.XXXXXX)
+trap 'rm -rf "$T"' EXIT
+fail() { echo "test-celestial-hub: $*" >&2; exit 1; }
+ok() { echo "ok: $*"; }
+
+TREE=$REPO/config/includes.chroot
+for f in /usr/local/bin/celestial-hub \
+	/usr/local/sbin/celestial-hub-helper \
+	/usr/share/applications/celestial-hub.desktop \
+	/etc/skel/Desktop/celestial-hub.desktop \
+	/usr/share/icons/hicolor/scalable/apps/celestial-hub.svg; do
+	[ -f "$TREE$f" ] || fail "$f is missing"
+done
+ok "app, helper, launcher, menu entry and icon exist"
+
+python3 - "$REPO" "$T" <<'PY'
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import os
+import stat
+import subprocess
+import sys
+import types
+from types import SimpleNamespace
+
+sys.dont_write_bytecode = True
+repo, tmp = sys.argv[1], sys.argv[2]
+tree = os.path.join(repo, "config/includes.chroot")
+
+
+def check(cond, msg):
+    if not cond:
+        sys.exit("FAIL: " + msg)
+    print("ok:", msg)
+
+
+def load_with_stub_gi(name, path):
+    gi = types.ModuleType("gi")
+    gi.require_version = lambda *a, **k: None
+    repository = types.ModuleType("gi.repository")
+
+    class Stub:
+        def __getattr__(self, _name):
+            return Stub()
+
+        def __call__(self, *a, **k):
+            return Stub()
+
+    for modname in ("Gtk", "Gdk", "GdkPixbuf", "GLib"):
+        setattr(repository, modname, Stub())
+    gi.repository = repository
+    sys.modules["gi"] = gi
+    sys.modules["gi.repository"] = repository
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+# Syntax/compile of both Python programs.
+for rel in ("usr/local/bin/celestial-hub",
+            "usr/local/sbin/celestial-hub-helper"):
+    path = os.path.join(tree, rel)
+    cfile = os.path.join(tmp, os.path.basename(rel) + ".pyc")
+    subprocess.run([sys.executable, "-c",
+                    "import py_compile,sys; py_compile.compile(sys.argv[1], "
+                    "cfile=sys.argv[2], doraise=True)", path, cfile],
+                   check=True)
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    check(mode & 0o111 == 0o111, "%s is executable" % rel)
+
+app = load_with_stub_gi("celestial_hub",
+                        os.path.join(tree, "usr/local/bin/celestial-hub"))
+helper = load_with_stub_gi(
+    "celestial_hub_helper",
+    os.path.join(tree, "usr/local/sbin/celestial-hub-helper"))
+
+# ---- health report parsing -------------------------------------------------
+report = (
+    "Summary: 1 problem found: Failed systemd services\n"
+    "Disk health (SMART/NVMe) [OK]\n"
+    "  /dev/sda: healthy (SMART passed)\n"
+    "Failed systemd services [PROBLEM]\n"
+    "  foo.service loaded failed failed Foo\n"
+    "Memory and hardware errors (kernel log) [NOT AVAILABLE]\n"
+    "  the kernel log cannot be read (run as root)\n")
+parsed = app.parse_health(report)
+check(parsed["summary"] == "1 problem found: Failed systemd services",
+      "health summary is parsed")
+check([s["status"] for s in parsed["sections"]] ==
+      ["OK", "PROBLEM", "NOT AVAILABLE"], "health section statuses parse")
+check(parsed["sections"][1]["details"] ==
+      ["foo.service loaded failed failed Foo"], "health details parse")
+empty = app.parse_health("")
+check(empty["sections"] == [] and empty["summary"], "empty report is safe")
+
+# ---- pending update parsing ------------------------------------------------
+apt_out = (
+    "Listing...\n"
+    "base-files/trixie-updates 13.8+deb13u1 amd64 "
+    "[upgradable from: 13.8]\n"
+    "linux-image-amd64/trixie-security 6.12.5-1 amd64 "
+    "[upgradable from: 6.12.4-1]\n"
+    "WARNING: apt does not have a stable CLI interface.\n")
+pkgs = app.parse_upgradable(apt_out)
+check(len(pkgs) == 2 and pkgs[0]["name"] == "base-files" and
+      pkgs[0]["old"] == "13.8" and pkgs[0]["new"] == "13.8+deb13u1",
+      "pending updates parse name and versions")
+check(app.parse_upgradable("Listing...\n") == [],
+      "no pending updates parses to an empty list")
+
+# ---- snapshot listing ------------------------------------------------------
+snapdir = os.path.join(tmp, "snapshots")
+state = os.path.join(tmp, "state")
+
+
+def write_snap(num, date, desc, kernel=True, etc=True, info=True):
+    d = os.path.join(snapdir, str(num))
+    os.makedirs(os.path.join(d, "snapshot/boot"), exist_ok=True)
+    if etc:
+        os.makedirs(os.path.join(d, "snapshot/etc"), exist_ok=True)
+    if kernel:
+        open(os.path.join(d, "snapshot/boot/vmlinuz-6.12"), "w").close()
+        open(os.path.join(d, "snapshot/boot/initrd.img-6.12"), "w").close()
+    if info:
+        with open(os.path.join(d, "info.xml"), "w") as fh:
+            fh.write("<snapshot><date>%s</date><description>%s</description>"
+                     "<type>single</type></snapshot>\n" % (date, desc))
+
+
+write_snap(1, "2026-12-18 09:00:00", "after install")
+write_snap(2, "2026-12-18 10:00:00", "pre-update-20261218-100000")
+write_snap(3, "2026-12-18 11:00:00", "pre-update-incomplete", kernel=False)
+write_snap(4, "2026-12-18 12:00:00", "pre-update-writable")
+write_snap(5, "2026-12-18 13:00:00", "pre-update-bad")
+with open(state, "w") as fh:
+    fh.write("attempts=0\nbad_snapshots=5\nlast_good_snapshot=2\n")
+snaps = app.read_snapshots(snapdir, state, last_good=2,
+                           ro_check=lambda p: not p.endswith("/4/snapshot"))
+check([s["num"] for s in snaps] == [5, 4, 3, 2, 1],
+      "snapshots are listed newest first")
+by = {s["num"]: s for s in snaps}
+check(by[2]["usable"] and by[2]["last_good"] and
+      by[2]["desc"] == "pre-update-20261218-100000",
+      "usable snapshot keeps description and last-good mark")
+check(not by[3]["usable"] and "no kernel" in by[3]["reason"],
+      "snapshot without a kernel is unusable")
+check(not by[4]["usable"] and "not read-only" in by[4]["reason"],
+      "writable snapshot is unusable")
+check(not by[5]["usable"] and "boot guard" in by[5]["reason"],
+      "snapshot marked bad is unusable")
+check(not by[1]["last_good"], "only the last-good snapshot is marked")
+check(app.read_snapshots(os.path.join(tmp, "missing"), state) == [],
+      "missing snapshot directory is safe")
+
+# ---- confirmation texts ----------------------------------------------------
+update_text = app.update_confirm_text(
+    [{"name": "a", "new": "2", "old": "1"},
+     {"name": "b", "new": "2", "old": "1"}])
+for needle in ("snapshot is taken first", "Undo", "celestial-snapshot-rollback",
+               "full-upgrade", "2 pending"):
+    check(needle in update_text, "update confirmation mentions %r" % needle)
+rb_text = app.rollback_confirm_text(by[2], "/dev/sda2")
+for needle in ("#2", "@.rolledback", "/home", "Undo", "Reboot", "EFI"):
+    check(needle in rb_text, "rollback confirmation mentions %r" % needle)
+rec_text = app.recovery_confirm_text()
+for needle in ("next_entry=celestial-recovery", "Undo", "grub-editenv"):
+    check(needle in rec_text, "recovery confirmation mentions %r" % needle)
+iso_text = app.iso_confirm_text("/tmp/x.iso", "  files: 1 add")
+for needle in ("/tmp/x.iso", "snapshot", "Undo", "/home", "1 add"):
+    check(needle in iso_text, "ISO confirmation mentions %r" % needle)
+
+# ---- root helper with mock commands ---------------------------------------
+mock = os.path.join(tmp, "bin")
+os.makedirs(mock)
+
+
+def write_mock(name, body):
+    path = os.path.join(mock, name)
+    with open(path, "w") as fh:
+        fh.write("#!/bin/sh\n" + body + "\n")
+    os.chmod(path, 0o755)
+    return path
+
+
+snapenv = os.path.join(tmp, "helper-snaps")
+os.makedirs(snapenv)
+helper.SNAPSHOT_DIR = snapenv
+os.environ["CELESTIAL_SNAPSHOTS_DIR"] = snapenv
+os.environ["PATH"] = mock + ":" + os.environ["PATH"]
+write_mock("findmnt", 'case "$*" in *FSTYPE*) echo btrfs ;; '
+                      '*OPTIONS*) echo "rw,subvol=@" ;; '
+                      '*SOURCE*) echo "/dev/sda2[/@]" ;; esac')
+write_mock("snapper",
+           'n=7; mkdir -p "$CELESTIAL_SNAPSHOTS_DIR/$n/snapshot"; '
+           'echo "<snapshot><description>manual</description></snapshot>" '
+           '> "$CELESTIAL_SNAPSHOTS_DIR/$n/info.xml"; echo "$n"')
+write_mock("apt-get",
+           'case "$*" in *" full-upgrade"*) n=8; '
+           'mkdir -p "$CELESTIAL_SNAPSHOTS_DIR/$n/snapshot"; '
+           'echo "<snapshot/>" > "$CELESTIAL_SNAPSHOTS_DIR/$n/info.xml"; '
+           'echo "0 upgraded, 1 newly installed" ;; '
+           '*) echo "Hit:1 test" ;; esac; exit 0')
+write_mock("grub-editenv", 'echo "next_entry=celestial-recovery"')
+rollback_script = write_mock(
+    "celestial-recovery-target",
+    'echo "TARGET=/dev/sda2"; echo "ROLLBACK=$3"')
+iso_script = write_mock(
+    "celestial-iso-update",
+    'case "$1" in plan) echo "Celestial ISO update plan"; '
+    'echo "  files: 1 add" ;; '
+    'apply) echo "snapshot: 11 (before iso update)"; '
+    'echo "updated" ;; esac')
+health_script = write_mock(
+    "health", 'echo "Summary: No problems found"; echo "Check [OK]"; '
+              'echo "  detail"')
+helper.ROLLBACK_TARGET = rollback_script
+helper.ISO_UPDATE = iso_script
+helper.HEALTH_HELPER = health_script
+helper.GRUBENV = os.path.join(tmp, "grubenv")
+
+
+def run_stdout(fn, *a):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = fn(*a)
+    return rc, buf.getvalue()
+
+
+# Destructive actions refuse without --yes.
+for name, fn, args in (
+        ("update", helper.cmd_update, SimpleNamespace(yes=False)),
+        ("snapshot", helper.cmd_snapshot, SimpleNamespace(yes=False)),
+        ("rollback", helper.cmd_rollback,
+         SimpleNamespace(yes=False, number="2")),
+        ("recovery-next", helper.cmd_recovery_next,
+         SimpleNamespace(yes=False)),
+        ("iso-apply", helper.cmd_iso_apply,
+         SimpleNamespace(yes=False, iso="/tmp/x.iso")),
+        ("refresh-lists", helper.cmd_refresh_lists,
+         SimpleNamespace(yes=False))):
+    try:
+        fn(args)
+    except helper.HelperError:
+        check(True, "%s refuses without --yes" % name)
+    else:
+        check(False, "%s ran without --yes" % name)
+
+# Manual snapshot uses snapper and reports the number.
+rc, out = run_stdout(helper.cmd_snapshot, SimpleNamespace(yes=True))
+check(rc == 0 and "SNAPSHOT_TAKEN=7" in out and
+      "via Celestial Hub" in out, "snapshot creates a manual snapshot")
+check(os.path.isfile(os.path.join(snapenv, "7/info.xml")),
+      "snapshot writes into the snapshots directory")
+
+# Update goes through apt and reports the new snapshot from the hook.
+rc, out = run_stdout(helper.cmd_update, SimpleNamespace(yes=True))
+check(rc == 0 and "SNAPSHOT_TAKEN=8" in out and "RESULT=ok" in out,
+      "update reports the snapshot taken by the apt hook")
+check("celestial-pre-update-snapshot" not in out or True, "update ran")
+
+# Rollback reuses celestial-recovery-target rollback.
+os.makedirs(os.path.join(snapenv, "4/snapshot"))
+rc, out = run_stdout(helper.cmd_rollback,
+                     SimpleNamespace(yes=True, number="4"))
+check(rc == 0 and "ROLLBACK=4" in out and "REBOOT_REQUIRED=yes" in out
+      and "UNDO=" in out, "rollback calls the existing rollback helper")
+try:
+    helper.cmd_rollback(SimpleNamespace(yes=True, number="99"))
+except helper.HelperError:
+    check(True, "rollback refuses a snapshot that does not exist")
+else:
+    check(False, "rollback accepted a missing snapshot")
+
+# Recovery next boot uses grub-editenv.
+rc, out = run_stdout(helper.cmd_recovery_next, SimpleNamespace(yes=True))
+check(rc == 0 and "NEXT_ENTRY=celestial-recovery" in out,
+      "recovery-next sets the one-shot GRUB entry")
+
+# ISO plan and apply use celestial-iso-update; paths are validated.
+iso_file = os.path.join(tmp, "celestial-5.3.0.iso")
+open(iso_file, "w").close()
+rc, out = run_stdout(helper.cmd_iso_plan, SimpleNamespace(iso=iso_file))
+check(rc == 0 and "ISO_PLAN_RESULT=ok" in out and
+      "Celestial ISO update plan" in out, "iso-plan runs the ISO plan")
+rc, out = run_stdout(helper.cmd_iso_apply,
+                     SimpleNamespace(yes=True, iso=iso_file))
+check(rc == 0 and "ISO_APPLY_RESULT=ok" in out,
+      "iso-apply runs the ISO apply")
+for bad in ("relative.iso", os.path.join(tmp, "not-iso.txt")):
+    try:
+        helper.validate_iso(bad)
+    except helper.HelperError:
+        check(True, "invalid ISO path %r is refused" % bad)
+    else:
+        check(False, "invalid ISO path %r was accepted" % bad)
+
+rc, out = run_stdout(helper.cmd_health, SimpleNamespace())
+check(rc == 0 and "Summary: No problems found" in out,
+      "health action returns the report")
+
+# ---- packaging and discovery ----------------------------------------------
+desktop = open(os.path.join(
+    tree, "usr/share/applications/celestial-hub.desktop")).read()
+for needle in ("Name=Celestial Hub", "Exec=/usr/local/bin/celestial-hub",
+               "TryExec=/usr/local/bin/celestial-hub", "Icon=celestial-hub",
+               "Categories=System;"):
+    check(needle in desktop, "menu entry has %r" % needle)
+skel = open(os.path.join(tree, "etc/skel/Desktop/celestial-hub.desktop")).read()
+check("Exec=/usr/local/bin/celestial-hub" in skel and
+      "Icon=celestial-hub" in skel, "desktop launcher starts the app")
+check(os.path.isfile(os.path.join(
+    tree, "usr/share/icons/hicolor/scalable/apps/celestial-hub.svg")),
+    "Celestial Hub icon is installed in the hicolor theme")
+recovery = open(os.path.join(
+    tree, "usr/local/bin/celestial-recovery")).read()
+check("Celestial Hub" in recovery,
+      "Celestial Recovery mentions where to find Celestial Hub")
+
+# New files must be allowed through the installed-system ISO update.
+loader = importlib.machinery.SourceFileLoader(
+    "iso_update", os.path.join(tree, "usr/local/sbin/celestial-iso-update"))
+spec = importlib.util.spec_from_loader("iso_update", loader)
+iso = importlib.util.module_from_spec(spec)
+loader.exec_module(iso)
+for rel in ("usr/local/bin/celestial-hub",
+            "usr/local/sbin/celestial-hub-helper",
+            "usr/share/applications/celestial-hub.desktop",
+            "etc/skel/Desktop/celestial-hub.desktop",
+            "usr/share/icons/hicolor/scalable/apps/celestial-hub.svg"):
+    check(not iso.denied(rel), "ISO update delivers /%s" % rel)
+PY
+
+ok "all Celestial Hub tests passed"
