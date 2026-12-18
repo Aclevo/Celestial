@@ -1,0 +1,65 @@
+#!/bin/sh
+# Add the top-level "Celestial (last good snapshot)" GRUB entry.
+#
+# The entry boots the newest complete, bootable read-only snapshot from
+# /.snapshots directly as the root file system (subvol=@snapshots/N/snapshot),
+# with that snapshot's own kernel and matching initrd. It never changes @.
+# Log in from the snapshot to roll back with
+#   sudo celestial-snapshot-rollback N
+# or to copy files out. The snapshot is chosen at update-grub time by
+# /usr/local/sbin/celestial-last-good-snapshot. celestial-snapshots.path reruns
+# update-grub when /.snapshots changes. With no usable snapshot this script
+# emits nothing and exits 0.
+set -eu
+
+[ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = btrfs ] || exit 0
+UUID=$(grub-probe -t fs_uuid / 2>/dev/null) || exit 0
+[ -n "$UUID" ] || exit 0
+
+helper=${CELESTIAL_LAST_GOOD_SNAPSHOT_HELPER:-/usr/local/sbin/celestial-last-good-snapshot}
+[ -x "$helper" ] || exit 0
+
+pick=$("$helper" 2>/dev/null) || exit 0
+n=
+ver=
+desc=
+while IFS='=' read -r k v; do
+	case $k in
+	SNAPSHOT) n=$v ;;
+	VERSION) ver=$v ;;
+	DESCRIPTION) desc=$v ;;
+	esac
+done <<EOF
+$pick
+EOF
+
+case $n in '' | *[!0-9]*) exit 0 ;; esac
+[ -n "$ver" ] || exit 0
+
+# Keep configured kernel parameters such as console=, but drop those that
+# describe the normal root or a hibernation image: the snapshot entry sets its
+# own root, rootflags and read-only mode.
+GRUB_CMDLINE_LINUX=
+GRUB_CMDLINE_LINUX_DEFAULT=
+if [ -r /etc/default/grub ]; then
+	. /etc/default/grub
+fi
+for f in /etc/default/grub.d/*.cfg; do
+	if [ -r "$f" ]; then
+		. "$f"
+	fi
+done
+extra=$(printf '%s %s' "${GRUB_CMDLINE_LINUX_DEFAULT:-}" "${GRUB_CMDLINE_LINUX:-}" |
+	sed -E 's/(^|[[:space:]])(quiet|splash|root=[^[:space:]]*|rootflags=[^[:space:]]*|resume=[^[:space:]]*|resume_offset=[^[:space:]]*|crashkernel=[^[:space:]]*|oops=panic|panic=[^[:space:]]*|ro|rw)//g; s/[[:space:]]+/ /g; s/^ //; s/ $//')
+args="root=UUID=$UUID ro quiet splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 ${extra:+$extra }rootflags=subvol=@snapshots/$n/snapshot"
+args=$(printf '%s' "$args" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
+
+echo "# last good snapshot: $n ${desc:-snapshot $n}"
+echo "menuentry 'Celestial (last good snapshot)' --id celestial-last-good-snapshot --class celestial --class gnu-linux --class os {"
+echo "  insmod btrfs"
+echo "  insmod part_gpt"
+echo "  insmod part_msdos"
+echo "  search --no-floppy --fs-uuid --set=root $UUID"
+echo "  linux /@snapshots/$n/snapshot/boot/vmlinuz-$ver $args"
+echo "  initrd /@snapshots/$n/snapshot/boot/initrd.img-$ver"
+echo "}"

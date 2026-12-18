@@ -87,6 +87,13 @@ snapshots.
 
 ## Roll back a bad update
 
+0. If the update broke booting, pick **Celestial (last good snapshot)** in the
+   GRUB menu first. It boots the newest complete, bootable snapshot (normally
+   the `pre-update-YYYYMMDD-HHMMSS` snapshot made before the update) read-only
+   without changing `@`. From there, log in and run
+   `sudo celestial-snapshot-rollback N`, where `N` is the snapshot number in
+   the console notice, or copy files out. See
+   `doc/last-good-snapshot/README.md`.
 1. Restart into **Celestial Recovery**. Use the installed GRUB entry
    **Celestial Recovery**, or boot the live medium and pick **Celestial
    Recovery**.
