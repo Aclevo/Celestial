@@ -573,8 +573,7 @@ class Hub:
         yes.get_style_context().add_class('primary')
         # Enter must not confirm a destructive action by accident.
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
-        dialog.connect('response', self._on_confirm_response,
-                       dialog, on_yes)
+        dialog.connect('response', self._on_confirm_response, on_yes)
         dialog.show_all()
 
     def _on_confirm_response(self, dialog, response, on_yes):
