@@ -61,7 +61,7 @@ The top level is a Windows Advanced Startup style menu with four rows:
 | Troubleshoot | Opens the task page below |
 | Turn off | Asks for a yes, then powers the computer off |
 
-**Troubleshoot** has eight tiles, in two columns:
+**Troubleshoot** has nine tiles, in two columns:
 
 | Tile | What it does |
 |---|---|
@@ -73,10 +73,11 @@ The top level is a Windows Advanced Startup style menu with four rows:
 | Reinstall Celestial | Starts the normal installer |
 | Memory test | Arms the one-time GRUB entry `celestial-memtest` and restarts into memtest86+ |
 | Disk health (SMART) | Runs a read-only `smartctl` check on the target disk |
+| System health | Runs the read-only system health report (disks, services, memory, file system, free space) |
 
 **Back** returns from Troubleshoot or Use a device to the top level; on task
 subpages it returns to Troubleshoot. Keys: **1** to **4** select the top
-level rows, **1** to **8** select Troubleshoot tiles in order, and **Esc** goes
+level rows, **1** to **9** select Troubleshoot tiles in order, and **Esc** goes
 back. The existing tasks, keys and confirmations keep their order and text;
 **Restart** and **Shut down** are still on the pages that use them.
 
@@ -251,6 +252,41 @@ key SMART attributes. If the VM or disk does not support SMART, the output and
 the exit code are shown and the screen stays usable. `smartmontools` was
 already in the image (about 1.1 MB `smartctl`); the package list does not grow.
 
+**System health.** The **System health** tile opens a page with a short
+summary at the top and the details below. It runs
+`/usr/local/bin/celestial-health-report` in read-only mode; no confirmation is
+needed because nothing is changed. **Check again** reruns the report and
+**Back** returns to Troubleshoot. The same command runs from a terminal (as
+root for all checks, or with `sudo`):
+
+    celestial-health-report
+
+It prints a `Summary:` line, then one section for each check with `[OK]`,
+`[PROBLEM]` or `[NOT AVAILABLE]` and indented detail lines. The checks are:
+
+| Check | What it reads |
+|---|---|
+| Disk health (SMART/NVMe) | `smartctl -H` for each whole disk, with `nvme smart-log` fallback for NVMe |
+| Failed systemd services | `systemctl --failed --no-legend --plain` on the running system |
+| Memory and hardware errors (kernel log) | `dmesg` (or `journalctl -k -b`) matched for machine check, hardware, memory, ECC and PCIe errors |
+| File system and disk errors (Btrfs/kernel) | `btrfs device stats` on mounted Btrfs file systems, plus Btrfs and disk I/O errors in the kernel log |
+| Low disk space | `df -Pl` local file systems at 90% or more full |
+
+Every command is read-only: the report never runs a SMART test, never mounts
+or writes a disk, never runs scrub or repair, and never changes a service. If a
+tool is missing, the hardware does not report SMART data, or the kernel log
+cannot be read, that check says **not available** and the other checks still
+run. A not-available check is not counted as a problem. The report uses tools
+already in the image (`smartmontools`, `systemd`, `util-linux`, `btrfs-progs`,
+`coreutils`) and adds no package; the helper is a shell script of a few
+kilobytes.
+
+Limits: in a live recovery boot the service and kernel-log checks describe the
+running live system, not the installed disk's system, and there is usually no
+mounted Btrfs file system to read there. The installed disk is still covered
+by the SMART/NVMe check. On an installed Celestial system the command covers
+the running installed system, including its mounted Btrfs root.
+
 ## Recovery on the installed disk
 
 During a Calamares install, the target-setup script runs
@@ -370,6 +406,16 @@ The screen is tested with the QEMU harness:
 
     scripts/smoke-calamares-btrfs.sh --stage check   ISO   # install + check
     scripts/smoke-calamares-btrfs.sh --stage recovery -o doc/recovery-mode ISO
+
+The health report has a fast test with mocked command output (no ISO, no root):
+
+    tests/test-health-report.sh
+
+It covers a healthy system, all five problem checks, missing tools and
+unsupported hardware (`not available`), missing `smartctl`, the NVMe fallback
+and a kernel Btrfs error. The recovery gate (`scripts/check-recovery-mode.sh`)
+also checks that the helper is executable and parses, that the screen calls it,
+and that the System health tile is present.
 
 The recovery stage:
 
