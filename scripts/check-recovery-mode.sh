@@ -76,6 +76,7 @@ for f in /usr/local/bin/celestial-recovery \
 	/usr/local/sbin/celestial-recovery-hardware \
 	/usr/local/sbin/celestial-snapshot-rollback \
 	/usr/local/sbin/celestial-iso-update \
+	/usr/local/sbin/celestial-refresh \
 	/etc/calamares/scripts/celestial-recovery-install.sh \
 	/etc/calamares/scripts/celestial-install-complete.sh \
 	/etc/grub.d/42_celestial_recovery; do
@@ -257,6 +258,152 @@ else
 	fail "the reinstall cancelled path is not handled"
 	cat "$tmp/installer-test.err" 2>/dev/null
 fi
+# Drive Refresh Celestial without a display: the plan parser, the refusal on a
+# bad layout, the confirmation text, and the cancelled/failed return path.
+if python3 - "$tmp/celestial-recovery" <<'PY' 2>"$tmp/refresh-test.err"
+import importlib.machinery
+import importlib.util
+import sys
+import types
+
+gi = types.ModuleType('gi')
+gi.require_version = lambda *a, **k: None
+repo = types.ModuleType('gi.repository')
+
+class Stub:
+    def __getattr__(self, name):
+        return Stub()
+    def __call__(self, *a, **k):
+        return Stub()
+
+for name in ('Gtk', 'Gdk', 'Gio', 'GLib', 'Pango', 'Vte'):
+    setattr(repo, name, Stub())
+gi.repository = repo
+sys.modules['gi'] = gi
+sys.modules['gi.repository'] = repo
+
+loader = importlib.machinery.SourceFileLoader('rec', sys.argv[1])
+spec = importlib.util.spec_from_loader('rec', loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+class Widget:
+    def __init__(self):
+        self.text = ''
+        self.label = ''
+        self.visible = True
+    def set_text(self, text):
+        self.text = text
+    def set_label(self, label):
+        self.label = label
+    def set_visible(self, visible):
+        self.visible = visible
+
+class Buffer:
+    def set_text(self, text):
+        self.text = text
+
+class View:
+    def get_buffer(self):
+        return Buffer()
+
+class Fake:
+    def __init__(self):
+        self.busy = False
+        self.target = {'TARGET': '/dev/sda1', 'DISK': '/dev/sda'}
+        self.dlg = None
+        self.lines = []
+        self.prog_title = Widget()
+        self.prog_status = Widget()
+        self.prog_btn = Widget()
+        self.prog_view = View()
+        self.page = None
+        self.reboot_after = False
+        self.prog_back_page = 'trouble'
+        self.task_title = ''
+        self._task_cancelled = False
+    def need_one_target(self):
+        return True
+    def append(self, line):
+        self.lines.append(line)
+        return False
+    def show(self, name):
+        self.page = name
+    def discover_worker(self):
+        pass
+    def run_worker(self, argv, success, reboot):
+        pass
+    def show_dialog(self, title, body, yes, cb, back='Cancel'):
+        self.dlg = (title, body, yes, cb, back)
+    def do_refresh(self):
+        self.page = 'refresh-start'
+
+# Refusal on a missing or different layout: no yes button, nothing changed.
+f = Fake()
+mod.child_proc = lambda argv, timeout=0: 'STATUS=error\nMESSAGE=there is no separate @home subvolume\n'
+mod.Recovery.confirm_refresh(f)
+assert f.dlg[0] == 'Refresh Celestial cannot run', f.dlg[0]
+assert 'no separate @home' in f.dlg[1] and 'Nothing was changed' in f.dlg[1], f.dlg[1]
+assert f.dlg[2] is None, f.dlg[2]
+
+# A valid plan shows what stays and what is replaced, then asks one yes.
+plan = ('STATUS=ok\nTARGET=/dev/sda1\nDISK=/dev/sda\nOLD_VERSION=5.2.1\n'
+        'NEW_VERSION=5.2.2\nUSERS=celestial,other\nHOMES=celestial,other,orphan\n'
+        'ORPHANS=orphan\nMISSING_HOMES=\nSNAPSHOTS=3\nSNAPSHOT_NEXT=4\n'
+        'MISSING_SUBVOLUMES=\nEND\n')
+f = Fake()
+mod.child_proc = lambda argv, timeout=0: plan
+mod.Recovery.confirm_refresh(f)
+title, body, yes, cb, back = f.dlg
+assert title == 'Refresh Celestial 5.2.2?', title
+assert 'Kept:' in body and 'Replaced:' in body, body
+assert '@home' in body and 'celestial, other' in body, body
+assert 'orphan' in body and '#4' in body, body
+assert 'not changed' in body, body
+assert yes == 'Yes, refresh Celestial', yes
+assert cb == f.do_refresh, cb
+
+# Cancelled refresh returns to Recovery Options without a reboot.
+class NoThread:
+    def __init__(self, *a, **k):
+        pass
+    def start(self):
+        pass
+mod.threading.Thread = NoThread
+f = Fake()
+f.task_title = 'Refreshing Celestial'
+mod.Recovery.task_done(f, 130, 'done', True)
+assert f.prog_title.text == 'Refresh cancelled', f.prog_title.text
+assert f.prog_back_page == 'home', f.prog_back_page
+assert f.prog_btn.label == 'Back to Recovery Options', f.prog_btn.label
+assert f.reboot_after is False, f.reboot_after
+assert 'Nothing was changed' in f.prog_status.text, f.prog_status.text
+mod.Recovery.progress_clicked(f)
+assert f.page == 'home', f.page
+
+# A failed refresh also offers Back to Recovery Options, not a reboot.
+f = Fake()
+f.task_title = 'Refreshing Celestial'
+mod.Recovery.task_done(f, 1, 'done', True)
+assert f.prog_title.text == 'Refresh failed', f.prog_title.text
+assert f.prog_btn.label == 'Back to Recovery Options', f.prog_btn.label
+assert f.prog_back_page == 'home', f.prog_back_page
+assert f.reboot_after is False, f.reboot_after
+
+# run_task starts on the progress page and remembers the home back page.
+f = Fake()
+mod.Recovery.run_task(f, 'Refreshing Celestial', ['/bin/true'], 'ok',
+                      reboot=True, back_page='home')
+assert f.page == 'progress', f.page
+assert f.prog_back_page == 'home', f.prog_back_page
+assert f._task_cancelled is False, f._task_cancelled
+PY
+then
+	pass "Refresh Celestial plan, refusal and cancel paths are handled"
+else
+	fail "Refresh Celestial screen flow is not handled"
+	cat "$tmp/refresh-test.err" 2>/dev/null
+fi
 for helper in /usr/local/bin/celestial-health-report \
 	/usr/local/sbin/celestial-recovery-target \
 	/usr/local/sbin/celestial-recovery-repair \
@@ -279,6 +426,22 @@ if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys
 else
 	fail "celestial-iso-update does not compile"
 fi
+cat_of /usr/local/sbin/celestial-refresh >"$tmp/celestial-refresh"
+if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2])' \
+	"$tmp/celestial-refresh" "$tmp/refresh.pyc" 2>/dev/null; then
+	pass "celestial-refresh compiles"
+else
+	fail "celestial-refresh does not compile"
+fi
+refresh=$(cat_of /usr/local/sbin/celestial-refresh)
+for needle in \
+	'@.refresh-new-' "'btrfs', 'subvolume', 'snapshot'" 'before refresh' \
+	'SNAPSHOT_TAKEN=' 'REFRESH=cancelled' 'celestial-snapshot-rollback' \
+	'CELESTIAL_BTRFS_DEV' 'build_fstab' 'merge_accounts' 'never mounted'; do
+	printf '%s' "$refresh" | grep -Fq -- "$needle" &&
+		pass "the refresh helper handles '$needle'" ||
+		fail "the refresh helper does not handle '$needle'"
+done
 iso_update=$(cat_of /usr/local/sbin/celestial-iso-update)
 for needle in 'live/50-celestial.squashfs' 'SNAPSHOT_TAKEN=' \
 	'celestial-snapshot-rollback' 'DENY_PREFIXES' 'not applied'; do
@@ -288,8 +451,9 @@ for needle in 'live/50-celestial.squashfs' 'SNAPSHOT_TAKEN=' \
 done
 for needle in 'Continue' 'Use a device' 'Troubleshoot' 'Turn off' \
 	'Memory test' 'Disk health (SMART)' 'System health' 'Crash reports' \
-	'Update from ISO' 'HEALTH_HELPER' 'health_summary' 'health_loaded' \
-	'/var/log/celestial-crash/'; do
+	'Update from ISO' 'Refresh Celestial' 'REFRESH_HELPER' \
+	'confirm_refresh' 'do_refresh' 'HEALTH_HELPER' 'health_summary' \
+	'health_loaded' '/var/log/celestial-crash/'; do
 	if printf '%s' "$ui" | grep -Fq -- "$needle"; then
 		pass "the screen has '$needle'"
 	else

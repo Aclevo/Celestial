@@ -61,7 +61,7 @@ The top level is a Windows Advanced Startup style menu with four rows:
 | Troubleshoot | Opens the task page below |
 | Turn off | Asks for a yes, then powers the computer off |
 
-**Troubleshoot** has nine tiles, in two columns, plus **Update from ISO** at
+**Troubleshoot** has ten tiles, in two columns, plus **Update from ISO** at
 the bottom right:
 
 | Tile | What it does |
@@ -75,12 +75,13 @@ the bottom right:
 | Memory test | Arms the one-time GRUB entry `celestial-memtest` and restarts into memtest86+ |
 | Disk health (SMART) | Runs a read-only `smartctl` check on the target disk |
 | System health | Runs the read-only system health report (disks, services, memory, file system, free space) |
+| Refresh Celestial | Reinstalls a fresh Celestial system from the medium and keeps `@home`, user accounts and files; see `doc/refresh-celestial.md` |
 | Update from ISO (bottom-right button, key **U**) | Updates Celestial-owned files from a newer ISO after a snapshot; see `doc/iso-update.md` |
 
 **Back** returns from Troubleshoot or Use a device to the top level; on task
 subpages it returns to Troubleshoot. Keys: **1** to **4** select the top
-level rows, **1** to **9** select Troubleshoot tiles in order, **U** opens
-**Update from ISO**, and **Esc** goes
+level rows, **1** to **9** select Troubleshoot tiles in order, **R** opens
+**Refresh Celestial**, **U** opens **Update from ISO**, and **Esc** goes
 back. The existing tasks, keys and confirmations keep their order and text;
 **Restart** and **Shut down** are still on the pages that use them.
 
@@ -346,6 +347,20 @@ Options**. Calamares exits with
 status 0 on cancel, so a marker written by the last install job
 (`/run/celestial-recovery/install-complete`) tells a finished install from a
 cancelled one.
+
+## Refresh Celestial
+
+**Refresh Celestial** is on the **Troubleshoot** page. It installs a fresh
+Celestial root (`@`) from the running medium and keeps the `@home` subvolume,
+user accounts, home files, `/root`, `/etc/sudoers.d`, a few system settings
+and the data subvolumes (`@log`, `@cache`, `@tmp`, `@opt`, `@srv`, `@swap`
+and `@snapshots`). It shows what will be kept and what will be replaced,
+takes a read-only snapshot of `@` first, builds the new root in a staging
+subvolume, and swaps it into place only when it is bootable. A missing or
+different layout is refused with no changes. A cancelled or failed refresh
+offers **Back to Recovery Options** and returns to the main menu without a
+reboot. The full design, safety rules, limits and tests are in
+`doc/refresh-celestial.md`.
 
 ## The size
 

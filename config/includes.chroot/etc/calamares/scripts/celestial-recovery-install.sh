@@ -21,8 +21,13 @@ MEDIA=/run/live/medium
 # Find the btrfs device that holds the target root @. Inside the Calamares
 # chroot /proc/self/mountinfo shows the target mount with root /@ and source
 # /dev/...; findmnt is tried first because it reads the same table.
-dev=
-if command -v findmnt >/dev/null 2>&1; then
+# Refresh Celestial mounts the new root from a staging subvolume, so the
+# caller can name the target device. Without it, detect it from mountinfo.
+dev=${CELESTIAL_BTRFS_DEV:-}
+if [ -n "$dev" ] && [ ! -b "$dev" ]; then
+	die "CELESTIAL_BTRFS_DEV=$dev is not a block device"
+fi
+if [ -z "$dev" ] && command -v findmnt >/dev/null 2>&1; then
 	cand=$(findmnt -no SOURCE / 2>/dev/null || true)
 	case $cand in
 	/dev/*) [ -b "$cand" ] && dev=$cand ;;

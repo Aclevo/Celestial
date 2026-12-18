@@ -15,6 +15,9 @@
 #             boot the installed GRUB entry celestial-recovery and drive the
 #             new top menu, Troubleshoot tiles, SMART, crash reports, memory
 #             test, Continue, Use a device and Turn off
+#   refresh   on a copy of the installed disk, boot the ISO in recovery mode,
+#             run Troubleshoot > Refresh Celestial, then boot the disk and
+#             check that /home and the account stay and @ is fresh
 #   all       the four install stages and the recovery stage (default)
 #
 # No network: -nic none on every boot, and the install reads only the medium.
@@ -864,7 +867,124 @@ recovery_installed_stage() {
 	say "installed-recovery: shots in $OUT ($(ls "$OUT"/*.png 2>/dev/null | wc -l) files)"
 }
 
+refresh_stage() {
+	payload_image
+	local disk=$WORK/refresh.qcow2
+	rm -f "$disk"
+	qemu-img create -q -f qcow2 -b "$(realpath "$DISK")" -F qcow2 \
+		"$disk" || { fail "refresh: cannot make the disk copy"; return; }
+
+	# Write markers into the installed copy: a home file that must stay, an
+	# old root file that must go, and a second account and home.
+	say "refresh: preparing markers on the copy of the installed disk"
+	start_qemu refresh-prep \
+		-drive "file=$disk,format=qcow2,if=ide,index=0" \
+		-drive "file=$WORK/payload.img,format=raw,if=ide,index=1"
+	login_setup
+	serial_run "$OUT/refresh-prep.log" \
+		--cmd "sudo -n sh -c 'printf home > /home/celestial/refresh-home-marker; chown celestial:celestial /home/celestial/refresh-home-marker'" \
+		--cmd "sudo -n touch /etc/celestial-old-marker" \
+		--cmd "sudo -n useradd -m -s /bin/bash other && echo 'other:otherpass' | sudo -n chpasswd" \
+		--cmd "sudo -n sh -c 'printf other > /home/other/refresh-other-marker; chown other:other /home/other/refresh-other-marker'" \
+		--cmd "sudo -n systemctl poweroff" || true
+	qmp quit || true
+	QEMU_PID=
+	check "refresh: the prep wrote the home marker" \
+		"$OUT/refresh-prep.log" 'refresh-home-marker' || true
+
+	say "refresh: booting the ISO in recovery mode on the copy"
+	start_qemu refresh-iso \
+		-drive "file=$disk,format=qcow2,if=ide,index=0" \
+		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
+		-kernel "$WORK/boot/live/vmlinuz" \
+		-initrd "$WORK/boot/live/initrd.img" \
+		-append "boot=live config console=ttyS0,115200 celestial.recovery=1 celestial.console=ttyS0,115200 quiet"
+	if ! qmp wait:'Celestial Recovery':300 shot:50-refresh-home; then
+		fail "refresh: the recovery screen did not start"
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	sleep 30
+	qmp click:640,460 sleep:3
+	if ! qmp wait:'Restore to a snapshot':60 shot:50-refresh-troubleshoot; then
+		fail "refresh: Troubleshoot did not open"
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	# Refresh Celestial is tile 10, bottom right (660,564, 560x96).
+	qmp click:940,612 sleep:3
+	if ! qmp wait:'Refresh Celestial [0-9]':240 shot:51-refresh-confirm; then
+		fail "refresh: the Refresh Celestial confirmation did not open"
+		qmp ocr >"$OUT/refresh-confirm-ocr.txt" 2>&1 || true
+		qmp shot:51-refresh-noconfirm || true
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	qmp ocr >"$OUT/refresh-confirm-ocr.txt" 2>&1 || true
+	check "refresh: the confirm page shows kept items" \
+		"$OUT/refresh-confirm-ocr.txt" 'Kept'
+	check "refresh: the confirm page shows replaced items" \
+		"$OUT/refresh-confirm-ocr.txt" 'Replaced'
+	check "refresh: the confirm page names @home" \
+		"$OUT/refresh-confirm-ocr.txt" '@home'
+	check "refresh: the confirm page lists both accounts" \
+		"$OUT/refresh-confirm-ocr.txt" 'celestial, other'
+	check "refresh: the confirm page shows the pre-refresh snapshot" \
+		"$OUT/refresh-confirm-ocr.txt" 'taken first as #[0-9]+'
+	qmp click:1030,716
+	if ! qmp wait:'Refreshing Celestial.*done':2400 shot:52-refresh-done; then
+		fail "refresh: the refresh did not finish"
+		qmp shot:52-refresh-failed || true
+		qmp quit || true
+		QEMU_PID=
+		return
+	fi
+	qmp ocr >"$OUT/refresh-done-ocr.txt" 2>&1 || true
+	qmp quit || true
+	QEMU_PID=
+	pass "refresh: the refresh finished"
+
+	say "refresh: booting the refreshed disk"
+	start_qemu refresh-check \
+		-drive "file=$disk,format=qcow2,if=ide,index=0" \
+		-drive "file=$WORK/payload.img,format=raw,if=ide,index=1" \
+		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on"
+	# login_setup uses the old password: it proves the account and its shadow
+	# entry survived and still have sudo.
+	login_setup
+	serial_run "$OUT/refresh-check.log" \
+		--cmd "test -e /home/celestial/refresh-home-marker && echo HOMEMARKER=present || echo HOMEMARKER=gone" \
+		--cmd "sudo -n test -e /home/other/refresh-other-marker && echo OTHERMARKER=present || echo OTHERMARKER=gone" \
+		--cmd "test -e /etc/celestial-old-marker && echo OLDMARKER=present || echo OLDMARKER=gone" \
+		--cmd "id other && grep -c '^celestial:' /etc/passwd && grep -c '^other:' /etc/passwd" \
+		--cmd "sudo -n btrfs subvolume list / | grep -E 'before-refresh|refresh-new' || true" \
+		--cmd "printf 'STAGING=%s\\n' \"\$(sudo -n btrfs subvolume list / | grep -c 'path @.refresh-new' || true)\"" \
+		--cmd "sudo -n snapper -c root list | grep -E 'before refresh|after install' || true" \
+		--cmd "sudo sh /mnt/verify-installed-btrfs.sh installed" || true
+	qmp shot:53-refresh-boot quit || true
+	QEMU_PID=
+	check "refresh: the home file stays" "$OUT/refresh-check.log" '^HOMEMARKER=present$'
+	check "refresh: the second user's home file stays" \
+		"$OUT/refresh-check.log" '^OTHERMARKER=present$'
+	check "refresh: the old root file is gone" \
+		"$OUT/refresh-check.log" '^OLDMARKER=gone$'
+	check "refresh: the second account still exists" \
+		"$OUT/refresh-check.log" 'uid=[0-9]+\(other\)'
+	check "refresh: the old root is kept as @.before-refresh" \
+		"$OUT/refresh-check.log" 'path @\.before-refresh-'
+	check "refresh: no staging subvolume is left" \
+		"$OUT/refresh-check.log" '^STAGING=0$'
+	check "refresh: a before-refresh snapshot is listed" \
+		"$OUT/refresh-check.log" 'before refresh 5\.2\.[0-9]+ to 5\.2\.[0-9]+'
+	check "refresh: the verifier found no fault" \
+		"$OUT/refresh-check.log" '^FAILURES=0$'
+}
+
 case $STAGE in
+	refresh) refresh_stage ;;
 	install) install_stage ;;
 	check) check_stage ;;
 	snapshot) snapshot_stage ;;
