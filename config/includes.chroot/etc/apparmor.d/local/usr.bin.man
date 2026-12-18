@@ -1,0 +1,1 @@
+# Local overrides for /usr/bin/man. Keep this file valid AppArmor syntax.

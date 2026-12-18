@@ -926,8 +926,10 @@ class RefreshSession:
     def chroot(self, command, env=None, check=True):
         argv = ['chroot', self.root, '/usr/bin/env',
                 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:'
-                '/sbin:/bin']
+                '/sbin:/bin', 'TMPDIR=/tmp']
         for key, value in (env or {}).items():
+            if key == 'TMPDIR':
+                continue
             argv.append('%s=%s' % (key, value))
         argv.extend(command)
         say('chroot: %s' % ' '.join(command))

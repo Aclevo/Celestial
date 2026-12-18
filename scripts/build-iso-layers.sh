@@ -196,8 +196,37 @@ prepare_initrd() {
 	# initrd file that update-initramfs created in the tree.
 	local f
 	for f in $after; do
-		case " $before " in *" $f "*) ;; *) rm -f "$tree/$f" ;; esac
+		if ! printf '%s\n' "$before" | grep -Fxq -- "$f"; then
+			rm -f "$tree/$f"
+		fi
 	done
+}
+
+ensure_boot_kernel() {
+	local kver kernel initrd stage name=10-kernel src_kernel src_initrd
+	kver=$(cd "$BASE/lib/modules" && ls -1d */ | head -n1 | sed 's|/$||')
+	[ -n "$kver" ] || die "no kernel in $BASE/lib/modules"
+	kernel=$BASE/boot/vmlinuz-$kver
+	initrd=$BASE/boot/initrd.img-$kver
+	if [ -f "$kernel" ] && [ -f "$initrd" ]; then
+		return 0
+	fi
+	src_kernel=$BASEBIN/live/vmlinuz-$kver
+	[ -f "$src_kernel" ] || src_kernel=$BASEBIN/live/vmlinuz
+	[ -f "$src_kernel" ] || die "no live kernel in $BASEBIN/live"
+	src_initrd=$BASEINITRD
+	[ -f "$src_initrd" ] || die "no initrd at $BASEINITRD"
+	STEP "adding the kernel and initrd to $name (base /boot lacked them)"
+	stage=$STAGING/$name
+	rm -rf "$stage"
+	mkdir -p "$STAGING"
+	unsquashfs -no-progress -d "$stage" "$(layer_path "$name")" >/dev/null
+	install -D -m 0644 "$src_kernel" "$stage/boot/vmlinuz-$kver"
+	install -D -m 0644 "$src_initrd" "$stage/boot/initrd.img-$kver"
+	install -D -m 0644 "$src_kernel" "$kernel"
+	install -D -m 0644 "$src_initrd" "$initrd"
+	pack_layer_from_stage "$name" "$stage"
+	rm -rf "$stage"
 }
 
 link_layers_into_binary() {
@@ -297,6 +326,12 @@ cmd_make_base() {
 	mkdir -p "$BASE"
 	cp -a --reflink=auto "$WORK/work/rootfs/." "$BASE"/ 2>/dev/null ||
 		cp -a "$WORK/work/rootfs/." "$BASE"/
+	local kver
+	kver=$(cd "$BASE/lib/modules" && ls -1d */ | head -n1 | sed 's|/$||')
+	[ -f "$BASE/boot/vmlinuz-$kver" ] ||
+		die "base tree has no /boot/vmlinuz-$kver"
+	[ -f "$BASE/boot/initrd.img-$kver" ] ||
+		die "base tree has no /boot/initrd.img-$kver"
 	chmod -R u+w "$WORK/work/rootfs" 2>/dev/null || true
 	rm -rf "$WORK/work/rootfs"
 	mv "$WORK/work/binary" "$BASEBIN"
@@ -354,6 +389,7 @@ cmd_build_iso() {
 	need_base
 	total=$(now)
 	start=$(now)
+	ensure_boot_kernel
 	refresh_initrd_splash
 	STEP "building 50-celestial from config/includes.chroot"
 	build_celestial_layer

@@ -42,6 +42,13 @@ done
 STEP_DIR=$tmp/root
 python3 scripts/layer-tools.py extract-stacked "$STEP_DIR" "${layer_args[@]}"
 
+kver=$(ls -1d "$STEP_DIR"/usr/lib/modules/*/ 2>/dev/null | head -n1 | xargs -r basename)
+[ -n "$kver" ] || die "the stacked view has no kernel modules"
+[ -f "$STEP_DIR/boot/vmlinuz-$kver" ] ||
+	die "the stacked view has no /boot/vmlinuz-$kver"
+[ -f "$STEP_DIR/boot/initrd.img-$kver" ] ||
+	die "the stacked view has no /boot/initrd.img-$kver"
+
 UNPACK=$STEP_DIR/etc/calamares/modules/unpackfs.conf
 [ -f "$UNPACK" ] || die "the stacked view has no unpackfs.conf"
 for name in "${LAYERS[@]}"; do

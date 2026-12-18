@@ -201,6 +201,28 @@ check(open(os.path.join(new, "root/notes.txt")).read() == "root file\n"
 check(any("/etc/hostname" in k for k in kept) and any("/root" in k for k in kept),
       "preserve reports what it kept")
 
+# ---- chroot environment ----------------------------------------------------
+session = mod.RefreshSession.__new__(mod.RefreshSession)
+session.root = "/nonexistent"
+calls = []
+orig_run = mod.subprocess.run
+
+
+def fake_run(argv, **kwargs):
+    calls.append(argv)
+    return type("Proc", (), {"returncode": 0})()
+
+
+mod.subprocess.run = fake_run
+os.environ["TMPDIR"] = "/tmp/user/0"
+try:
+    session.chroot(["/bin/true"])
+finally:
+    mod.subprocess.run = orig_run
+argv = calls[-1]
+check("TMPDIR=/tmp" in argv and argv[-1] == "/bin/true",
+      "chroot sets TMPDIR=/tmp instead of inheriting the caller's TMPDIR")
+
 # ---- bootability guard -----------------------------------------------------
 newboot = os.path.join(tmp, "new-root")
 livebin = os.path.join(tmp, "livebin")
