@@ -70,6 +70,7 @@ echo "check-recovery-mode: ${SQUASHFS:-the source tree}"
 
 # ---- the files ------------------------------------------------------------
 for f in /usr/local/bin/celestial-recovery \
+	/usr/local/bin/celestial-health-report \
 	/usr/local/sbin/celestial-recovery-target \
 	/usr/local/sbin/celestial-recovery-repair \
 	/usr/local/sbin/celestial-recovery-hardware \
@@ -255,7 +256,8 @@ else
 	fail "the reinstall cancelled path is not handled"
 	cat "$tmp/installer-test.err" 2>/dev/null
 fi
-for helper in /usr/local/sbin/celestial-recovery-target \
+for helper in /usr/local/bin/celestial-health-report \
+	/usr/local/sbin/celestial-recovery-target \
 	/usr/local/sbin/celestial-recovery-repair \
 	/usr/local/sbin/celestial-recovery-hardware \
 	/usr/local/sbin/celestial-snapshot-rollback \
@@ -270,7 +272,8 @@ for helper in /usr/local/sbin/celestial-recovery-target \
 	fi
 done
 for needle in 'Continue' 'Use a device' 'Troubleshoot' 'Turn off' \
-	'Memory test' 'Disk health (SMART)' 'Crash reports' \
+	'Memory test' 'Disk health (SMART)' 'System health' 'Crash reports' \
+	'HEALTH_HELPER' 'health_summary' 'health_loaded' \
 	'/var/log/celestial-crash/'; do
 	if printf '%s' "$ui" | grep -Fq -- "$needle"; then
 		pass "the screen has '$needle'"
@@ -396,6 +399,13 @@ complete_sh=$(cat_of /etc/calamares/scripts/celestial-install-complete.sh)
 printf '%s' "$complete_sh" | grep -Fq -- '/run/celestial-recovery/install-complete' &&
 	pass "the install-complete job writes the marker" ||
 	fail "the install-complete job does not write the marker"
+health=$(cat_of /usr/local/bin/celestial-health-report)
+for needle in 'smartctl -H' 'systemctl --failed' 'dmesg' \
+	'btrfs device stats' 'df -Pl' 'NOT AVAILABLE' 'No problems found'; do
+	printf '%s' "$health" | grep -Fq -- "$needle" &&
+		pass "the health report handles '$needle'" ||
+		fail "the health report does not handle '$needle'"
+done
 hardware=$(cat_of /usr/local/sbin/celestial-recovery-hardware)
 printf '%s' "$hardware" | grep -Fq -- 'smartctl -H -A' &&
 	pass "the hardware helper runs smartctl read-only" ||

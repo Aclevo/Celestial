@@ -1,0 +1,343 @@
+#!/bin/sh
+# Celestial system health report.
+#
+# usage: celestial-health-report
+#
+# Read-only checks: disk health (SMART/NVMe), failed systemd services,
+# memory and hardware errors in the kernel log, Btrfs and disk errors, and
+# low disk space. Missing tools or unsupported hardware show "not available"
+# and the other checks still run. Nothing here writes to a disk, changes a
+# setting, mounts anything or starts a test.
+#
+# Output is plain text for people and for the recovery screen:
+#   Summary: ...
+#   <check name> [OK|PROBLEM|NOT AVAILABLE]
+#     <detail line>
+#
+# Celestial Recovery calls this helper as root. Tests set CELESTIAL_HEALTH_PATH
+# to a directory of mock commands.
+set -u
+
+PATH=${CELESTIAL_HEALTH_PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}
+export PATH
+LC_ALL=C
+export LC_ALL
+
+case ${1:-} in
+	'') ;;
+	-h|--help) echo "usage: $0"; exit 0 ;;
+	*) echo "usage: $0" >&2; exit 2 ;;
+esac
+
+BODY=$(mktemp /tmp/celestial-health.XXXXXX) || exit 2
+trap 'rm -f "$BODY"' EXIT INT TERM
+PROBLEMS=
+
+add_problem() {
+	PROBLEMS="${PROBLEMS:+$PROBLEMS
+}$1"
+}
+
+add_d() {
+	d="${d:+$d
+}$1"
+}
+
+add_lines() { # add_lines TEXT - one detail line per input line
+	old_ifs=$IFS
+	IFS='
+'
+	for _l in $1; do
+		[ -n "$_l" ] && add_d "$_l"
+	done
+	IFS=$old_ifs
+}
+
+emit() { # emit LABEL STATUS DETAILS
+	printf '%s [%s]\n' "$1" "$2" >>"$BODY"
+	if [ -n "$3" ]; then
+		printf '%s\n' "$3" | sed '/^[[:space:]]*$/d; s/^/  /' >>"$BODY"
+	fi
+}
+
+# Read the kernel log once for the memory and disk checks. dmesg is tried
+# first; journalctl is the fallback when dmesg is restricted.
+KLOG=
+KLOG_STATUS=unavailable
+if command -v dmesg >/dev/null 2>&1; then
+	if _k=$(timeout 15 dmesg 2>/dev/null) && [ -n "$_k" ]; then
+		KLOG=$_k
+		KLOG_STATUS=ok
+	fi
+fi
+if [ "$KLOG_STATUS" != ok ] && command -v journalctl >/dev/null 2>&1; then
+	if _k=$(timeout 20 journalctl -k -b --no-pager 2>/dev/null) && [ -n "$_k" ]; then
+		KLOG=$_k
+		KLOG_STATUS=ok
+	fi
+fi
+
+check_disks() {
+	label='Disk health (SMART/NVMe)'
+	if ! command -v lsblk >/dev/null 2>&1; then
+		emit "$label" 'NOT AVAILABLE' 'lsblk is not installed'
+		return
+	fi
+	disks=$(lsblk -dnpo NAME,TYPE 2>/dev/null |
+		awk '$2 == "disk" && $1 !~ /(zram|ram|loop)/ { print $1 }')
+	if [ -z "$disks" ]; then
+		emit "$label" 'NOT AVAILABLE' 'no disk found'
+		return
+	fi
+	has_smartctl=0
+	has_nvme=0
+	command -v smartctl >/dev/null 2>&1 && has_smartctl=1
+	command -v nvme >/dev/null 2>&1 && has_nvme=1
+	if [ "$has_smartctl" = 0 ] && [ "$has_nvme" = 0 ]; then
+		emit "$label" 'NOT AVAILABLE' 'smartctl and nvme are not installed'
+		return
+	fi
+	d=
+	checked=0
+	failed=0
+	for disk in $disks; do
+		res=na
+		msg=
+		if [ "$has_smartctl" = 1 ]; then
+			out=$(timeout 15 smartctl -H "$disk" 2>&1 || true)
+			case "$out" in
+			*FAILED*)
+				res=fail
+				msg='health check FAILED' ;;
+			*)
+				if printf '%s\n' "$out" |
+					grep -qE 'PASSED|SMART Health Status:[[:space:]]*OK|healthy'; then
+					res=ok
+					msg='healthy (SMART passed)'
+				fi ;;
+			esac
+		fi
+		if [ "$res" = na ] && [ "$has_nvme" = 1 ]; then
+			case "$disk" in
+			/dev/nvme*)
+				out=$(timeout 15 nvme smart-log "$disk" 2>&1 || true)
+				cw=$(printf '%s\n' "$out" | awk -F: '
+					/^critical_warning/ {
+						gsub(/[[:space:]]/, "", $2);
+						print $2; exit
+					}')
+				if [ -n "$cw" ]; then
+					if [ "$cw" = 0 ]; then
+						res=ok
+						msg='healthy (NVMe)'
+					else
+						res=fail
+						msg="critical warning $cw"
+					fi
+				fi ;;
+			esac
+		fi
+		if [ "$res" = fail ]; then
+			add_d "$disk: $msg"
+			failed=1
+			checked=1
+		elif [ "$res" = ok ]; then
+			add_d "$disk: $msg"
+			checked=1
+		else
+			add_d "$disk: not available (no S.M.A.R.T. data)"
+		fi
+	done
+	if [ "$failed" = 1 ]; then
+		add_problem "$label"
+		st=PROBLEM
+	elif [ "$checked" = 1 ]; then
+		st=OK
+	else
+		st='NOT AVAILABLE'
+	fi
+	emit "$label" "$st" "$d"
+}
+
+check_services() {
+	label='Failed systemd services'
+	if ! command -v systemctl >/dev/null 2>&1; then
+		emit "$label" 'NOT AVAILABLE' 'systemctl is not installed'
+		return
+	fi
+	out=$(timeout 15 systemctl --failed --no-legend --plain 2>&1)
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		reason=$(printf '%s\n' "$out" | sed '/^[[:space:]]*$/d' | head -1)
+		emit "$label" 'NOT AVAILABLE' "${reason:-systemctl failed}"
+		return
+	fi
+	units=$(printf '%s\n' "$out" | sed '/^[[:space:]]*$/d' | head -10)
+	if [ -n "$units" ]; then
+		add_problem "$label"
+		d=
+		add_lines "$units"
+		emit "$label" 'PROBLEM' "$d"
+	else
+		emit "$label" 'OK' 'no failed services'
+	fi
+}
+
+check_memory() {
+	label='Memory and hardware errors (kernel log)'
+	if [ "$KLOG_STATUS" != ok ]; then
+		emit "$label" 'NOT AVAILABLE' \
+			'the kernel log cannot be read (run as root)'
+		return
+	fi
+	hits=$(printf '%s\n' "$KLOG" |
+		grep -iE 'hardware error|machine check|memory failure|uncorrect(ed|able)|ecc error|pcie bus error' |
+		head -5)
+	if [ -n "$hits" ]; then
+		add_problem "$label"
+		d=
+		add_lines "$hits"
+		emit "$label" 'PROBLEM' "$d"
+	else
+		emit "$label" 'OK' 'no memory or hardware errors in the kernel log'
+	fi
+}
+
+check_btrfs() {
+	label='File system and disk errors (Btrfs/kernel)'
+	d=
+	checked=0
+	failed=0
+	mounts=
+	if command -v findmnt >/dev/null 2>&1; then
+		mounts=$(timeout 10 findmnt -rn -t btrfs -o TARGET 2>/dev/null || true)
+	fi
+	if [ -n "$mounts" ]; then
+		if ! command -v btrfs >/dev/null 2>&1; then
+			add_d 'Btrfs stats not available (btrfs is not installed)'
+		else
+			old_ifs=$IFS
+			IFS='
+'
+			for mp in $mounts; do
+				out=$(timeout 15 btrfs device stats "$mp" 2>&1)
+				rc=$?
+				if [ "$rc" -ne 0 ]; then
+					reason=$(printf '%s\n' "$out" |
+						sed '/^[[:space:]]*$/d' | head -1)
+					add_d "$mp: not available (${reason:-btrfs failed})"
+					continue
+				fi
+				checked=1
+				badlines=$(printf '%s\n' "$out" | awk '
+					/^\[/ {
+						n = $NF
+						if (n ~ /^[0-9]+$/ && n + 0 > 0)
+							print
+					}' | head -5)
+				if [ -n "$badlines" ]; then
+					failed=1
+					add_d "$mp: errors reported"
+					old_ifs2=$IFS
+					IFS='
+'
+					for bl in $badlines; do
+						[ -n "$bl" ] && add_d "$bl"
+					done
+					IFS=$old_ifs2
+				else
+					add_d "$mp: no device errors"
+				fi
+			done
+			IFS=$old_ifs
+		fi
+	else
+		add_d 'no mounted Btrfs file system'
+	fi
+	if [ "$KLOG_STATUS" = ok ]; then
+		kbad=$(printf '%s\n' "$KLOG" |
+			grep -iE 'btrfs.*(error|critical|corrupt|csum|failed)|csum failed|blk_update_request|critical medium error|buffer i/o error|i/o error, dev' |
+			head -5)
+		if [ -n "$kbad" ]; then
+			failed=1
+			add_d 'kernel log:'
+			add_lines "$kbad"
+		fi
+	elif [ -z "$mounts" ]; then
+		add_d 'Btrfs stats and the kernel log are not available'
+	fi
+	if [ "$failed" = 1 ]; then
+		add_problem "$label"
+		st=PROBLEM
+	elif [ "$checked" = 1 ] || [ "$KLOG_STATUS" = ok ]; then
+		st=OK
+	else
+		st='NOT AVAILABLE'
+	fi
+	emit "$label" "$st" "$d"
+}
+
+check_space() {
+	label='Low disk space'
+	if ! command -v df >/dev/null 2>&1; then
+		emit "$label" 'NOT AVAILABLE' 'df is not installed'
+		return
+	fi
+	out=$(timeout 15 df -Pl -x tmpfs -x devtmpfs -x squashfs \
+		-x overlay -x efivarfs 2>/dev/null || true)
+	[ -n "$out" ] || out=$(timeout 15 df -Pl 2>/dev/null || true)
+	data=$(printf '%s\n' "$out" | awk 'NR > 1 && NF >= 6')
+	if [ -z "$data" ]; then
+		emit "$label" 'NOT AVAILABLE' 'no local file system to check'
+		return
+	fi
+	rows=$(printf '%s\n' "$out" | awk '
+		NR > 1 && NF >= 6 {
+			pct = $5
+			gsub(/%/, "", pct)
+			if (pct ~ /^[0-9]+$/ && pct + 0 >= 90 && !seen[$1]++) {
+				print
+			}
+		}')
+	if [ -n "$rows" ]; then
+		add_problem "$label"
+		d=
+		old_ifs=$IFS
+		IFS='
+'
+		for r in $rows; do
+			mp=$(printf '%s\n' "$r" | awk '{ print $6 }')
+			pct=$(printf '%s\n' "$r" |
+				awk '{ gsub(/%/, "", $5); print $5 }')
+			avail=$(printf '%s\n' "$r" | awk '{ print $4 }')
+			add_d "$mp is ${pct}% full (${avail} KiB available)"
+		done
+		IFS=$old_ifs
+		emit "$label" 'PROBLEM' "$d"
+	else
+		emit "$label" 'OK' 'no local file system is more than 90% full'
+	fi
+}
+
+check_disks
+check_services
+check_memory
+check_btrfs
+check_space
+
+if [ -z "$PROBLEMS" ]; then
+	SUMMARY='No problems found'
+else
+	count=$(printf '%s\n' "$PROBLEMS" | grep -c .)
+	list=$(printf '%s\n' "$PROBLEMS" |
+		awk 'BEGIN { ORS = "" } NR > 1 { print ", " } { print } END { print "" }')
+	if [ "$count" -eq 1 ]; then
+		word=problem
+	else
+		word=problems
+	fi
+	SUMMARY="$count $word found: $list"
+fi
+printf 'Summary: %s\n' "$SUMMARY"
+cat "$BODY"
+exit 0

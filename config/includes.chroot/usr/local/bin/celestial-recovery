@@ -32,6 +32,7 @@ except (ValueError, ImportError):
 TARGET_HELPER = '/usr/local/sbin/celestial-recovery-target'
 REPAIR_HELPER = '/usr/local/sbin/celestial-recovery-repair'
 HARDWARE_HELPER = '/usr/local/sbin/celestial-recovery-hardware'
+HEALTH_HELPER = '/usr/local/bin/celestial-health-report'
 LOCK = '/run/lock/celestial-recovery.lock'
 SESSION = '/run/celestial-recovery/session.log'
 INSTALL_COMPLETE = '/run/celestial-recovery/install-complete'
@@ -68,6 +69,8 @@ row { padding: 8px; }
 row:selected { background-color: #2d3743; }
 label.row { color: #dbe4ee; font-size: 14px; }
 label.rowoff { color: #7c8794; font-size: 14px; }
+label.good { color: #7ecf8f; font-size: 24px; font-weight: bold; }
+label.bad { color: #f0a674; font-size: 24px; font-weight: bold; }
 """
 
 
@@ -145,6 +148,7 @@ class Recovery:
         self.build_device()
         self.build_trouble()
         self.build_snapshots()
+        self.build_health()
         self.build_dialog()
         self.build_progress()
         self.build_repair()
@@ -268,14 +272,17 @@ class Recovery:
              'Test the memory with memtest86+ on the next restart.'),
             ('smart', 'Disk health (SMART)',
              'Read SMART health and key attributes of the target disk.'),
+            ('health', 'System health',
+             'Check disks, services, memory, file system and free space.'),
         ]
-        places = [(80, 160), (660, 160), (80, 282), (660, 282),
-                  (80, 404), (660, 404), (80, 526), (660, 526)]
+        places = [(80, 140), (660, 140), (80, 246), (660, 246),
+                  (80, 352), (660, 352), (80, 458), (660, 458),
+                  (80, 564)]
         for i, (key, title, sub) in enumerate(tiles):
             btn = self.make_tile(title, sub,
                                  lambda k=key: self.on_tile(None, k))
             x, y = places[i]
-            put(f, btn, x, y, 560, 112)
+            put(f, btn, x, y, 560, 96)
         back = button('Back')
         back.connect('clicked', lambda *_: self.show('home'))
         put(f, back, 80, 690, 160, 52)
@@ -303,6 +310,31 @@ class Recovery:
         self.restore_btn.connect('clicked', self.on_restore_clicked)
         put(f, self.restore_btn, 880, 690, 320, 52)
         self.stack.add_named(f, 'snapshots')
+
+    def build_health(self):
+        f = page()
+        put(f, text_label('System health', 'page-title'), 80, 36)
+        self.health_summary = text_label('Reading the health report...',
+                                         'good', 1120)
+        put(f, self.health_summary, 80, 86)
+        self.health_note = text_label('Read-only checks. Nothing is written.',
+                                      'status', 1120)
+        put(f, self.health_note, 80, 130)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.health_view = Gtk.TextView()
+        self.health_view.set_editable(False)
+        self.health_view.set_cursor_visible(False)
+        self.health_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sw.add(self.health_view)
+        put(f, sw, 80, 168, 1120, 490)
+        back = button('Back')
+        back.connect('clicked', lambda *_: self.show('trouble'))
+        put(f, back, 80, 690, 160, 52)
+        again = button('Check again')
+        again.connect('clicked', lambda *_: self.open_health())
+        put(f, again, 960, 690, 240, 52)
+        self.stack.add_named(f, 'health')
 
     def build_dialog(self):
         f = page()
@@ -568,11 +600,11 @@ class Recovery:
         key = Gdk.keyval_name(event.keyval) or ''
         top = ['continue', 'device', 'trouble', 'off']
         trouble = ['restore', 'repair', 'terminal', 'rootshell', 'logs',
-                   'reinstall', 'memtest', 'smart']
+                   'reinstall', 'memtest', 'smart', 'health']
         if name == 'home' and key in '1234':
             self.on_tile(None, top[int(key) - 1])
             return True
-        if name == 'trouble' and key in '12345678':
+        if name == 'trouble' and key in '123456789':
             self.on_tile(None, trouble[int(key) - 1])
             return True
         if key == 'Escape':
@@ -583,7 +615,7 @@ class Recovery:
                 self.show('home')
                 return True
             if name in ('snapshots', 'repair', 'logs', 'crashes',
-                        'terminal'):
+                        'terminal', 'health'):
                 self.show('trouble')
                 return True
             if name not in ('home', 'terminal'):
@@ -618,6 +650,8 @@ class Recovery:
             self.confirm_memtest()
         elif key == 'smart':
             self.confirm_smart()
+        elif key == 'health':
+            self.open_health()
 
     # ---- top level: continue, use a device, hardware checks --------------
     def confirm_continue(self):
@@ -745,6 +779,53 @@ class Recovery:
                       [HARDWARE_HELPER, 'smart', self.target['TARGET']],
                       'The disk health check finished. Read the result above.',
                       reboot=False)
+
+    # ---- system health report ---------------------------------------------
+    def open_health(self):
+        if self.busy:
+            return
+        self.show('health')
+        self.health_summary.set_text('Checking the system...')
+        ctx = self.health_summary.get_style_context()
+        ctx.remove_class('bad')
+        ctx.add_class('good')
+        self.health_note.set_text('Read-only checks are running. Nothing is '
+                                  'written.')
+        self.health_view.get_buffer().set_text('')
+        threading.Thread(target=self.load_health, daemon=True).start()
+
+    def load_health(self):
+        out = child_proc([HEALTH_HELPER], timeout=180)
+        GLib.idle_add(self.health_loaded, out)
+
+    def health_loaded(self, text):
+        summary = None
+        details = []
+        for line in text.splitlines():
+            if line.startswith('Summary: '):
+                summary = line[len('Summary: '):]
+            else:
+                details.append(line)
+        ctx = self.health_summary.get_style_context()
+        if summary is None:
+            self.health_summary.set_text('The health report could not be read')
+            ctx.remove_class('good')
+            ctx.add_class('bad')
+            self.health_note.set_text('The helper did not return a report. '
+                                      'Read the text below.')
+            details = [text.strip()] if text.strip() else []
+        else:
+            self.health_summary.set_text(summary)
+            if summary.startswith('No problems'):
+                ctx.remove_class('bad')
+                ctx.add_class('good')
+            else:
+                ctx.remove_class('good')
+                ctx.add_class('bad')
+            self.health_note.set_text('Read-only report. Nothing was written. '
+                                      'Details are below.')
+        self.health_view.get_buffer().set_text('\n'.join(details).strip())
+        return False
 
     # ---- snapshot restore -------------------------------------------------
     def open_restore(self):
