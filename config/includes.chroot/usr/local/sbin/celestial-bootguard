@@ -148,11 +148,13 @@ snapshot_valid() {
 	[ -d "$SNAPSHOTS/$n/snapshot/etc" ] || return 1
 	[ "$(btrfs property get -t s "$SNAPSHOTS/$n/snapshot" ro 2>/dev/null || true)" = "ro=true" ] ||
 		return 1
-	ls "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* >/dev/null 2>&1 || return 1
-	for i in "$SNAPSHOTS/$n/snapshot"/boot/initrd.img-*; do
-		[ -f "$i" ] && return 0
-	done
-	return 1
+	# A snapshot needs a kernel with its matching initrd to be bootable.
+	kernel=$(ls -1 "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* 2>/dev/null |
+		sort -V | tail -1 || true)
+	[ -n "$kernel" ] || return 1
+	kver=${kernel##*/vmlinuz-}
+	[ -f "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ] || return 1
+	return 0
 }
 
 snapshot_numbers_desc() {

@@ -79,6 +79,8 @@ echo "check-boot-guard: ${SQUASHFS:-the source tree}"
 check_exec /usr/local/sbin/celestial-bootguard
 check_exec /usr/local/bin/celestial-safe-mode
 check_exec /etc/grub.d/42_celestial_safe_mode
+check_exec /usr/local/sbin/celestial-last-good-snapshot
+check_exec /etc/grub.d/43_celestial_last_good_snapshot
 for f in /etc/systemd/system/celestial-boot-record.service \
 	/etc/systemd/system/celestial-boot-success.service \
 	/etc/systemd/system.conf.d/50-celestial-watchdog.conf; do
@@ -95,7 +97,9 @@ check_link /etc/systemd/system/graphical.target.wants/celestial-boot-success.ser
 tmp=$(mktemp -d)
 for f in /usr/local/sbin/celestial-bootguard \
 	/usr/local/bin/celestial-safe-mode \
+	/usr/local/sbin/celestial-last-good-snapshot \
 	/etc/grub.d/42_celestial_safe_mode \
+	/etc/grub.d/43_celestial_last_good_snapshot \
 	/etc/grub.d/41_celestial_snapshots; do
 	cat_of "$f" >"$tmp/$(basename "$f")"
 	if sh -n "$tmp/$(basename "$f")" 2>/dev/null; then
@@ -197,6 +201,39 @@ printf '%s' "$snap" | grep -Fq -- '--id celestial-snapshots' &&
 printf '%s' "$guard" | grep -Fq -- '${prefix:+$prefix>}' &&
 	pass "bootguard builds the submenu>entry path" ||
 	fail "bootguard does not build a submenu path"
+
+# ---- last good snapshot GRUB entry ----------------------------------------
+lastgen=$(cat_of /etc/grub.d/43_celestial_last_good_snapshot)
+for needle in "Celestial (last good snapshot)" \
+	'--id celestial-last-good-snapshot' \
+	'/usr/local/sbin/celestial-last-good-snapshot' \
+	'rootflags=subvol=@snapshots/$n/snapshot' \
+	'/@snapshots/$n/snapshot/boot/vmlinuz-$ver' \
+	'/@snapshots/$n/snapshot/boot/initrd.img-$ver' \
+	'ro quiet splash' 'exit 0'; do
+	printf '%s' "$lastgen" | grep -Fq -- "$needle" &&
+		pass "last-good-snapshot entry has '$needle'" ||
+		fail "last-good-snapshot entry is missing '$needle'"
+done
+# The snapshot entry must never write @ or change the root subvolume.
+if printf '%s' "$lastgen" | grep -Ev '^[[:space:]]*#' |
+	grep -Eq 'subvol=@([[:space:]]|$)|celestial-snapshot-rollback[[:space:]]'; then
+	fail "last-good-snapshot entry boots @ or rolls back automatically"
+else
+	pass "last-good-snapshot entry leaves @ unchanged"
+fi
+pick=$(cat_of /usr/local/sbin/celestial-last-good-snapshot)
+for needle in 'bad_snapshots' 'ro=true' '"$snap/etc"' \
+	'boot/vmlinuz-$_k' 'boot/initrd.img-$_k' 'sort -V -r' \
+	'DESCRIPTION=' 'exit 1'; do
+	printf '%s' "$pick" | grep -Fq -- "$needle" &&
+		pass "snapshot picker handles '$needle'" ||
+		fail "snapshot picker does not handle '$needle'"
+done
+# The boot guard must also require a matching initrd for a bootable snapshot.
+printf '%s' "$guard" | grep -Fq -- 'initrd.img-$kver' &&
+	pass "boot guard requires a matching kernel and initrd" ||
+	fail "boot guard does not require a matching initrd"
 
 # ---- watchdog -------------------------------------------------------------
 wd=$(cat_of /etc/systemd/system.conf.d/50-celestial-watchdog.conf)

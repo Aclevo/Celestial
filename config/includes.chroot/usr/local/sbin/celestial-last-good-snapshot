@@ -1,0 +1,103 @@
+#!/bin/sh
+# Pick the newest complete, bootable root snapshot for the GRUB
+# "Celestial (last good snapshot)" entry.
+#
+# usage: celestial-last-good-snapshot [--snapshots DIR] [--state FILE]
+#
+# On success prints key=value lines and exits 0:
+#   SNAPSHOT=<number>
+#   VERSION=<kernel version>
+#   DESCRIPTION=<snapper description>
+# With no usable snapshot it prints nothing and exits 1.
+#
+# A snapshot is usable when it has info.xml, a read-only snapshot subvolume,
+# /etc, and a kernel /boot/vmlinuz-V with its matching /boot/initrd.img-V.
+# Snapshots listed in bad_snapshots of the boot guard state are skipped.
+# Snapshots are checked from the highest number down, so the newest usable
+# snapshot wins: normally the pre-update snapshot made before a bad update, or
+# the newest snapshot known good by the boot guard.
+set -u
+
+PATH=${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+SNAPSHOTS=${CELESTIAL_SNAPSHOTS_DIR:-/.snapshots}
+STATE=${CELESTIAL_BOOTGUARD_STATE:-/var/log/celestial-bootguard/state}
+
+while [ $# -gt 0 ]; do
+	case $1 in
+	--snapshots)
+		[ $# -ge 2 ] || exit 2
+		SNAPSHOTS=$2
+		shift
+		;;
+	--snapshots=*) SNAPSHOTS=${1#--snapshots=} ;;
+	--state)
+		[ $# -ge 2 ] || exit 2
+		STATE=$2
+		shift
+		;;
+	--state=*) STATE=${1#--state=} ;;
+	-h | --help)
+		sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+		exit 0
+		;;
+	*)
+		echo "usage: $0 [--snapshots DIR] [--state FILE]" >&2
+		exit 2
+		;;
+	esac
+	shift
+done
+
+field() { # field TAG FILE
+	sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" "$2" 2>/dev/null | head -1
+}
+
+bad_list=
+if [ -r "$STATE" ]; then
+	while IFS='=' read -r k v; do
+		[ "$k" = bad_snapshots ] && bad_list=$v
+	done <"$STATE"
+fi
+is_bad() {
+	case " $bad_list " in *" $1 "*) return 0 ;; esac
+	return 1
+}
+
+# Print the newest kernel version in SNAP that has both vmlinuz-V and
+# initrd.img-V. Return 1 when there is no such pair.
+kernel_with_initrd() { # kernel_with_initrd SNAP
+	_snap=$1
+	for _k in $(ls -1 "$_snap"/boot/vmlinuz-* 2>/dev/null |
+		sed 's|.*/vmlinuz-||' | sort -V -r); do
+		[ -f "$_snap/boot/vmlinuz-$_k" ] || continue
+		[ -f "$_snap/boot/initrd.img-$_k" ] || continue
+		printf '%s\n' "$_k"
+		return 0
+	done
+	return 1
+}
+
+[ -d "$SNAPSHOTS" ] || exit 1
+
+for n in $(ls -1d "$SNAPSHOTS"/[0-9]* 2>/dev/null | sed 's|.*/||' | sort -rn); do
+	dir=$SNAPSHOTS/$n
+	snap=$dir/snapshot
+	[ -d "$dir" ] || continue
+	[ -f "$dir/info.xml" ] || continue
+	[ -d "$snap" ] || continue
+	[ -d "$snap/etc" ] || continue
+	[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ] ||
+		continue
+	ver=$(kernel_with_initrd "$snap") || continue
+	is_bad "$n" && continue
+	desc=$(field description "$dir/info.xml")
+	[ -n "$desc" ] || desc="snapshot $n"
+	printf 'SNAPSHOT=%s\n' "$n"
+	printf 'VERSION=%s\n' "$ver"
+	printf 'DESCRIPTION=%s\n' "$desc"
+	exit 0
+done
+
+exit 1

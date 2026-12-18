@@ -81,6 +81,10 @@ test_fast_startup_selftest:
 test_iso_update:
 	bash tests/test-iso-update.sh
 
+.PHONY: test_last_good_snapshot # fast: check the GRUB last-good-snapshot entry and picker
+test_last_good_snapshot:
+	bash tests/test-last-good-snapshot.sh
+
 .PHONY: check # run all ten gates against an existing squashfs (SQUASHFS=...)
 check: check_modes check_startup check_recovery check_restart_options check_crash_ui check_boot_guard check_pre_update_snapshot
 	./scripts/check-package-manifest.sh "$(SQUASHFS)" "$(MANIFEST)"
