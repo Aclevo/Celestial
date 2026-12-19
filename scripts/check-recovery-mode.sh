@@ -71,6 +71,7 @@ echo "check-recovery-mode: ${SQUASHFS:-the source tree}"
 # ---- the files ------------------------------------------------------------
 for f in /usr/local/bin/celestial-recovery \
 	/usr/local/bin/celestial-health-report \
+	/usr/local/sbin/celestial-initramfs \
 	/usr/local/sbin/celestial-recovery-target \
 	/usr/local/sbin/celestial-recovery-repair \
 	/usr/local/sbin/celestial-recovery-hardware \
@@ -508,7 +509,7 @@ for needle in /run/live/medium '^ID=celestial' 'on_live_disk' \
 		fail "the target helper does not handle '$needle'"
 done
 repair=$(cat_of /usr/local/sbin/celestial-recovery-repair)
-for needle in 'grub-install' 'update-grub' 'update-initramfs' \
+for needle in 'grub-install' 'update-grub' 'dracut' 'celestial-initramfs' \
 	'btrfs check --readonly' 'ensure_target'; do
 	printf '%s' "$repair" | grep -Fq -- "$needle" &&
 		pass "the repair helper handles '$needle'" ||

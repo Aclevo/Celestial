@@ -178,8 +178,10 @@ A scrub writes a corrected block only when a second copy exists; on one disk it
 finds errors and cannot repair them. There is no `btrfs check --repair` button:
 it can destroy data. Use a terminal and advice for that case.
 
-**Rebuild the initramfs.** Runs `update-initramfs -u -k all` inside the
-installed system. Only its `/boot` changes.
+**Rebuild the initramfs.** Runs `celestial-initramfs` (dracut) for every
+installed kernel inside the installed system; older installations that still
+carry initramfs-tools use `update-initramfs -u -k all` instead. Only its
+`/boot` changes.
 
 ## Terminal, root shell and logs
 

@@ -85,6 +85,28 @@ KVER=$(cd "$TREE/lib/modules" && ls -1d */ | head -1)
 KVER=${KVER%/}
 [ -n "$KVER" ] || die "no kernel in $TREE/lib/modules"
 
+# Celestial keeps /usr/share/fonts/Plymouth*.ttf links in the live root for
+# Plymouth text after the root switch. While initramfs-tools runs its plymouth
+# hook, fc-match can pick that link as the default font, and the hook's own
+# ln -s .../Plymouth.ttf then fails with "File exists". Hide the links for the
+# hook and put them back when this script exits; the initrd gets its own links.
+FONT_BACKUP=$(mktemp -d /var/tmp/celestial-plymouth-fonts.XXXXXX) ||
+	die "cannot create the font backup directory"
+FONT_LINKS=
+restore_font_links() {
+	for link in $FONT_LINKS; do
+		[ -e "$FONT_BACKUP/${link##*/}" ] && mv "$FONT_BACKUP/${link##*/}" "$link"
+	done
+	rmdir "$FONT_BACKUP" 2>/dev/null || true
+}
+trap restore_font_links EXIT
+for link in "$TREE/usr/share/fonts/Plymouth.ttf" "$TREE/usr/share/fonts/Plymouth-monospace.ttf"; do
+	if [ -L "$link" ]; then
+		mv "$link" "$FONT_BACKUP/"
+		FONT_LINKS="$FONT_LINKS $link"
+	fi
+done
+
 echo "I: rebuilding the initrd for $KVER in the container"
 podman run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
 	-v "$TREE":/tree -e KVER="$KVER" "$TOOL_IMAGE" bash -c '

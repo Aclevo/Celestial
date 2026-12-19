@@ -133,7 +133,7 @@ delivered as `/usr/share/plymouth/themes/celestial/` plus
 `/usr/share/plymouth/plymouthd.defaults` (and
 `/etc/default/grub.d/99-celestial-splash.cfg` adds `splash` without `quiet`),
 so after the update run both
-`sudo update-grub` and `sudo update-initramfs -u -k all`. They need no new
+`sudo update-grub` and `sudo celestial-initramfs` (dracut). They need no new
 package, subvolume or `fstab` change. See `doc/last-good-snapshot/README.md`,
 `doc/grub-theme/README.md` and `doc/boot-screen/README.md`.
 

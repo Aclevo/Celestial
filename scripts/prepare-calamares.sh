@@ -111,6 +111,15 @@ install_tree() {
 			sort -k2 > /apt-cache/sources.sha256 || true
 		# shellcheck disable=SC2086
 		chroot /tree apt-get $APT_OPTS install -y --no-upgrade --no-install-recommends $PKGS
+		# dracut cannot be installed into the live tree: the Debian dracut
+		# package conflicts with initramfs-tools, and the live ISO needs
+		# initramfs-tools (and live-boot) for its live initrd. Download the
+		# packages instead and ship them for the Calamares target setup to
+		# install into the installed system, where dracut replaces
+		# initramfs-tools. That setup also removes them after installing.
+		mkdir -p /tree/usr/share/celestial/install-packages
+		chroot /tree sh -c "cd /usr/share/celestial/install-packages && apt-get $APT_OPTS download dracut dracut-core"
+		chmod 0644 /tree/usr/share/celestial/install-packages/*.deb
 		cp /tree/var/cache/apt/archives/*.deb /apt-cache/ 2>/dev/null || true
 		chroot /tree apt-get clean
 		rm -rf /tree/var/lib/apt/lists/* /tree/var/cache/apt/archives/*.deb
@@ -131,7 +140,11 @@ install_tree() {
 		grep -q "^Package: $pkg\$" "$rootfs/var/lib/dpkg/status" ||
 			die "$pkg is not installed in the tree"
 	done
-	echo "I: installed: calamares $(awk '/^Package: calamares$/{f=1} f&&/^Version: /{print $2; exit}' "$rootfs/var/lib/dpkg/status"), btrfs-progs, snapper, squashfs-tools, grub-pc-bin, grub-efi-amd64-bin, efibootmgr, and the restart-options packages"
+	compgen -G "$rootfs/usr/share/celestial/install-packages/dracut_*.deb" >/dev/null ||
+		die "no dracut package in the offline target package set"
+	compgen -G "$rootfs/usr/share/celestial/install-packages/dracut-core_*.deb" >/dev/null ||
+		die "no dracut-core package in the offline target package set"
+	echo "I: installed: calamares $(awk '/^Package: calamares$/{f=1} f&&/^Version: /{print $2; exit}' "$rootfs/var/lib/dpkg/status"), btrfs-progs, snapper, squashfs-tools, zstd, grub-pc-bin, grub-efi-amd64-bin, efibootmgr, and the restart-options packages; shipped $(basename "$rootfs"/usr/share/celestial/install-packages/*.deb | tr '\n' ' ')for the installed system's dracut initramfs"
 }
 
 prepare_binary() {

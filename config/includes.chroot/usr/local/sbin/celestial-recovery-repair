@@ -121,8 +121,23 @@ cmd_initramfs() {
 	dev=$1
 	mount_root "$dev"
 	trap unmount_root EXIT
-	say "rebuilding the initramfs for every installed kernel"
-	run chroot "$ROOT" update-initramfs -u -k all || die "update-initramfs failed"
+	say "rebuilding the initramfs for every installed kernel with dracut"
+	if [ -x "$ROOT/usr/local/sbin/celestial-initramfs" ]; then
+		run chroot "$ROOT" /usr/local/sbin/celestial-initramfs || die "celestial-initramfs failed"
+	elif chroot "$ROOT" sh -c 'command -v dracut >/dev/null 2>&1'; then
+		for dir in "$ROOT"/lib/modules/*; do
+			[ -d "$dir" ] || continue
+			kver=${dir##*/}
+			[ -f "$ROOT/boot/vmlinuz-$kver" ] || continue
+			run chroot "$ROOT" dracut --force --kver "$kver" "/boot/initrd.img-$kver" ||
+				die "dracut failed for $kver"
+		done
+	elif chroot "$ROOT" sh -c 'command -v update-initramfs >/dev/null 2>&1'; then
+		# Older 5.3.0 installs predate dracut and carry initramfs-tools.
+		run chroot "$ROOT" update-initramfs -u -k all || die "update-initramfs failed"
+	else
+		die "no dracut or initramfs-tools in the installed system"
+	fi
 	ls -l "$ROOT"/boot/initrd.img-* 2>/dev/null || true
 	say "initramfs rebuilt"
 }

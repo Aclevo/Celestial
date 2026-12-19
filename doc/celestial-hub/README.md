@@ -93,8 +93,8 @@ dialog. Every control has a visible text label.
   (read-only), shows the plan in a confirmation with what changes, what
   stays and how to undo, then runs `celestial-iso-update apply --source FILE
   --yes` in a progress dialog with a log and result. After success it says
-  to run `sudo update-grub` and `sudo update-initramfs -u -k all`, then
-  reboot, and names the snapshot rollback point.
+  to run `sudo update-grub` and `sudo celestial-initramfs`, then reboot,
+  and names the snapshot rollback point.
 
 ## Safety and authentication
 

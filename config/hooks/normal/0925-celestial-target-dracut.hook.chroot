@@ -1,0 +1,24 @@
+#!/bin/sh
+# Download the dracut packages for the installed system into the live image.
+#
+# Celestial's live ISO keeps initramfs-tools for its live-boot initrd, and
+# Debian's dracut package conflicts with initramfs-tools, so dracut cannot be
+# installed into the live root filesystem directly. The .deb files are placed
+# in /usr/share/celestial/install-packages; Calamares' target setup installs
+# them into the installed system, where they replace initramfs-tools as the
+# initramfs generator. zstd is an active package in calamares.list.chroot.
+set -e
+echo "I: running $0"
+
+dir=/usr/share/celestial/install-packages
+mkdir -p "$dir"
+cd "$dir"
+apt-get download dracut dracut-core
+chmod 0644 "$dir"/*.deb
+for f in "$dir"/dracut_*.deb "$dir"/dracut-core_*.deb; do
+	[ -f "$f" ] || {
+		echo "E: $f is missing after apt-get download" >&2
+		exit 1
+	}
+	echo "I: shipped $(basename "$f") for the installed system"
+done

@@ -1,0 +1,31 @@
+#!/bin/sh
+# Build the installed Celestial system's initramfs with dracut.
+#
+# One /boot/initrd.img-KERNEL for every installed kernel: that is the Debian
+# name GRUB's 10_linux and the Celestial boot entries (safe mode, snapshots,
+# last good snapshot, recovery install) look for. /etc/dracut.conf.d/99-celestial.conf
+# carries the Celestial settings: generic image, zstd compression, Btrfs root
+# subvolumes, resume, Plymouth and the filesystems/drivers the system needs.
+set -eu
+
+say() { echo "celestial-initramfs: $*"; }
+die() { echo "celestial-initramfs: $*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "run as root"
+command -v dracut >/dev/null 2>&1 || die "dracut is not installed"
+[ -f /etc/dracut.conf.d/99-celestial.conf ] ||
+	die "/etc/dracut.conf.d/99-celestial.conf is missing"
+
+found=0
+for dir in /lib/modules/*; do
+	[ -d "$dir" ] || continue
+	kver=${dir##*/}
+	[ -f "/boot/vmlinuz-$kver" ] || continue
+	out="/boot/initrd.img-$kver"
+	say "building $out with dracut"
+	dracut --force --kver "$kver" "$out"
+	chmod 0600 "$out"
+	found=$((found + 1))
+done
+[ "$found" -gt 0 ] || die "no installed kernel with /lib/modules and /boot/vmlinuz-*"
+say "initramfs built with dracut for $found kernel(s)"

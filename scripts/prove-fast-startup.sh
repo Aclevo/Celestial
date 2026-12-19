@@ -9,7 +9,7 @@
 #          filesystem that holds the test swap file, fallocate, mkswap,
 #          swaplabel, filefrag, stat, df
 #   stubs: systemctl, loginctl, systemd-inhibit, swapon, busctl, blkid, findmnt,
-#          update-grub, update-initramfs - i.e. everything that would power off,
+#          update-grub, dracut, celestial-initramfs - i.e. everything that would power off,
 #          terminate a session, or write boot configuration on this machine
 #
 # Nothing here touches the host's services, sessions or boot files: the whole run
@@ -101,12 +101,12 @@ update-grub)
 		/etc/default/grub.d/*.cfg 2>/dev/null | tail -n 1)
 	printf 'menuentry "Celestial" {\n\tlinux /vmlinuz root=/dev/sda3 ro %s\n}\n' "$args" >/boot/grub/grub.cfg
 	;;
-update-initramfs) exit 0 ;;
+dracut | celestial-initramfs) exit 0 ;;
 esac
 exit 0
 STUB
 	chmod 755 "$BIN/_stub"
-	for t in systemctl systemd-inhibit loginctl swapon swapoff busctl blkid findmnt update-grub update-initramfs; do
+	for t in systemctl systemd-inhibit loginctl swapon swapoff busctl blkid findmnt update-grub dracut celestial-initramfs; do
 		ln -s _stub "$BIN/$t"
 	done
 }
@@ -115,7 +115,7 @@ STUB
 
 reset_etc() {
 	rm -rf "$ETC"
-	mkdir -p "$ETC/celestial" "$ETC/default/grub.d" "$ETC/initramfs-tools/conf.d" ||
+	mkdir -p "$ETC/celestial" "$ETC/default/grub.d" "$ETC/dracut.conf.d" ||
 		die "cannot create $ETC"
 	printf '# /etc/fstab in the sandbox\nUUID=825c7865-0000-0000-0000-000000000000 / ext4 defaults 0 1\n' >"$ETC/fstab"
 	printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$ETC/default/grub"
@@ -243,7 +243,7 @@ make_stubs
 	printf '# Stubbed: systemctl, loginctl, systemd-inhibit, swapon, busctl, blkid\n'
 	printf '# (fixed UUID 11111111-2222-3333-4444-555555555555), findmnt (reports the\n'
 	printf '# guest layout: /dev/sda3, ext4), update-grub (writes a stand-in\n'
-	printf '# /boot/grub/grub.cfg from the helper drop-in) and update-initramfs.\n'
+	printf '# /boot/grub/grub.cfg from the helper drop-in), dracut and celestial-initramfs.\n'
 	printf '# Nothing on the testing machine is powered off, logged out or reconfigured.\n'
 } >"$OUT"
 
@@ -308,11 +308,11 @@ fi
 # ---- g. a drifted offset: detected, then repaired by verify-resume ----------
 # d2 left the sandbox provisioned. Drift both recordings of the offset the way a
 # moved or re-created swap file leaves them, then let verify-resume repair it.
-RESUME_ETC=$ETC/initramfs-tools/conf.d/resume
-true_off=$(sed -n 's/^RESUME_OFFSET=//p' "$RESUME_ETC" 2>/dev/null)
+RESUME_ETC=$ETC/dracut.conf.d/99-celestial-fast-startup.conf
+true_off=$(sed -n 's/.*resume_offset=\([0-9][0-9]*\).*/\1/p' "$RESUME_ETC" 2>/dev/null | head -n 1)
 [ -n "$true_off" ] || fail "g: the sandbox has no recorded offset to drift"
 bogus=$(( ${true_off:-0} + 4096 ))
-sed -i "s/^RESUME_OFFSET=.*/RESUME_OFFSET=$bogus/" "$RESUME_ETC"
+sed -i -E "s/resume_offset=[0-9]+/resume_offset=$bogus/g" "$RESUME_ETC"
 sed -i -E "s/resume_offset=[0-9]+/resume_offset=$bogus/g" "$ETC/default/grub.d/99-celestial-fast-startup.cfg"
 EXPECT='resume configuration is missing or stale'
 EXPECT_RC=1
@@ -325,7 +325,7 @@ EXPECT_CALL='update-grub'
 EXPECT_NO_CALL=
 case_run g2 "verify-resume repairs a drifted offset (rewrites the conf and the entry)" \
 	"$HELPER" verify-resume
-repaired=$(sed -n 's/^RESUME_OFFSET=//p' "$RESUME_ETC" 2>/dev/null)
+repaired=$(sed -n 's/.*resume_offset=\([0-9][0-9]*\).*/\1/p' "$RESUME_ETC" 2>/dev/null | head -n 1)
 if [ "$repaired" = "$true_off" ]; then
 	printf 'repaired offset: %s (drifted %s, real %s)\n' "$repaired" "$bogus" "$true_off" >>"$OUT"
 else

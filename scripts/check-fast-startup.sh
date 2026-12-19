@@ -190,6 +190,19 @@ check_tree() {
 	if [ -e "$base/etc/initramfs-tools/conf.d/resume" ]; then
 		fail "etc/initramfs-tools/conf.d/resume must be absent from the image"
 	fi
+	if [ -e "$base/etc/dracut.conf.d/99-celestial-fast-startup.conf" ]; then
+		fail "etc/dracut.conf.d/99-celestial-fast-startup.conf must be absent from the image"
+	fi
+	if [ -f "$base/etc/dracut.conf.d/99-celestial.conf" ]; then
+		pass "dracut configuration installed"
+	else
+		fail "etc/dracut.conf.d/99-celestial.conf is missing"
+	fi
+	if [ -x "$base/usr/local/sbin/celestial-initramfs" ]; then
+		pass "dracut initramfs helper installed"
+	else
+		fail "usr/local/sbin/celestial-initramfs is missing or not executable"
+	fi
 	if [ -e "$base/etc/default/grub.d/99-celestial-fast-startup.cfg" ]; then
 		fail "the GRUB resume drop-in must be absent from the image"
 	fi

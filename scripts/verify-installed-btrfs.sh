@@ -113,6 +113,46 @@ grep -q 'live-media-path=@recovery/live' /boot/grub/grub.cfg &&
 	ok "the recovery GRUB entry boots @recovery" ||
 	bad "the recovery GRUB entry does not use @recovery"
 
+# The installed system builds its initramfs with dracut, not initramfs-tools.
+dpkg -s dracut 2>/dev/null | grep -q '^Status: install ok installed' &&
+	ok "dracut is installed" || bad "dracut is not installed"
+! dpkg -s initramfs-tools 2>/dev/null | grep -q '^Status: install ok installed' &&
+	ok "initramfs-tools is replaced by dracut" ||
+	bad "initramfs-tools is still installed"
+command -v dracut >/dev/null 2>&1 && command -v zstd >/dev/null 2>&1 &&
+	ok "dracut and zstd are on PATH" || bad "dracut or zstd is missing"
+[ -f /etc/dracut.conf.d/99-celestial.conf ] &&
+	grep -q '^hostonly="no"' /etc/dracut.conf.d/99-celestial.conf &&
+	grep -q '^compress="zstd"' /etc/dracut.conf.d/99-celestial.conf &&
+	ok "Celestial dracut config selects a generic zstd initramfs" ||
+	bad "Celestial dracut config is missing or lacks hostonly=no/compress=zstd"
+[ -x /usr/local/sbin/celestial-initramfs ] &&
+	ok "celestial-initramfs is installed" ||
+	bad "celestial-initramfs is missing"
+[ -x /etc/kernel/postinst.d/dracut ] &&
+	ok "dracut kernel postinst hook is installed" ||
+	bad "dracut kernel postinst hook is missing"
+for kernel in /boot/vmlinuz-*; do
+	[ -f "$kernel" ] || continue
+	kver=${kernel##*/vmlinuz-}
+	[ -s "/boot/initrd.img-$kver" ] &&
+		ok "/boot/initrd.img-$kver exists" ||
+		bad "/boot/initrd.img-$kver is missing or empty"
+done
+latest_kver=$(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V | tail -1)
+if [ -n "$latest_kver" ]; then
+	if grep -F 'initrd' /boot/grub/grub.cfg | grep -Fq "initrd.img-$latest_kver"; then
+		ok "a GRUB entry boots /boot/initrd.img-$latest_kver"
+	else
+		bad "no GRUB entry references /boot/initrd.img-$latest_kver"
+	fi
+	if command -v lsinitrd >/dev/null 2>&1 && lsinitrd "/boot/initrd.img-$latest_kver" >/dev/null 2>&1; then
+		ok "dracut can read /boot/initrd.img-$latest_kver"
+	else
+		bad "lsinitrd cannot read /boot/initrd.img-$latest_kver"
+	fi
+fi
+
 # Every btrfs mount in the running system, not just /.
 findmnt -rnt btrfs -o TARGET,OPTIONS | while read -r target options; do
 	ok "mount $target: $options"
