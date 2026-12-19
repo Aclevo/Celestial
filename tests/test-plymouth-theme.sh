@@ -128,6 +128,32 @@ if printf '%s' "$toggle_body" | grep -Fq 'Image.Text'; then
 else
 	ok "toggle_log does not call Image.Text from the keyboard callback"
 fi
+# The halt screen is a plain centred Windows 9x style message in Celestial
+# amber, switched by the @chalt status message and drawn from the refresh
+# callback.  The log toggle still works on top of it.
+for needle in \
+	'HALT_TEXT = "It is now safe to turn off your computer.";' \
+	'HALT_FONT = "Noto Sans 30";' \
+	'HALT_R = 242 / 255;' 'HALT_G = 212 / 255;' 'HALT_B = 76 / 255;' \
+	'halt_screen = 0;' \
+	'fun draw_halt ()' \
+	'String(status).SubString(0, 6) == "@chalt"' \
+	'global.halt_screen = 1;' \
+	'global.subtitle_sprite.SetOpacity(0);' \
+	'if (global.halt_screen && global.halt_dirty)' \
+	'if (global.halt_screen)' \
+	'Image.Text(HALT_TEXT, HALT_R, HALT_G, HALT_B, 1.0,' \
+	'global.halt_sprite.SetPosition(global.center_x - image.GetWidth() / 2,'; do
+	printf '%s' "$script" | grep -Fq -- "$needle" &&
+		ok "celestial.script has halt screen: $needle" ||
+		bad "celestial.script missing halt screen: $needle"
+done
+halt_body=$(printf '%s\n' "$script" | sed -n '/^fun draw_halt ()/,/^}/p')
+if printf '%s' "$halt_body" | grep -Fq 'Image.Text'; then
+	ok "draw_halt draws the message"
+else
+	bad "draw_halt does not draw the message"
+fi
 if printf '%s' "$script" | grep -Fq 'Debug('; then
 	bad "celestial.script has Debug output"
 else
@@ -163,7 +189,9 @@ sh -n "$HELPER" && ok "celestial-plymouth-log parses" ||
 for needle in 'journalctl -b -o cat' 'dmesg' \
 	'plymouth update --status=' '@clog|%02d|%s' \
 	'fold -s -w' 'plymouth --ping' '--detach' \
-	'@clog|%02d|%s'; do
+	'@clog|%02d|%s' '--halt-screen' \
+	'/run/celestial/plymouth-halt' \
+	'plymouth update --status="@chalt"' 'sleep 3600'; do
 	grep -Fq -- "$needle" "$HELPER" &&
 		ok "celestial-plymouth-log has: $needle" ||
 		bad "celestial-plymouth-log missing: $needle"
@@ -183,6 +211,41 @@ for svc in plymouth-halt plymouth-reboot plymouth-poweroff; do
 		ok "$svc has the Celestial log drop-in" ||
 		bad "$svc has no Celestial log drop-in"
 done
+halt_dropin=$REPO/config/includes.chroot/etc/systemd/system/plymouth-halt.service.d/10-celestial-plymouth-log.conf
+for needle in 'ExecStartPre=/bin/mkdir -p /run/celestial' \
+	'ExecStartPre=/usr/bin/touch /run/celestial/plymouth-halt'; do
+	grep -Fq -- "$needle" "$halt_dropin" &&
+		ok "plymouth-halt drop-in has: $needle" ||
+		bad "plymouth-halt drop-in missing: $needle"
+done
+for svc in plymouth-poweroff plymouth-reboot; do
+	dropin=$REPO/config/includes.chroot/etc/systemd/system/$svc.service.d/10-celestial-plymouth-log.conf
+	if grep -Fq 'plymouth-halt' "$dropin"; then
+		bad "$svc drop-in sets the halt flag"
+	else
+		ok "$svc drop-in does not set the halt flag"
+	fi
+done
+halt_unit=$REPO/config/includes.chroot/etc/systemd/system/celestial-halt-screen.service
+[ -f "$halt_unit" ] && ok "celestial-halt-screen.service exists" ||
+	bad "celestial-halt-screen.service is missing"
+for needle in 'DefaultDependencies=no' \
+	'Before=systemd-halt.service' \
+	'ConditionPathExists=/run/celestial/plymouth-halt' \
+	'Type=oneshot' 'TimeoutStartSec=infinity' \
+	'ExecStart=/usr/local/sbin/celestial-plymouth-log --halt-screen'; do
+	grep -Fq -- "$needle" "$halt_unit" &&
+		ok "celestial-halt-screen.service has: $needle" ||
+		bad "celestial-halt-screen.service missing: $needle"
+done
+[ -L "$REPO/config/includes.chroot/etc/systemd/system/halt.target.wants/celestial-halt-screen.service" ] &&
+	ok "celestial-halt-screen.service is enabled for halt.target" ||
+	bad "celestial-halt-screen.service is not enabled for halt.target"
+if grep -Fq 'reboot(' "$HELPER"; then
+	bad "halt screen helper calls reboot (a kernel halt clears the display)"
+else
+	ok "halt screen helper does not call kernel reboot"
+fi
 for f in "$CONF" "$REPO/config/includes.chroot/usr/share/plymouth/plymouthd.defaults"; do
 	name=${f##*/}
 	for needle in 'Theme=celestial' '\[Daemon\]'; do
@@ -276,6 +339,8 @@ paths = ["etc/plymouth/plymouthd.conf",
          "etc/systemd/system/plymouth-halt.service.d/10-celestial-plymouth-log.conf",
          "etc/systemd/system/plymouth-reboot.service.d/10-celestial-plymouth-log.conf",
          "etc/systemd/system/plymouth-poweroff.service.d/10-celestial-plymouth-log.conf",
+         "etc/systemd/system/celestial-halt-screen.service",
+         "etc/systemd/system/halt.target.wants/celestial-halt-screen.service",
          "usr/local/sbin/celestial-plymouth-log"]
 for name in sorted(os.listdir(theme)):
     paths.append("usr/share/plymouth/themes/celestial/" + name)

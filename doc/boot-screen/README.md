@@ -69,7 +69,11 @@ screen.
   Mono) that Pango resolves when it draws log rows after the root switch
 - `config/includes.chroot/etc/systemd/system/celestial-plymouth-log.service` -
   starts the log helper early in boot, and the `plymouth-halt`/`-reboot`/
-  `-poweroff` drop-ins start it for shutdown/reboot
+  `-poweroff` drop-ins start it for shutdown/reboot. The `plymouth-halt`
+  drop-in also writes `/run/celestial/plymouth-halt`, and
+  `celestial-halt-screen.service` (wanted by `halt.target`, ordered before
+  `systemd-halt.service`) runs the helper with `--halt-screen` to send
+  `@chalt` and hold the final screen
 - `scripts/gen-plymouth-theme.py` - regenerates the PNG assets from Noto Sans
   and `assets/svg/Celestial.svg` (or `assets/png/Celestial.png`), including the
   boot, shutdown and reboot subtitles
@@ -118,6 +122,23 @@ Recovery.
   **L** again for the dots. The crash screen keeps its own framebuffer screen
   and `POST`/`Esc` keys (the crash kernel runs with `quiet` and does not use
   Plymouth).
+- **Halt (safe-to-turn-off screen):** halt first shows the normal
+  `Shutting down` splash. The `plymouth-halt` drop-in writes
+  `/run/celestial/plymouth-halt` before Plymouth starts; then, at the very end
+  of shutdown, `celestial-halt-screen.service` runs the helper with
+  `--halt-screen`. After one second it sends `@chalt` to the theme; the theme
+  hides the subtitle and spinner and draws
+  `It is now safe to turn off your computer.` centred in Celestial amber
+  (`#f2d44c`, from the crash screen) while keeping the Celestial background,
+  logo, title, blue bar and divider. After one more second the helper calls
+  `sync` and keeps the unit running (`TimeoutStartSec=infinity`), so systemd
+  stays at the end of the halt transaction after all other units, mounts and
+  filesystems have stopped. A kernel halt would run `device_shutdown` and DRM
+  drivers call `drm_atomic_helper_shutdown()`, which turns the display off, so
+  the final frame would be cleared. **L** still toggles the log over the
+  message, and Esc still opens Plymouth's details view. Poweroff and reboot
+  never set the flag, so they do not show this screen. Plymouth is not told
+  to quit or clear the splash.
 
 ## Plain text fallback
 
@@ -164,9 +185,10 @@ log view starts hidden, toggles on L/l, reads `@clog|` rows from update status
 and draws them with `Image.Text` from the refresh callback (not from the key
 callback), that Pango is warmed up and the root filesystem has the Plymouth
 font links, the log helper and its systemd unit/drop-ins (no key watcher),
-`Theme=celestial`, the live append (`splash`, no `quiet`), the installed
-drop-in, the snapshot and recovery entries, that safe mode stays text, the
-layered-build initrd refresh, and the update allow lists.
+the halt flag drop-in, the `@chalt` status and final screen script code, the
+`celestial-halt-screen.service` unit and its `halt.target` enablement,
+`Theme=celestial`, the live append (`splash`, no `quiet`), the installed drop-in, the snapshot and recovery entries, that safe
+mode stays text, the layered-build initrd refresh, and the update allow lists.
 
 ## QEMU verification
 
@@ -214,6 +236,24 @@ units, drop-ins and font links in the live layer). Results:
   `/var/tmp/celestial-log-test/shots-shutdown2/` (shutdown:
   `shutdown-dots.png`, `log-shutdown-2.png`, `shutdown-back.png`).
 
+The safe-to-turn-off halt screen and the poweroff path were tested in QEMU
+with scratch injected copies of the test ISO in `/var/tmp/celestial-halt-test`:
+
+- **Halt:** a scratch-only `celestial-test-halt.service` ran `systemctl halt`
+  after boot. The boot screen appeared, then the `Shutting down` splash, then
+  the centred amber `It is now safe to turn off your computer.` screen while
+  QEMU kept running. After 100 seconds the screen was unchanged (0 changed
+  pixels). Pressing **L** showed the log over the message and pressing **L**
+  again restored the message; Esc opened Plymouth's details view and Esc
+  returned. Screenshots: `/var/tmp/celestial-halt-test/shots-halt-long/`
+  (`boot.png`, `shutdown-shuttingdown.png`, `halt.png`, `halt-stay.png`,
+  `halt-log.png`, `halt-back.png`, `halt-esc.png`, `halt-esc-back.png`).
+- **Poweroff:** without the scratch halt timer and with the ACPI power button
+  pressed after the desktop appeared, the `Shutting down` splash showed, no
+  safe-to-turn-off screen appeared, and QEMU powered off. Screenshots:
+  `/var/tmp/celestial-halt-test/shots-poweroff2/` (`boot.png`,
+  `shutdown-shuttingdown.png`).
+
 ## Limits
 
 - The spinner and boot screen are drawn by Plymouth on the graphical console.
@@ -238,5 +278,13 @@ units, drop-ins and font links in the live layer). Results:
 - Safe mode is deliberately plain text (`nomodeset`, no splash); this is the
   troubleshooting fallback, not the graphical screen.
 - The crash screen is separate and unchanged; it does not use Plymouth.
+- A true kernel halt calls `device_shutdown()`, and modern DRM drivers call
+  `drm_atomic_helper_shutdown()`, which turns the display off and clears the
+  last frame. To keep the safe-to-turn-off screen visible,
+  `celestial-halt-screen.service` (with `TimeoutStartSec=infinity`) stays
+  active after `sync`: systemd holds at the end of the halt transaction with
+  all other units stopped and filesystems synced, but the kernel's halt path
+  is not entered. The machine is quiescent and can be turned off; the CPU is
+  not put into the kernel's halted state.
 - QEMU screenshots use the ISO's default VGA resolution; the layout scales
   with the screen width and height.
