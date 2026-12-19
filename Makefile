@@ -3,7 +3,7 @@
 # source is needed to work in a python virtualenv
 SHELL := /bin/bash
 # Version of the Celestial release. Used for ISO names, labels and release artifacts.
-CELESTIAL_VERSION ?= 5.2.2
+CELESTIAL_VERSION ?= 5.3.0
 # Fall back to CELESTIAL_VERSION when the clone does not contain any tags
 LAST_TAG := $(shell git describe --tags --abbrev=0 2>/dev/null || echo $(CELESTIAL_VERSION))
 # Email of the GPG key used to sign release checksums ('make sign_checksums MAINTAINER_EMAIL=...')

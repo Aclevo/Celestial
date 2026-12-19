@@ -94,7 +94,7 @@ for needle in \
 	'highlight_style = "progress_highlight_*.png"' \
 	'id = "__timeout__"' '@TIMEOUT_NOTIFICATION_LONG@' \
 	'font = "Noto Sans Bold 32"' 'item_font = "Noto Sans Bold 22"' \
-	'font = "Noto Sans Regular 16"' 'Celestial Linux 5.2.2 (Debian 13.8)'; do
+	'font = "Noto Sans Regular 16"' 'Celestial Linux 5.3.0 (Debian 13.8)'; do
 	printf '%s' "$theme" | grep -Fq -- "$needle" &&
 		ok "theme.txt has: $needle" || bad "theme.txt missing: $needle"
 done
@@ -206,7 +206,7 @@ PY
 # ---- prepare-calamares binary pass on a fake binary tree ------------------
 bin=$T/binary
 mkdir -p "$bin/isolinux" "$bin/boot/grub/live-theme" "$bin/live" "$bin/pool" "$bin/.disk"
-printf 'Celestial Linux 5.2.2 (Debian 13.8) - Live amd64 Binary\n' >"$bin/.disk/info"
+printf 'Celestial Linux 5.3.0 (Debian 13.8) - Live amd64 Binary\n' >"$bin/.disk/info"
 : >"$bin/live/vmlinuz-6.12.1"
 : >"$bin/live/initrd.img-6.12.1"
 : >"$bin/live/dummy.squashfs"
@@ -256,7 +256,7 @@ grep -Fq 'if loadfont $celestial_theme/NotoSans-Bold-22.pf2' "$bin/boot/grub/gru
 	[ -f "$bin/boot/grub/live-theme/select_nw.png" ] &&
 	ok "prepare-calamares copies the live theme assets" ||
 	bad "prepare-calamares did not copy the live theme assets"
-grep -Fq 'Celestial Linux 5.2.2 (Debian 13.8)' "$bin/boot/grub/live-theme/theme.txt" &&
+grep -Fq 'Celestial Linux 5.3.0 (Debian 13.8)' "$bin/boot/grub/live-theme/theme.txt" &&
 	ok "prepare-calamares keeps the theme version" ||
 	bad "prepare-calamares lost the theme version"
 grep -Fq 'menuentry "Celestial Recovery"' "$bin/boot/grub/grub.cfg" &&

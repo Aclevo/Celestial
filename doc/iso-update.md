@@ -1,6 +1,6 @@
 # Update an installed system from a newer Celestial ISO
 
-Celestial 5.2 and 5.2.1 systems can move to 5.2.2 without a fresh Calamares
+Celestial 5.2, 5.2.1 and 5.2.2 systems can move to 5.3.0 without a fresh Calamares
 install. The update takes the Celestial-owned files from the newer ISO and
 leaves the disk, `/home`, the kernel, firmware, boot loader and packages in
 place.
@@ -188,8 +188,8 @@ The helper is installed on the live ISO and in `@recovery` at
 The newer ISO can be a `.iso` file, a mounted ISO directory, or a CD/DVD drive
 such as `/dev/sr0`. Run without `--source` to let the tool find it, or name it:
 
-    sudo celestial-iso-update plan --source /path/to/celestial-5.2.2.iso
-    sudo celestial-iso-update apply --source /path/to/celestial-5.2.2.iso --yes
+    sudo celestial-iso-update plan --source /path/to/celestial-5.3.0.iso
+    sudo celestial-iso-update apply --source /path/to/celestial-5.3.0.iso --yes
 
     sudo celestial-iso-update plan --source /dev/sr0
     sudo celestial-iso-update apply --source /dev/sr0 --yes
@@ -197,9 +197,9 @@ such as `/dev/sr0`. Run without `--source` to let the tool find it, or name it:
 This updates `@` directly. Reboot after it finishes. The same snapshot and
 rollback rules apply.
 
-## What changes for 5.2/5.2.1 to 5.2.2
+## What changes for 5.2/5.2.1/5.2.2 to 5.3.0
 
-The 5.2.2 ISO changes Celestial-owned files in `50-celestial` (for example
+The 5.3.0 ISO changes Celestial-owned files in `50-celestial` (for example
 the version in `usr/lib/os-release`, branding values, recovery and updater
 scripts, and the pre-update snapshot hook). It keeps the same Debian base
 (`trixie`). The update applies those files; `/home`, the installed kernel and

@@ -3,6 +3,43 @@
 All notable changes to this project will be documented in this file.  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [v5.3.0] - 2026-12-19
+
+Celestial 5.3.0 is a feature release on top of 5.2.2.
+
+### Added
+
+* desktop: Celestial Hub for updates, snapshots and recovery.
+* boot: Celestial GRUB theme for live and installed menus.
+* boot: Celestial Plymouth splash theme with **L** toggling the live boot log inside the Celestial frame.
+* boot: GRUB entry to boot the last good snapshot.
+* installer: Calamares dark left pane and **Update existing system** note page that points to the ISO update path.
+* update: **Update Celestial from this ISO** boot-menu entry and **Update Celestial from ISO** live desktop/application entries, with CD/DVD and mounted-ISO wording.
+* recovery: read-only system health report, Refresh Celestial, and ISO update from a newer Celestial ISO.
+* halt: amber **It is now safe to turn off your computer.** screen with the **Press Ctrl+Alt+Delete to restart.** hint.
+
+### Fixed
+
+* boot: the Plymouth shutdown screen now shows the correct **Shutting down** and **Restarting** labels.
+* desktop: fixed Celestial Hub confirm/cancel buttons and restored KWin window buttons.
+* installer: fixed the Calamares left pane colors and selection style.
+* update/recovery: fixed CD/DVD wording and Refresh Celestial from the installed recovery environment (SquashFS refresh).
+* build: installed kernel, refresh TMPDIR and AppArmor profiles.
+
+### Tested in QEMU
+
+* 5.3.0 release ISO: BIOS boot reaches the Plasma live desktop; **L** shows the boot log inside the Celestial frame; halt shows the amber safe-to-turn-off screen with the Ctrl+Alt+Delete hint; Ctrl+Alt+Delete restarts to the Celestial boot screen; poweroff shows the **Shutting down** splash and powers off cleanly.
+* 5.2.2 test ISO smoke test: 28 checks passed.
+
+### Not tested in QEMU
+
+* Full Calamares install and installed system from the 5.3.0 release ISO.
+* Recovery mode, Fast Startup, crash screen and Restart options on the 5.3.0 release ISO.
+
+### Notes
+
+* The 5.2.1 release remains marked DO-NOT-USE; use 5.3.0 or 5.2.2.
+
 ## [v5.2.2] - 2026-12-18
 
 Celestial 5.2.2 is a bug-fix release on top of 5.2.

@@ -207,7 +207,7 @@ mode stays text, the layered-build initrd refresh, and the update allow lists.
 ## QEMU verification
 
 ```bash
-scripts/smoke-boot-screen.sh --iso iso/celestial-5.2.2-rootless-amd64-test.iso
+scripts/smoke-boot-screen.sh --iso iso/celestial-5.3.0-rootless-amd64-test.iso
 ```
 
 The script boots the test ISO in QEMU with SeaBIOS and OVMF, catches the boot
