@@ -3,17 +3,27 @@
 # The look matches the Celestial GRUB theme and crash screen: dark #14181d
 # background, Celestial blue #4040d9 bar across the top, the moon-and-star
 # logo at the top left, Noto Sans title and subtitle, and a small light blue
-# #5c5cee spinner in the middle.  No boot log text is drawn by default.
-# Plymouth's built-in Escape key toggles its details view (the real boot log
-# in Plymouth, not a switch to a plain text TTY), and Plymouth falls back to
-# its text splash if the graphical mode cannot start.  The subtitle follows
-# Plymouth.GetMode(): "Starting up" at boot, "Shutting down" on poweroff and
-# halt, and "Restarting" on reboot.
+# #5c5cee spinner in the middle.  The subtitle follows Plymouth.GetMode():
+# "Starting up" at boot, "Shutting down" on poweroff and halt, and
+# "Restarting" on reboot.
+#
+# Press L (or l) to hide the spinner and show the recent kernel and systemd
+# boot log inside the Celestial screen; press it again to bring the dots back.
+# Plymouth's script plugin has no file read call, and plymouthd keeps Escape
+# for its own details plugin (black text screen), so a small helper
+# (celestial-plymouth-log) sends each log row to the theme through
+# Plymouth.SetUpdateStatusFunction with an "@clog|" prefix.  The keyboard
+# callback only changes visibility and marks the panel dirty; Image.Text runs
+# from the refresh callback, because calling it inside a key callback stalls
+# plymouthd.  Escape still opens Plymouth's built-in plain text details view
+# as the fallback when the graphical theme is not shown.
 
 BG_R = 20 / 255;
 BG_G = 24 / 255;
 BG_B = 29 / 255;
 DOTS = 12;
+LOG_ROWS = 24;
+LOG_FONT = "DejaVu Sans Mono 10";
 
 Window.SetBackgroundTopColor(BG_R, BG_G, BG_B);
 Window.SetBackgroundBottomColor(BG_R, BG_G, BG_B);
@@ -74,8 +84,94 @@ for (i = 0; i < DOTS; i++) {
     dots[i].SetOpacity(0.12);
 }
 
+# Boot log panel: below the header divider and above the bottom margin, so it
+# never overlaps the logo or subtitle.  Rows arrive newest at the bottom.
+# Warm up Pango once at theme load: the first Image.Text after the root switch
+# can stall plymouthd or fall back to hex boxes if the label plugin has not
+# loaded the font yet.
+log_x = screen_x + margin;
+log_top = screen_y + screen_h * 22 / 100;
+log_bottom = screen_y + screen_h * 95 / 100;
+log_line_h = Math.Int((log_bottom - log_top) / LOG_ROWS);
+log_lines = [];
+log_drawn = [];
+log_sprites = [];
+for (i = 0; i < LOG_ROWS; i++) {
+    log_lines[i] = "";
+    log_drawn[i] = "";
+    log_sprites[i] = Sprite();
+    log_sprites[i].SetPosition(log_x, log_top + i * log_line_h, 4);
+    log_sprites[i].SetOpacity(0);
+}
+log_warmup_image = Image.Text(" ", 0.82, 0.86, 0.90, 1.0, LOG_FONT, "left");
+
 tick = 0;
 head = 0;
+log_visible = 0;
+log_dirty = 0;
+in_prompt = 0;
+
+fun StringLength (string)
+{
+    index = 0;
+    while (String(string).CharAt(index) != "") {
+        index++;
+    }
+    return index;
+}
+
+fun apply_dots ()
+{
+    if (global.log_visible)
+        return;
+    for (i = 0; i < DOTS; i++) {
+        d = i - global.head;
+        if (d < 0)
+            d = d + DOTS;
+        opacity = 0.12 + 0.88 * (DOTS - d) / DOTS;
+        global.dots[i].SetOpacity(opacity);
+    }
+}
+
+fun draw_log ()
+{
+    global.log_dirty = 0;
+    for (i = 0; i < LOG_ROWS; i++) {
+        line = "";
+        if (global.log_lines[i])
+            line = global.log_lines[i];
+        if (line != global.log_drawn[i]) {
+            global.log_drawn[i] = line;
+            if (line == "") {
+                global.log_sprites[i].SetOpacity(0);
+            } else {
+                image = Image.Text(line, 0.82, 0.86, 0.90, 1.0,
+                                   LOG_FONT, "left");
+                global.log_sprites[i].SetImage(image);
+                global.log_sprites[i].SetOpacity(1);
+            }
+        }
+    }
+}
+
+fun apply_log_visibility ()
+{
+    if (global.log_visible) {
+        for (i = 0; i < DOTS; i++)
+            global.dots[i].SetOpacity(0);
+        global.log_dirty = 1;
+    } else {
+        for (i = 0; i < LOG_ROWS; i++)
+            global.log_sprites[i].SetOpacity(0);
+        apply_dots();
+    }
+}
+
+fun toggle_log ()
+{
+    global.log_visible = 1 - global.log_visible;
+    apply_log_visibility();
+}
 
 fun refresh_callback ()
 {
@@ -86,32 +182,65 @@ fun refresh_callback ()
         if (global.head >= DOTS) {
             global.head = 0;
         }
-        for (i = 0; i < DOTS; i++) {
-            d = i - global.head;
-            if (d < 0) {
-                d = d + DOTS;
-            }
-            opacity = 0.12 + 0.88 * (DOTS - d) / DOTS;
-            global.dots[i].SetOpacity(opacity);
-        }
+        apply_dots();
     }
+    if (global.log_visible && global.log_dirty)
+        draw_log();
+}
+
+fun keyboard_input_callback (input)
+{
+    if (global.in_prompt)
+        return;
+    if (input == "l") {
+        toggle_log();
+    } else {
+        if (input == "L")
+            toggle_log();
+    }
+}
+
+fun update_status_callback (status)
+{
+    if (!status)
+        return;
+    if (String(status).SubString(0, 6) != "@clog|")
+        return;
+    d0 = String(status).CharAt(6);
+    d1 = String(status).CharAt(7);
+    row = -1;
+    for (k = 0; k < 10; k++) {
+        if (d0 == k + "")
+            row = k * 10;
+        if (d1 == k + "")
+            row = row + k;
+    }
+    if (row < 0 || row >= LOG_ROWS)
+        return;
+    text = String(status).SubString(9, StringLength(status));
+    global.log_lines[row] = text;
+    global.log_dirty = 1;
 }
 
 Plymouth.SetRefreshRate(20);
 Plymouth.SetRefreshFunction(refresh_callback);
+Plymouth.SetKeyboardInputFunction(keyboard_input_callback);
+Plymouth.SetUpdateStatusFunction(update_status_callback);
 
-# Message callbacks: keep the calm boot screen. Plymouth still switches to its
-# built-in details view (the real boot log) on Escape.
+# Message callbacks: keep the calm boot screen.  Escape still opens
+# Plymouth's built-in details view (the plain text fallback).
 fun display_message_callback (text)
 {
 }
 
 fun display_password_callback (prompt, bullets)
 {
+    global.in_prompt = 1;
 }
 
 fun display_normal_callback ()
 {
+    global.in_prompt = 0;
 }
 
 Plymouth.SetMessageFunction(display_message_callback);

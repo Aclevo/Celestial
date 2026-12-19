@@ -13,21 +13,44 @@ screen.
   margins, like the GRUB theme.
 - The Celestial moon-and-star logo at the top left (64x64), the title
   `Celestial Linux` in Noto Sans Bold 32 and the muted subtitle
-  `Starting up · Esc: boot messages` in Noto Sans Regular 16 (`#93a0ae`).
-  On poweroff/halt the subtitle says `Shutting down · Esc: boot messages`, and
-  on reboot it says `Restarting · Esc: boot messages`; the theme picks it from
+  `Starting up · L: boot messages` in Noto Sans Regular 16 (`#93a0ae`).
+  On poweroff/halt the subtitle says `Shutting down · L: boot messages`, and
+  on reboot it says `Restarting · L: boot messages`; the theme picks it from
   `Plymouth.GetMode()`.
 - A small, calm spinner in the middle: twelve 8x8 dots in a ring at 20 fps,
   light Celestial blue (`#5c5cee`), one bright head with a fading trail. It
   does not delay boot or wait for an animation to finish.
-- No boot log text by default. Press **Esc** to show the real kernel and
-  systemd boot log in Plymouth's built-in details view; press **Esc** again to
-  go back to the Celestial screen. Plymouth keeps control of the display and
-  does not switch to a plain text terminal (TTY). The Celestial script leaves
-  Escape to Plymouth's built-in handler.
+- No boot log text by default. Press **L** (or **l**) to hide the spinner and
+  show the recent kernel and systemd boot log inside the Celestial screen;
+  press **L** again to hide the log and bring the spinner back. The log sits
+  below the header divider so it does not overlap the logo or subtitle; the
+  newest lines are at the bottom and long lines wrap. The display stays in
+  Plymouth's graphical screen, not a plain text terminal (TTY).
+- Why **L** and not **Esc**: `plymouthd` always handles Escape itself and
+  swaps the theme for its built-in details plugin (the black text screen).
+  Plymouth 24.004.60 has no configuration option to turn that off, and its
+  keyboard-input callback never sees Escape. The theme catches **L** through
+  `Plymouth.SetKeyboardInputFunction`. Escape still opens Plymouth's built-in
+  details view as the fallback.
 - The whole theme is about 11 KiB: one 64x64 logo, the pre-rendered title and
   subtitle, one 8x8 dot and two 1-pixel solid strips scaled at runtime. It
   needs no new package.
+- The log rows come from a small helper,
+  `/usr/local/sbin/celestial-plymouth-log`. Plymouth's script plugin has no
+  file-read call, so the helper reads `journalctl -b -o cat` (falling back to
+  `dmesg`), wraps the last 24 lines and sends each row with
+  `plymouth update --status=@clog|<row>|<text>`. The theme stores those rows
+  from `Plymouth.SetUpdateStatusFunction` and draws them with
+  `Image.Text` in DejaVu Sans Mono when the log is visible. The keyboard
+  callback only changes visibility; drawing runs from the 20 fps refresh
+  callback, and the theme loads Pango with a tiny `Image.Text` warm-up at
+  startup so the first log row after the root switch does not stall
+  `plymouthd` or fall back to hex boxes. The root filesystem also carries the
+  `Plymouth.ttf` and `Plymouth-monospace.ttf` font links that the initrd
+  Plymouth hook creates, so Pango can still open the fonts after the root
+  switch. A systemd service starts the helper early in boot; drop-ins on
+  `plymouth-halt`, `plymouth-reboot` and `plymouth-poweroff` start it again
+  for the shutdown/reboot splash.
 
 ## Files
 
@@ -37,7 +60,16 @@ screen.
 - `config/includes.chroot/etc/plymouth/plymouthd.conf` and
   `config/includes.chroot/usr/share/plymouth/plymouthd.defaults` - select
   `Theme=celestial` (was Debian's `ceratopsian`); the initrd plymouth hook
-  uses both files
+  uses both files. The `details`/`text` plugins stay in the initrd as the
+  fallback if the theme or graphical mode fails
+- `config/includes.chroot/usr/local/sbin/celestial-plymouth-log` - sends the
+  recent boot/shutdown log rows to the theme
+- `config/includes.chroot/usr/share/fonts/Plymouth.ttf` and
+  `Plymouth-monospace.ttf` - the font links (to Noto Sans and DejaVu Sans
+  Mono) that Pango resolves when it draws log rows after the root switch
+- `config/includes.chroot/etc/systemd/system/celestial-plymouth-log.service` -
+  starts the log helper early in boot, and the `plymouth-halt`/`-reboot`/
+  `-poweroff` drop-ins start it for shutdown/reboot
 - `scripts/gen-plymouth-theme.py` - regenerates the PNG assets from Noto Sans
   and `assets/svg/Celestial.svg` (or `assets/png/Celestial.png`), including the
   boot, shutdown and reboot subtitles
@@ -82,15 +114,17 @@ Recovery.
   it stays a plain text troubleshooting boot on purpose.
 - **Shutdown and reboot:** the same Celestial splash shows on poweroff, halt
   and reboot, with `Shutting down` or `Restarting` instead of `Starting up`.
-  Press **Esc** to see the shutdown/reboot log in Plymouth's details view. The
-  crash screen keeps its own framebuffer screen and `POST`/`Esc` keys (the
-  crash kernel runs with `quiet` and does not use Plymouth).
+  Press **L** to see the shutdown/reboot log inside the Celestial screen, and
+  **L** again for the dots. The crash screen keeps its own framebuffer screen
+  and `POST`/`Esc` keys (the crash kernel runs with `quiet` and does not use
+  Plymouth).
 
 ## Plain text fallback
 
 - Plymouth has its own fallback: if the default graphical splash cannot start,
   `plymouthd` shows its text splash, and if that cannot start it shows its
-  built-in splash. **Esc** toggles the text/details view at any time.
+  built-in splash. **Esc** toggles Plymouth's text/details view at any time,
+  including while the Celestial theme is shown.
 - The kernel command line no longer uses `quiet`, so if Plymouth cannot start
   at all (for example `plymouth.enable=0`, no usable framebuffer/mode, or a
   broken theme/plugin) the normal kernel and systemd plain text boot messages
@@ -99,10 +133,10 @@ Recovery.
 
 ## Existing 5.2.2 systems
 
-The theme folder, `etc/plymouth/plymouthd.conf` and
-`usr/share/plymouth/plymouthd.defaults` are Celestial-owned and
-allowed by both update paths (`celestial-iso-update` and
-`celestial-component-apply`). Update from a newer ISO with **Troubleshoot ->
+The theme folder, `etc/plymouth/plymouthd.conf`,
+`usr/share/plymouth/plymouthd.defaults`, the log helper and its systemd unit
+and drop-ins are Celestial-owned and allowed by both update paths
+(`celestial-iso-update` and `celestial-component-apply`). Update from a newer ISO with **Troubleshoot ->
 Update from ISO** or `sudo celestial-iso-update apply --yes`, then run:
 
 ```bash
@@ -124,12 +158,15 @@ bash tests/test-plymouth-theme.sh
 ```
 
 The test checks the theme files and size, PNG dimensions and palette, the
-Plymouth config and script, that the boot/shutdown/reboot subtitles differ,
-that the script chooses them with `Plymouth.GetMode()`, that the script draws
-no log text and leaves Escape to Plymouth, `Theme=celestial`,
-the live append (`splash`, no `quiet`), the installed drop-in, the snapshot and
-recovery entries, that safe mode stays text, the layered-build initrd refresh,
-and the update allow lists.
+Plymouth config and script, that the boot/shutdown/reboot subtitles differ and
+name **L**, that the script chooses them with `Plymouth.GetMode()`, that the
+log view starts hidden, toggles on L/l, reads `@clog|` rows from update status
+and draws them with `Image.Text` from the refresh callback (not from the key
+callback), that Pango is warmed up and the root filesystem has the Plymouth
+font links, the log helper and its systemd unit/drop-ins (no key watcher),
+`Theme=celestial`, the live append (`splash`, no `quiet`), the installed
+drop-in, the snapshot and recovery entries, that safe mode stays text, the
+layered-build initrd refresh, and the update allow lists.
 
 ## QEMU verification
 
@@ -154,15 +191,48 @@ Esc showed the real kernel/systemd boot log in Plymouth's details view;
 `plymouth.enable=0`
 showed the plain text boot console, not a black screen.
 
+The in-theme log toggle was tested in QEMU with a scratch copy of the test ISO
+in `/var/tmp` (updated theme script in the initrd, updated helper, systemd
+units, drop-ins and font links in the live layer). Results:
+
+- Boot: the Celestial screen with the animated dots appeared and the live
+  subtitle showed `Starting up · L: boot messages`. Pressing `L` hid the dots
+  and showed the wrapped live log rows inside the Celestial frame, below the
+  header and without overlap; the newest lines were at the bottom. Further
+  lines arrived while the log stayed open. Pressing `L` again hid the log and
+  restored the animated dots.
+- Shutdown: after ACPI poweroff the same screen showed
+  `Shutting down · L: boot messages`; the helper started by the
+  `plymouth-poweroff` drop-in fed the shutdown log. Pressing `L` showed the
+  shutdown messages (unmounts, stopped services, `shutdown.target`,
+  `final.target`) inside the Celestial frame; pressing `L` again restored the
+  dots. The scratch layer used a scratch-only `ExecStartPost=/bin/sleep 8` on
+  `plymouth-poweroff.service` so the short ACPI poweroff stayed on screen long
+  enough to capture the screenshots.
+- Screenshots are kept in `/var/tmp/celestial-log-test/shots-new4/` (boot:
+  `pre.png`, `after1.png`, `after2.png`, `after3.png`) and
+  `/var/tmp/celestial-log-test/shots-shutdown2/` (shutdown:
+  `shutdown-dots.png`, `log-shutdown-2.png`, `shutdown-back.png`).
+
 ## Limits
 
 - The spinner and boot screen are drawn by Plymouth on the graphical console.
   If a `console=` option such as `console=ttyS0` is added, Plymouth selects its
   text/details display instead of the graphical splash; the default ISO and
   installed boot command line have no such option.
-- `Esc` (Plymouth's built-in details view, inside Plymouth) and the text
-  fallback are Plymouth's built-in handlers; the Celestial script theme does
-  not print status/log text itself.
+- `Esc` is still `plymouthd`'s built-in details toggle: it switches to the
+  plain text details plugin and back. Plymouth 24.004.60 hard-codes that in
+  the daemon, so the theme cannot claim Escape; the in-theme log toggle uses
+  **L** instead. The built-in details view remains the fallback.
+- The update-status protocol carries at most 254 bytes per message, so the
+  helper wraps lines to 112 characters and sends 24 rows in separate messages.
+  The log shows the last 24 wrapped lines of the current boot/shutdown journal,
+  refreshed once a second while `plymouthd` is running.
+- `Image.Text` uses Pango and the initrd fontconfig setup. The theme warms
+  Pango at startup and the root filesystem carries the `Plymouth.ttf` and
+  `Plymouth-monospace.ttf` links so text still renders after the root switch.
+  If the root font files are removed or replaced, the log rows can fall back
+  to hex boxes.
 - Celestial snapshots created before the theme was installed keep the old
   initrd and old Plymouth theme until they are replaced by a new snapshot.
 - Safe mode is deliberately plain text (`nomodeset`, no splash); this is the

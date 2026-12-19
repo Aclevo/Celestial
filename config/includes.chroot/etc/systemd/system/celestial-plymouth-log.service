@@ -1,0 +1,18 @@
+[Unit]
+Description=Celestial Plymouth boot log feed
+Documentation=file:///usr/share/doc/celestial/boot-screen/README.md
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target plymouth-quit.service
+ConditionKernelCommandLine=!plymouth.enable=0
+ConditionKernelCommandLine=!nosplash
+ConditionVirtualization=!container
+ConditionPathExists=/run/plymouth/pid
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/celestial-plymouth-log
+TimeoutStopSec=1
+
+[Install]
+WantedBy=sysinit.target
