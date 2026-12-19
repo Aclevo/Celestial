@@ -100,20 +100,88 @@ for needle in \
 		ok "celestial.script has: $needle" ||
 		bad "celestial.script missing: $needle"
 done
-# The script must not print boot logs or draw Image.Text by default.
-if printf '%s' "$script" | grep -Eq 'Image\.Text|update_status|Debug\('; then
-	bad "celestial.script draws log or debug text"
+# The log view is hidden at first and toggles on L (Esc belongs to plymouthd's
+# built-in details view).  Log rows arrive from the helper through update
+# status messages with the @clog| prefix.
+for needle in \
+	'LOG_ROWS = 24;' 'log_visible = 0;' \
+	'Plymouth.SetKeyboardInputFunction(keyboard_input_callback)' \
+	'Plymouth.SetUpdateStatusFunction(update_status_callback)' \
+	'String(status).SubString(0, 6) != "@clog|"' \
+	'String(status).SubString(9, StringLength(status))' \
+	'log_warmup_image = Image.Text(' \
+	'input == "l"' 'input == "L"' \
+	'Image.Text(line, 0.82, 0.86, 0.90, 1.0' \
+	'global.dots[i].SetOpacity(0)' \
+	'global.log_sprites[i].SetOpacity(0)' \
+	'if (global.log_visible && global.log_dirty)' \
+	'fun toggle_log ()'; do
+	printf '%s' "$script" | grep -Fq -- "$needle" &&
+		ok "celestial.script has log view: $needle" ||
+		bad "celestial.script missing log view: $needle"
+done
+# Image.Text must be called from the refresh callback, not from the keyboard
+# callback (plymouthd stalls if a key callback creates text images).
+toggle_body=$(printf '%s\n' "$script" | sed -n '/^fun toggle_log ()/,/^}/p')
+if printf '%s' "$toggle_body" | grep -Fq 'Image.Text'; then
+	bad "toggle_log calls Image.Text from the keyboard callback"
 else
-	ok "celestial.script keeps boot text quiet by default"
+	ok "toggle_log does not call Image.Text from the keyboard callback"
 fi
-# Escape is Plymouth's own details key; the theme must not take it over
-# so the real boot log stays in Plymouth instead of a plain text TTY.
-for forbidden in 'SetKeyboardInputFunction' 'SetQuitFunction' 'hide_splash'; do
+if printf '%s' "$script" | grep -Fq 'Debug('; then
+	bad "celestial.script has Debug output"
+else
+	ok "celestial.script has no Debug output"
+fi
+for forbidden in 'SetQuitFunction' 'hide_splash'; do
 	if printf '%s' "$script" | grep -Fq -- "$forbidden"; then
-		bad "celestial.script overrides Plymouth's Escape handling ($forbidden)"
+		bad "celestial.script overrides Plymouth splash control ($forbidden)"
 	else
-		ok "celestial.script leaves Escape and splash control to Plymouth"
+		ok "celestial.script leaves splash control to Plymouth"
 	fi
+done
+# The subtitle advertises the theme key, not Plymouth's built-in details key.
+for font in Plymouth.ttf Plymouth-monospace.ttf; do
+	[ -L "$REPO/config/includes.chroot/usr/share/fonts/$font" ] &&
+		ok "root filesystem has the Plymouth $font font link" ||
+		bad "root filesystem is missing the Plymouth $font font link"
+done
+for needle in 'L: boot messages' 'SUBTITLE_BOOT' 'SUBTITLE_SHUTDOWN' \
+	'SUBTITLE_REBOOT'; do
+	grep -Fq -- "$needle" "$REPO/scripts/gen-plymouth-theme.py" &&
+		ok "gen-plymouth-theme.py has: $needle" ||
+		bad "gen-plymouth-theme.py missing: $needle"
+done
+
+# ---- boot/shutdown log helper and units -----------------------------------
+HELPER=$REPO/config/includes.chroot/usr/local/sbin/celestial-plymouth-log
+UNIT=$REPO/config/includes.chroot/etc/systemd/system/celestial-plymouth-log.service
+[ -x "$HELPER" ] && ok "celestial-plymouth-log is executable" ||
+	bad "celestial-plymouth-log is missing or not executable"
+sh -n "$HELPER" && ok "celestial-plymouth-log parses" ||
+	bad "celestial-plymouth-log has a syntax error"
+for needle in 'journalctl -b -o cat' 'dmesg' \
+	'plymouth update --status=' '@clog|%02d|%s' \
+	'fold -s -w' 'plymouth --ping' '--detach' \
+	'@clog|%02d|%s'; do
+	grep -Fq -- "$needle" "$HELPER" &&
+		ok "celestial-plymouth-log has: $needle" ||
+		bad "celestial-plymouth-log missing: $needle"
+done
+for needle in 'ExecStart=/usr/local/sbin/celestial-plymouth-log' \
+	'ConditionPathExists=/run/plymouth/pid' 'Before=sysinit.target'; do
+	grep -Fq -- "$needle" "$UNIT" &&
+		ok "celestial-plymouth-log.service has: $needle" ||
+		bad "celestial-plymouth-log.service missing: $needle"
+done
+[ -L "$REPO/config/includes.chroot/etc/systemd/system/sysinit.target.wants/celestial-plymouth-log.service" ] &&
+	ok "celestial-plymouth-log.service is enabled for sysinit.target" ||
+	bad "celestial-plymouth-log.service is not enabled for sysinit.target"
+for svc in plymouth-halt plymouth-reboot plymouth-poweroff; do
+	dropin=$REPO/config/includes.chroot/etc/systemd/system/$svc.service.d/10-celestial-plymouth-log.conf
+	grep -Fq 'ExecStartPost=/usr/local/sbin/celestial-plymouth-log --detach' "$dropin" &&
+		ok "$svc has the Celestial log drop-in" ||
+		bad "$svc has no Celestial log drop-in"
 done
 for f in "$CONF" "$REPO/config/includes.chroot/usr/share/plymouth/plymouthd.defaults"; do
 	name=${f##*/}
@@ -202,7 +270,13 @@ comp = load("component_apply", "usr/local/sbin/celestial-component-apply")
 theme = os.path.join(repo, "config/includes.chroot/usr/share/plymouth/themes/celestial")
 paths = ["etc/plymouth/plymouthd.conf",
          "usr/share/plymouth/plymouthd.defaults",
-         "etc/default/grub.d/99-celestial-splash.cfg"]
+         "etc/default/grub.d/99-celestial-splash.cfg",
+         "etc/systemd/system/celestial-plymouth-log.service",
+         "etc/systemd/system/sysinit.target.wants/celestial-plymouth-log.service",
+         "etc/systemd/system/plymouth-halt.service.d/10-celestial-plymouth-log.conf",
+         "etc/systemd/system/plymouth-reboot.service.d/10-celestial-plymouth-log.conf",
+         "etc/systemd/system/plymouth-poweroff.service.d/10-celestial-plymouth-log.conf",
+         "usr/local/sbin/celestial-plymouth-log"]
 for name in sorted(os.listdir(theme)):
     paths.append("usr/share/plymouth/themes/celestial/" + name)
 for rel in paths:

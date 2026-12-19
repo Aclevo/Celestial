@@ -1,0 +1,78 @@
+#!/bin/sh
+# Feed recent kernel and systemd boot/shutdown log lines to the Celestial
+# Plymouth theme.  The theme draws the rows when the user presses L.
+#
+# Plymouth's script plugin cannot read files, so each row is sent through
+# `plymouth update --status=...` as "@clog|<row>|<text>".  The theme's
+# update-status callback stores the rows and draws them inside the Celestial
+# screen.  The protocol argument is one byte of length (at most 254 bytes), so
+# lines are wrapped and sent one row per update.
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+ROWS=${CELESTIAL_PLYMOUTH_LOG_ROWS:-24}
+WIDTH=${CELESTIAL_PLYMOUTH_LOG_WIDTH:-112}
+
+# Started by a plymouth-halt/reboot/poweroff ExecStartPost: detach and return.
+if [ "${1:-}" = "--detach" ]; then
+	"$0" </dev/null >/dev/null 2>&1 &
+	exit 0
+fi
+
+# Take the last ROWS wrapped log lines, newest at the bottom.  Empty rows are
+# kept at the top so the newest lines stay in the bottom rows of the panel.
+snapshot () {
+	raw=""
+	if command -v journalctl >/dev/null 2>&1; then
+		raw=$(journalctl -b -o cat -n 300 --no-pager 2>/dev/null) || raw=""
+	fi
+	if [ -z "$raw" ] && command -v dmesg >/dev/null 2>&1; then
+		raw=$(dmesg 2>/dev/null) || raw=""
+	fi
+	[ -n "$raw" ] || return 0
+	clean=$(printf '%s\n' "$raw" | tr -d '\r' | tr '\t' ' ' |
+		sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/[[:cntrl:]]//g')
+	wrapped=$(printf '%s\n' "$clean" | fold -s -w "$WIDTH" 2>/dev/null) ||
+		wrapped=$(printf '%s\n' "$clean" | cut -c 1-"$WIDTH")
+	lines=$(printf '%s\n' "$wrapped" | sed '/^[[:space:]]*$/d' |
+		tail -n "$ROWS")
+	[ -n "$lines" ] || return 0
+	count=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
+	pad=$((ROWS - count))
+	while [ "$pad" -gt 0 ]; do
+		printf '\n'
+		pad=$((pad - 1))
+	done
+	printf '%s\n' "$lines"
+}
+
+send_snapshot () {
+	printf '%s\n' "$1" | {
+		i=0
+		while IFS= read -r line; do
+			msg=$(printf '@clog|%02d|%s' "$i" "$line")
+			plymouth update --status="$msg" >/dev/null 2>&1 || true
+			i=$((i + 1))
+		done
+	}
+}
+
+prev=""
+fails=0
+while :; do
+	if ! plymouth --ping >/dev/null 2>&1; then
+		fails=$((fails + 1))
+		[ "$fails" -ge 8 ] && exit 0
+		sleep 1
+		continue
+	fi
+	fails=0
+	snap=$(snapshot)
+	if [ -n "$snap" ] && [ "$snap" != "$prev" ]; then
+		prev=$snap
+		send_snapshot "$snap"
+	fi
+	sleep 1
+done

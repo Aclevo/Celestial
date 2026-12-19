@@ -6,9 +6,9 @@ and uses Plymouth's "script" plugin, so the assets are tiny:
 
   logo.png      64x64 Celestial moon-and-star logo (same source as GRUB)
   title.png     "Celestial Linux" in Noto Sans Bold 32, white
-  subtitle.png           "Starting up  .  Esc: boot messages" in Noto Sans Regular 16
-  subtitle-shutdown.png  "Shutting down  .  Esc: boot messages" (poweroff/halt)
-  subtitle-reboot.png    "Restarting  .  Esc: boot messages" (reboot)
+  subtitle.png           "Starting up  .  L: boot messages" in Noto Sans Regular 16
+  subtitle-shutdown.png  "Shutting down  .  L: boot messages" (poweroff/halt)
+  subtitle-reboot.png    "Restarting  .  L: boot messages" (reboot)
   dot.png       8x8 Celestial blue spinner dot
   bar.png       1x8 Celestial blue top bar, scaled in celestial.script
   divider.png   1x2 header divider, scaled in celestial.script
@@ -42,9 +42,9 @@ WHITE = "#ffffff"
 MUTED = "#93a0ae"
 
 TITLE = "Celestial Linux"
-SUBTITLE_BOOT = "Starting up  \u00b7  Esc: boot messages"
-SUBTITLE_SHUTDOWN = "Shutting down  \u00b7  Esc: boot messages"
-SUBTITLE_REBOOT = "Restarting  \u00b7  Esc: boot messages"
+SUBTITLE_BOOT = "Starting up  \u00b7  L: boot messages"
+SUBTITLE_SHUTDOWN = "Shutting down  \u00b7  L: boot messages"
+SUBTITLE_REBOOT = "Restarting  \u00b7  L: boot messages"
 FONT_DIRS = [
     "/usr/share/fonts/truetype/noto",
     "/usr/share/fonts/noto",
