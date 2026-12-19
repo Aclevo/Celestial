@@ -129,30 +129,63 @@ else
 	ok "toggle_log does not call Image.Text from the keyboard callback"
 fi
 # The halt screen is a plain centred Windows 9x style message in Celestial
-# amber, switched by the @chalt status message and drawn from the refresh
-# callback.  The log toggle still works on top of it.
+# amber with a smaller NT style Ctrl+Alt+Delete hint below it, switched by the
+# @chalt status message and drawn from the refresh callback.  The log toggle
+# still works on top of both lines.
 for needle in \
 	'HALT_TEXT = "It is now safe to turn off your computer.";' \
+	'HALT_HINT_TEXT = "Press Ctrl+Alt+Delete to restart.";' \
 	'HALT_FONT = "Noto Sans 30";' \
+	'HALT_HINT_FONT = "Noto Sans 16";' \
 	'HALT_R = 242 / 255;' 'HALT_G = 212 / 255;' 'HALT_B = 76 / 255;' \
+	'HALT_HINT_R = 147 / 255;' 'HALT_HINT_G = 160 / 255;' \
+	'HALT_HINT_B = 174 / 255;' 'HALT_HINT_GAP = 14;' \
 	'halt_screen = 0;' \
+	'halt_hint_sprite = Sprite();' \
 	'fun draw_halt ()' \
 	'String(status).SubString(0, 6) == "@chalt"' \
+	'if (global.halt_screen)' \
 	'global.halt_screen = 1;' \
 	'global.subtitle_sprite.SetOpacity(0);' \
 	'if (global.halt_screen && global.halt_dirty)' \
 	'if (global.halt_screen)' \
 	'Image.Text(HALT_TEXT, HALT_R, HALT_G, HALT_B, 1.0,' \
-	'global.halt_sprite.SetPosition(global.center_x - image.GetWidth() / 2,'; do
+	'Image.Text(HALT_HINT_TEXT, HALT_HINT_R, HALT_HINT_G, HALT_HINT_B,' \
+	'global.halt_sprite.SetPosition(global.center_x - image.GetWidth() / 2,' \
+	'global.halt_hint_sprite.SetPosition(' \
+	'global.halt_hint_sprite.SetOpacity(0);' \
+	'global.halt_hint_sprite.SetOpacity(1);'; do
 	printf '%s' "$script" | grep -Fq -- "$needle" &&
 		ok "celestial.script has halt screen: $needle" ||
 		bad "celestial.script missing halt screen: $needle"
 done
 halt_body=$(printf '%s\n' "$script" | sed -n '/^fun draw_halt ()/,/^}/p')
-if printf '%s' "$halt_body" | grep -Fq 'Image.Text'; then
-	ok "draw_halt draws the message"
+for needle in 'Image.Text(HALT_TEXT' 'Image.Text(HALT_HINT_TEXT'; do
+	if printf '%s' "$halt_body" | grep -Fq -- "$needle"; then
+		ok "draw_halt draws: $needle"
+	else
+		bad "draw_halt does not draw: $needle"
+	fi
+done
+# The hint is smaller than the main message (NT style).
+halt_font=$(printf '%s\n' "$script" | sed -n 's/^HALT_FONT = "Noto Sans \([0-9]*\)";$/\1/p')
+hint_font=$(printf '%s\n' "$script" | sed -n 's/^HALT_HINT_FONT = "Noto Sans \([0-9]*\)";$/\1/p')
+if [ -n "$halt_font" ] && [ -n "$hint_font" ] && [ "$hint_font" -lt "$halt_font" ]; then
+	ok "halt hint font ($hint_font) is smaller than the message font ($halt_font)"
 else
-	bad "draw_halt does not draw the message"
+	bad "halt hint font is not smaller than the message font"
+fi
+# Ctrl+Alt+Delete is handled by systemd's default ctrl-alt-del.target; the repo
+# must not mask it or disable the burst action.
+if find "$REPO/config" -name 'ctrl-alt-del.target*' -print -quit | grep -q .; then
+	bad "the repo overrides ctrl-alt-del.target"
+else
+	ok "the repo leaves ctrl-alt-del.target to systemd"
+fi
+if grep -Rqs -- 'CtrlAltDelBurstAction=none' "$REPO/config"; then
+	bad "the repo disables the Ctrl+Alt+Delete burst action"
+else
+	ok "the repo does not disable Ctrl+Alt+Delete handling"
 fi
 if printf '%s' "$script" | grep -Fq 'Debug('; then
 	bad "celestial.script has Debug output"
@@ -191,11 +224,21 @@ for needle in 'journalctl -b -o cat' 'dmesg' \
 	'fold -s -w' 'plymouth --ping' '--detach' \
 	'@clog|%02d|%s' '--halt-screen' \
 	'/run/celestial/plymouth-halt' \
-	'plymouth update --status="@chalt"' 'sleep 3600'; do
+	'Ctrl+Alt+Delete' 'ctrl-alt-del.target' \
+	'plymouth update --status="@chalt"'; do
 	grep -Fq -- "$needle" "$HELPER" &&
 		ok "celestial-plymouth-log has: $needle" ||
 		bad "celestial-plymouth-log missing: $needle"
 done
+# The halt screen loop resends @chalt every second so the theme shows the
+# halt screen again after Plymouth's details view (Esc, Esc).
+halt_loop=$(sed -n '/--halt-screen/,/^fi$/p' "$HELPER")
+if printf '%s' "$halt_loop" | grep -Fq 'plymouth update --status="@chalt"' &&
+	printf '%s' "$halt_loop" | grep -Fq 'sleep 1'; then
+	ok "halt screen helper resends @chalt"
+else
+	bad "halt screen helper does not resend @chalt"
+fi
 for needle in 'ExecStart=/usr/local/sbin/celestial-plymouth-log' \
 	'ConditionPathExists=/run/plymouth/pid' 'Before=sysinit.target'; do
 	grep -Fq -- "$needle" "$UNIT" &&

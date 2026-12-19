@@ -11,8 +11,10 @@
 # boot log inside the Celestial screen; press it again to bring the dots back.
 # On halt (when the plymouth-halt flag is set and celestial-halt-screen.service
 # sends @chalt at the end), the screen switches to a centred Windows 9x style
-# "It is now safe to turn off your computer." message in Celestial amber; L
-# still toggles the log over it.
+# "It is now safe to turn off your computer." message in Celestial amber, with
+# a smaller muted line underneath: "Press Ctrl+Alt+Delete to restart." (the
+# NT style hint; systemd handles Ctrl+Alt+Delete and reboots). L still toggles
+# the log over both lines.
 # Plymouth's script plugin has no file read call, and plymouthd keeps Escape
 # for its own details plugin (black text screen), so a small helper
 # (celestial-plymouth-log) sends each log row to the theme through
@@ -29,10 +31,16 @@ DOTS = 12;
 LOG_ROWS = 24;
 LOG_FONT = "DejaVu Sans Mono 10";
 HALT_TEXT = "It is now safe to turn off your computer.";
+HALT_HINT_TEXT = "Press Ctrl+Alt+Delete to restart.";
 HALT_FONT = "Noto Sans 30";
+HALT_HINT_FONT = "Noto Sans 16";
 HALT_R = 242 / 255;
 HALT_G = 212 / 255;
 HALT_B = 76 / 255;
+HALT_HINT_R = 147 / 255;
+HALT_HINT_G = 160 / 255;
+HALT_HINT_B = 174 / 255;
+HALT_HINT_GAP = 14;
 
 Window.SetBackgroundTopColor(BG_R, BG_G, BG_B);
 Window.SetBackgroundBottomColor(BG_R, BG_G, BG_B);
@@ -116,6 +124,8 @@ log_warmup_image = Image.Text(" ", 0.82, 0.86, 0.90, 1.0, LOG_FONT, "left");
 
 halt_sprite = Sprite();
 halt_sprite.SetOpacity(0);
+halt_hint_sprite = Sprite();
+halt_hint_sprite.SetOpacity(0);
 halt_dirty = 0;
 halt_drawn = 0;
 halt_screen = 0;
@@ -156,11 +166,21 @@ fun draw_halt ()
     global.halt_drawn = 1;
     image = Image.Text(HALT_TEXT, HALT_R, HALT_G, HALT_B, 1.0,
                        HALT_FONT, "center");
+    hint = Image.Text(HALT_HINT_TEXT, HALT_HINT_R, HALT_HINT_G, HALT_HINT_B,
+                      1.0, HALT_HINT_FONT, "center");
+    total_h = image.GetHeight() + HALT_HINT_GAP + hint.GetHeight();
+    top = global.center_y - total_h / 2;
     global.halt_sprite.SetImage(image);
     global.halt_sprite.SetPosition(global.center_x - image.GetWidth() / 2,
-                                   global.center_y - image.GetHeight() / 2, 5);
-    if (!global.log_visible)
+                                   top, 5);
+    global.halt_hint_sprite.SetImage(hint);
+    global.halt_hint_sprite.SetPosition(
+        global.center_x - hint.GetWidth() / 2,
+        top + image.GetHeight() + HALT_HINT_GAP, 5);
+    if (!global.log_visible) {
         global.halt_sprite.SetOpacity(1);
+        global.halt_hint_sprite.SetOpacity(1);
+    }
 }
 
 fun draw_log ()
@@ -189,16 +209,19 @@ fun apply_log_visibility ()
     if (global.log_visible) {
         for (i = 0; i < DOTS; i++)
             global.dots[i].SetOpacity(0);
-        if (global.halt_screen)
+        if (global.halt_screen) {
             global.halt_sprite.SetOpacity(0);
+            global.halt_hint_sprite.SetOpacity(0);
+        }
         global.log_dirty = 1;
     } else {
         for (i = 0; i < LOG_ROWS; i++)
             global.log_sprites[i].SetOpacity(0);
         if (global.halt_screen) {
-            if (global.halt_drawn)
+            if (global.halt_drawn) {
                 global.halt_sprite.SetOpacity(1);
-            else
+                global.halt_hint_sprite.SetOpacity(1);
+            } else
                 global.halt_dirty = 1;
         } else {
             apply_dots();
@@ -248,6 +271,8 @@ fun update_status_callback (status)
     if (!status)
         return;
     if (String(status).SubString(0, 6) == "@chalt") {
+        if (global.halt_screen)
+            return;
         global.halt_screen = 1;
         global.halt_dirty = 1;
         global.log_visible = 0;

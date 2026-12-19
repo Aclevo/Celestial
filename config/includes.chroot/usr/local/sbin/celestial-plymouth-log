@@ -31,6 +31,12 @@ fi
 # stopped, the CPU goes idle, and the last frame stays on screen.  The flag is
 # written by the plymouth-halt drop-in, so poweroff and reboot never reach
 # this screen.
+#
+# Ctrl+Alt+Delete works from here without an extra hook: systemd (PID 1) is
+# still running, so the kernel sends it SIGINT, systemd starts
+# ctrl-alt-del.target (an alias of reboot.target), and the machine reboots
+# cleanly.  All filesystems have already stopped and been synced.  The screen
+# tells the user: "Press Ctrl+Alt+Delete to restart."
 if [ "${1:-}" = "--halt-screen" ]; then
 	[ -f /run/celestial/plymouth-halt ] || exit 0
 	if plymouth --ping >/dev/null 2>&1; then
@@ -38,8 +44,13 @@ if [ "${1:-}" = "--halt-screen" ]; then
 		plymouth update --status="@chalt" >/dev/null 2>&1 || true
 		sleep 1
 		sync
+		# Keep sending @chalt: if the user opens Plymouth's details view with
+		# Esc and comes back, the theme reloads with fresh state and needs
+		# @chalt again to show the safe-to-turn-off screen.  The theme ignores
+		# repeat @chalt once the screen is up, so the L log toggle is not reset.
 		while :; do
-			sleep 3600
+			plymouth update --status="@chalt" >/dev/null 2>&1 || true
+			sleep 1
 		done
 	fi
 	exit 0

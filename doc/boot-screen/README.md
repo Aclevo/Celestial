@@ -122,21 +122,32 @@ Recovery.
   **L** again for the dots. The crash screen keeps its own framebuffer screen
   and `POST`/`Esc` keys (the crash kernel runs with `quiet` and does not use
   Plymouth).
-- **Halt (safe-to-turn-off screen):** halt first shows the normal
-  `Shutting down` splash. The `plymouth-halt` drop-in writes
+- **Halt (safe-to-turn-off screen with restart hint):** halt first shows the
+  normal `Shutting down` splash. The `plymouth-halt` drop-in writes
   `/run/celestial/plymouth-halt` before Plymouth starts; then, at the very end
   of shutdown, `celestial-halt-screen.service` runs the helper with
   `--halt-screen`. After one second it sends `@chalt` to the theme; the theme
   hides the subtitle and spinner and draws
   `It is now safe to turn off your computer.` centred in Celestial amber
-  (`#f2d44c`, from the crash screen) while keeping the Celestial background,
-  logo, title, blue bar and divider. After one more second the helper calls
-  `sync` and keeps the unit running (`TimeoutStartSec=infinity`), so systemd
-  stays at the end of the halt transaction after all other units, mounts and
+  (`#f2d44c`, from the crash screen), with a smaller, muted second line below
+  it: `Press Ctrl+Alt+Delete to restart.` (`#93a0ae`, Noto Sans 16, the NT
+  style hint; no clickable button). The Celestial background, logo, title,
+  blue bar and divider stay. After one more second the helper calls `sync`
+  and keeps the unit running (`TimeoutStartSec=infinity`), so systemd stays
+  at the end of the halt transaction after all other units, mounts and
   filesystems have stopped. A kernel halt would run `device_shutdown` and DRM
   drivers call `drm_atomic_helper_shutdown()`, which turns the display off, so
-  the final frame would be cleared. **L** still toggles the log over the
-  message, and Esc still opens Plymouth's details view. Poweroff and reboot
+  the final frame would be cleared. **Ctrl+Alt+Delete** restarts the machine
+  through systemd's default path: the kernel sends SIGINT to PID 1 (systemd is
+  still running), systemd starts `ctrl-alt-del.target` (an alias of
+  `reboot.target`), and the machine reboots cleanly with all filesystems
+  already synced and stopped, back into the Celestial boot screen. No extra
+  hook or unit is needed, and the repo does not mask `ctrl-alt-del.target` or
+  change the Ctrl+Alt+Delete burst action. **L** still toggles the log over
+  both lines, and Esc still opens Plymouth's details view; the helper resends
+  `@chalt` every second, and the theme ignores repeats once the halt screen
+  is up, so leaving the details view restores the halt screen without
+  resetting the log toggle. Poweroff and reboot
   never set the flag, so they do not show this screen. Plymouth is not told
   to quit or clear the splash.
 
@@ -185,8 +196,11 @@ log view starts hidden, toggles on L/l, reads `@clog|` rows from update status
 and draws them with `Image.Text` from the refresh callback (not from the key
 callback), that Pango is warmed up and the root filesystem has the Plymouth
 font links, the log helper and its systemd unit/drop-ins (no key watcher),
-the halt flag drop-in, the `@chalt` status and final screen script code, the
-`celestial-halt-screen.service` unit and its `halt.target` enablement,
+the halt flag drop-in, the `@chalt` status and final screen script code
+(including the `It is now safe to turn off your computer.` message and the
+smaller `Press Ctrl+Alt+Delete to restart.` hint), the
+`celestial-halt-screen.service` unit and its `halt.target` enablement, that
+`ctrl-alt-del.target` is left to systemd and the halt helper resends `@chalt`,
 `Theme=celestial`, the live append (`splash`, no `quiet`), the installed drop-in, the snapshot and recovery entries, that safe
 mode stays text, the layered-build initrd refresh, and the update allow lists.
 
@@ -254,12 +268,45 @@ with scratch injected copies of the test ISO in `/var/tmp/celestial-halt-test`:
   `/var/tmp/celestial-halt-test/shots-poweroff2/` (`boot.png`,
   `shutdown-shuttingdown.png`).
 
+The halt screen with the Ctrl+Alt+Delete restart hint was tested in QEMU with
+scratch injected copies of the test ISO in `/var/tmp/celestial-cad-test`
+(`injected.iso` with the scratch halt timer, `injected-pw.iso` without it):
+
+- **Halt screen and hint:** the boot screen appeared, then the `Shutting down`
+  splash, then the amber `It is now safe to turn off your computer.` message
+  with the smaller muted `Press Ctrl+Alt+Delete to restart.` line below it.
+  OCR read both lines. The screen stayed unchanged until the next key. **L**
+  hid the message and hint and showed the log; **L** again restored both.
+  **Esc** opened Plymouth's details view; **Esc** returned to the halt screen
+  with the message and hint (the helper resends `@chalt` every second, so the
+  reloaded theme restores the halt screen).
+- **Ctrl+Alt+Delete restart:** QMP `input-send-event` sent Ctrl+Alt+Delete on
+  the halt screen. The machine left the Celestial screen (reset/boot), came
+  back to the `Starting up` Celestial boot screen, and then the scratch halt
+  timer halted it again; the halt screen with the hint appeared again. No
+  clickable button or extra hook is used: systemd's standard
+  `ctrl-alt-del.target` path does the reboot. Screenshots:
+  `/var/tmp/celestial-cad-test/shots-cad/` (`boot.png`, `halt.png`,
+  `halt-stay.png`, `halt-log.png`, `halt-back.png`, `halt-esc.png`,
+  `halt-esc-back.png`, `reboot-reset.png`, `reboot-boot.png`,
+  `halt-after-reboot.png`).
+- **Poweroff unchanged:** with the ACPI power button after the desktop
+  appeared, the `Shutting down` splash showed, no safe-to-turn-off screen or
+  hint appeared, and QEMU powered off. Screenshots:
+  `/var/tmp/celestial-cad-test/shots-poweroff/` (`boot.png`,
+  `shutdown-shuttingdown.png`).
+
 ## Limits
 
 - The spinner and boot screen are drawn by Plymouth on the graphical console.
   If a `console=` option such as `console=ttyS0` is added, Plymouth selects its
   text/details display instead of the graphical splash; the default ISO and
   installed boot command line have no such option.
+- On halt, Ctrl+Alt+Delete starts systemd's normal reboot. Because the halt
+  transaction has already stopped Plymouth's halt/reboot splash setup, the
+  reboot shows a short black screen instead of the `Restarting` splash before
+  GRUB and the Celestial boot screen. The reboot itself is systemd's standard
+  path with all filesystems already unmounted or read-only.
 - `Esc` is still `plymouthd`'s built-in details toggle: it switches to the
   plain text details plugin and back. Plymouth 24.004.60 hard-codes that in
   the daemon, so the theme cannot claim Escape; the in-theme log toggle uses
