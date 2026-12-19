@@ -42,6 +42,59 @@ def check(cond, msg):
     print("ok:", msg)
 
 
+# Optional GUI check: confirm and cancel must close the dialog and only
+# Accept must run the callback. Skipped when no display is available.
+try:
+    import gi as real_gi
+    real_gi.require_version("Gtk", "3.0")
+    real_gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk
+except Exception:
+    Gtk = Gdk = None
+have_display = False
+if Gtk is not None:
+    try:
+        have_display = Gdk.Display.get_default() is not None
+    except Exception:
+        have_display = False
+if have_display:
+    gui_loader = importlib.machinery.SourceFileLoader(
+        "celestial_hub_gui",
+        os.path.join(tree, "usr/local/bin/celestial-hub"))
+    gui_spec = importlib.util.spec_from_loader("celestial_hub_gui", gui_loader)
+    gui_mod = importlib.util.module_from_spec(gui_spec)
+    gui_loader.exec_module(gui_mod)
+    orig_show_all = Gtk.Dialog.show_all
+    Gtk.Dialog.show_all = lambda self: None
+    gui_win = Gtk.Window()
+    gui_hub = gui_mod.Hub.__new__(gui_mod.Hub)
+    gui_hub.win = gui_win
+
+    def run_confirm(response, callback):
+        gui_hub.show_confirm("Test", "Body", "Yes", callback)
+        dlg = [w for w in Gtk.Window.list_toplevels()
+               if isinstance(w, Gtk.Dialog)][-1]
+        destroyed = []
+        dlg.connect("destroy", lambda *_: destroyed.append(True))
+        dlg.response(response)
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        return bool(destroyed)
+
+    calls = []
+    destroyed = run_confirm(Gtk.ResponseType.CANCEL,
+                            lambda: calls.append("yes"))
+    check(destroyed and calls == [],
+          "confirm dialog Cancel closes without running the action")
+    destroyed = run_confirm(Gtk.ResponseType.ACCEPT,
+                            lambda: calls.append("yes"))
+    check(destroyed and calls == ["yes"],
+          "confirm dialog Accept closes and runs the action")
+    Gtk.Dialog.show_all = orig_show_all
+else:
+    print("ok: GUI dialog check skipped (no display)")
+
+
 def load_with_stub_gi(name, path):
     gi = types.ModuleType("gi")
     gi.require_version = lambda *a, **k: None
@@ -325,6 +378,11 @@ recovery = open(os.path.join(
     tree, "usr/local/bin/celestial-recovery")).read()
 check("Celestial Hub" in recovery,
       "Celestial Recovery mentions where to find Celestial Hub")
+kwinrc = open(os.path.join(tree, "etc/xdg/kwinrc")).read()
+buttons = [line.split("=", 1)[1] for line in kwinrc.splitlines()
+           if line.startswith("ButtonsOnRight=")]
+check(bool(buttons) and all(code in buttons[0] for code in ("I", "A", "X")),
+      "KWin titlebar has minimize, maximize and close buttons")
 
 # New files must be allowed through the installed-system ISO update.
 loader = importlib.machinery.SourceFileLoader(
