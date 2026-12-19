@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Update Celestial from ISO
+GenericName=Update the installed system
+Comment=Update Celestial Linux from this ISO (keeps /home and your files)
+Exec=/usr/local/bin/celestial-update
+TryExec=/usr/local/bin/celestial-update
+Icon=system-software-update
+Terminal=false
+Categories=System;
+Keywords=update;iso;cd;dvd;upgrade;

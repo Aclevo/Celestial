@@ -14,6 +14,7 @@ sees any device.
 import os
 import pwd
 import subprocess
+import sys
 import threading
 import time
 
@@ -131,8 +132,11 @@ class Recovery:
         self._yes_cb = None
         self._back_page = 'home'
         self._task_snapshot = None
+        self.start_update = '--update' in sys.argv[1:]
 
-        self.win = Gtk.Window(title='Celestial Recovery')
+        self.win = Gtk.Window(
+            title='Celestial ISO Update' if self.start_update
+            else 'Celestial Recovery')
         self.win.set_decorated(False)
         self.win.set_resizable(False)
         self.win.set_position(Gtk.WindowPosition.NONE)
@@ -261,9 +265,11 @@ class Recovery:
         put(f, text_label('Troubleshoot', 'page-title'), 80, 36)
         put(f, text_label('Choose a task. Tasks that change a disk show the '
                           'target and ask for a yes before they change '
-                          'anything. On the installed desktop, Celestial Hub '
-                          'in the application menu brings updates, snapshots '
-                          'and recovery together.', 'status', 1120), 80, 86)
+                          'anything. Update from ISO works with an ISO file, a '
+                          'mounted ISO, or a CD/DVD drive. On the installed '
+                          'desktop, Celestial Hub in the application menu '
+                          'brings updates, snapshots and recovery together.',
+                          'status', 1120), 80, 86)
         tiles = [
             ('restore', 'Restore to a snapshot',
              'Go back to a state that snapper recorded.'),
@@ -293,7 +299,9 @@ class Recovery:
         back = button('Back')
         back.connect('clicked', lambda *_: self.show('home'))
         put(f, back, 80, 690, 160, 52)
-        update = button('Update from ISO')
+        update = button('Update from ISO or CD')
+        update.set_tooltip_text('Update from an ISO file, a mounted ISO, '
+                                'or a CD/DVD drive with the newer ISO')
         update.connect('clicked', lambda *_: self.confirm_iso_update())
         put(f, update, 940, 690, 260, 52)
         self.stack.add_named(f, 'trouble')
@@ -600,8 +608,32 @@ class Recovery:
         # page is already up. Show the tools as soon as they can be used.
         if len(cands) == 1 and self.stack.get_visible_child_name() == 'dialog':
             self.show('home')
+        if self.start_update:
+            if len(cands) == 1:
+                self.start_update = False
+                GLib.idle_add(self.auto_iso_update)
+            elif cands and len(cands) > 1:
+                self.start_update = False
+                GLib.idle_add(self.auto_iso_update)
+            elif not cands and self.tries >= 5:
+                self.start_update = False
+                GLib.idle_add(self.show_update_no_target)
         if not cands and self.tries < 15 and not self.busy:
             GLib.timeout_add_seconds(4, self.discover)
+        return False
+
+    def auto_iso_update(self):
+        if not self.busy:
+            self.confirm_iso_update()
+        return False
+
+    def show_update_no_target(self):
+        self.show_dialog(
+            'No installed Celestial system found',
+            'Update from ISO needs an installed Celestial system on a disk.\n\n'
+            'No Celestial system was found. To install a fresh system, reboot '
+            'and choose "Install Celestial (Calamares)" in the boot menu.',
+            None, None, 'Back')
         return False
 
     # ---- tiles ------------------------------------------------------------
@@ -860,10 +892,14 @@ class Recovery:
                 info[key] = value
         if info.get('STATUS') != 'ok':
             msg = out.strip() or 'No newer Celestial ISO found.'
-            self.show_dialog('Update from ISO',
+            self.show_dialog('Update from ISO or CD',
                              'No newer Celestial ISO was found for %s.\n\n'
-                             'Boot the newer Celestial ISO, attach its ISO '
-                             'file, or insert the medium, then try again.\n\n%s' %
+                             'Use one of these sources, then try again:\n'
+                             '  - a Celestial .iso file on a disk or USB stick\n'
+                             '  - a CD/DVD drive with the newer ISO inserted '
+                             '(for example /dev/sr0)\n'
+                             '  - a mounted ISO or the newer Celestial ISO '
+                             'booted in this session\n\n%s' %
                              (t['TARGET'], msg), None, None, 'Back')
             return
         installed = info.get('INSTALLED', '?')
@@ -875,6 +911,8 @@ class Recovery:
             'Target: %s on %s.' % (t['TARGET'], t['DISK']),
             'Update Celestial files from %s to %s.' % (installed, iso),
             'Source: %s' % info.get('SOURCE', 'ISO'),
+            'The source can be an ISO file, a mounted ISO, or a CD/DVD '
+            'drive.',
             'Changes: %s (%s unchanged Celestial files).' %
             (changes, info.get('UNCHANGED', '?')),
             'A root snapshot of @ is taken before any file is written.',

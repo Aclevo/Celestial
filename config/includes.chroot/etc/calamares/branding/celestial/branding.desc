@@ -13,16 +13,23 @@ strings:
     supportUrl: "https://celestial.invalid/"
 
 # These are resolved from the branding directory, so they point at the files
-# the calamares package already ships.
+# the calamares package already ships. productLogo is the square logo shown
+# in the left step list; banner.png is a wide banner and is clipped there.
 images:
-    productLogo: "/usr/share/calamares/branding/default/banner.png"
+    productBanner: "/usr/share/calamares/branding/default/banner.png"
+    productLogo: "/usr/share/calamares/branding/default/squid.png"
     productIcon: "/usr/share/calamares/branding/default/squid.png"
     productWelcome: "/usr/share/calamares/branding/default/languages.png"
 
+# Calamares 3.3 accepts exactly these four style keys, with the capitalization
+# shown in the default branding file. The *Current keys are required so the
+# selected step does not fall back to the light widget palette, and an unknown
+# key such as sidebarTextSelect is ignored.
 style:
-    sidebarBackground: "#1b1b1f"
-    sidebarText: "#ffffff"
-    sidebarTextSelect: "#76a1d0"
+    SidebarBackground: "#1b1b1f"
+    SidebarBackgroundCurrent: "#2d3743"
+    SidebarText: "#ffffff"
+    SidebarTextCurrent: "#76a1d0"
 
 # Shown while the install writes to disk. Calamares requires this key.
 slideshow: "show.qml"
