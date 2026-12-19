@@ -14,13 +14,17 @@ screen.
 - The Celestial moon-and-star logo at the top left (64x64), the title
   `Celestial Linux` in Noto Sans Bold 32 and the muted subtitle
   `Starting up · Esc: boot messages` in Noto Sans Regular 16 (`#93a0ae`).
+  On poweroff/halt the subtitle says `Shutting down · Esc: boot messages`, and
+  on reboot it says `Restarting · Esc: boot messages`; the theme picks it from
+  `Plymouth.GetMode()`.
 - A small, calm spinner in the middle: twelve 8x8 dots in a ring at 20 fps,
   light Celestial blue (`#5c5cee`), one bright head with a fading trail. It
   does not delay boot or wait for an animation to finish.
-- No boot log text by default. Press **Esc** to toggle Plymouth's text/details
-  view (kernel and systemd messages); press **Esc** again to go back. This is
-  Plymouth's built-in Escape handler, so it works with the Celestial script
-  theme too.
+- No boot log text by default. Press **Esc** to show the real kernel and
+  systemd boot log in Plymouth's built-in details view; press **Esc** again to
+  go back to the Celestial screen. Plymouth keeps control of the display and
+  does not switch to a plain text terminal (TTY). The Celestial script leaves
+  Escape to Plymouth's built-in handler.
 - The whole theme is about 11 KiB: one 64x64 logo, the pre-rendered title and
   subtitle, one 8x8 dot and two 1-pixel solid strips scaled at runtime. It
   needs no new package.
@@ -35,7 +39,8 @@ screen.
   `Theme=celestial` (was Debian's `ceratopsian`); the initrd plymouth hook
   uses both files
 - `scripts/gen-plymouth-theme.py` - regenerates the PNG assets from Noto Sans
-  and `assets/svg/Celestial.svg` (or `assets/png/Celestial.png`)
+  and `assets/svg/Celestial.svg` (or `assets/png/Celestial.png`), including the
+  boot, shutdown and reboot subtitles
 - `scripts/build-iso-layers.sh` - refreshes the live initrd with the theme and
   `plymouthd.conf` when they change, so the stacked live ISO boots with it
 - `config/includes.chroot/etc/calamares/scripts/celestial-target-setup.sh` -
@@ -75,9 +80,11 @@ Recovery.
   the display before the recovery screen starts. **Celestial (safe mode)**
   strips `splash` and `quiet` and uses `nomodeset` and `multi-user.target`, so
   it stays a plain text troubleshooting boot on purpose.
-- **Shutdown and reboot:** unchanged. They use the normal systemd console, and
-  the crash screen keeps its own framebuffer screen and `POST`/`Esc` keys
-  (the crash kernel runs with `quiet` and does not use Plymouth).
+- **Shutdown and reboot:** the same Celestial splash shows on poweroff, halt
+  and reboot, with `Shutting down` or `Restarting` instead of `Starting up`.
+  Press **Esc** to see the shutdown/reboot log in Plymouth's details view. The
+  crash screen keeps its own framebuffer screen and `POST`/`Esc` keys (the
+  crash kernel runs with `quiet` and does not use Plymouth).
 
 ## Plain text fallback
 
@@ -117,7 +124,9 @@ bash tests/test-plymouth-theme.sh
 ```
 
 The test checks the theme files and size, PNG dimensions and palette, the
-Plymouth config and script, that the script draws no log text, `Theme=celestial`,
+Plymouth config and script, that the boot/shutdown/reboot subtitles differ,
+that the script chooses them with `Plymouth.GetMode()`, that the script draws
+no log text and leaves Escape to Plymouth, `Theme=celestial`,
 the live append (`splash`, no `quiet`), the installed drop-in, the snapshot and
 recovery entries, that safe mode stays text, the layered-build initrd refresh,
 and the update allow lists.
@@ -141,7 +150,8 @@ are in `doc/boot-screen-verification/`:
 Last run on the test ISO (`celestial-5.2.2-rootless-amd64-test.iso`): all
 checks passed. SeaBIOS and OVMF both showed the Celestial boot screen at
 1280x800 with the blue top bar, logo, title, divider and animated spinner;
-Esc showed the kernel/systemd boot text on the console; `plymouth.enable=0`
+Esc showed the real kernel/systemd boot log in Plymouth's details view;
+`plymouth.enable=0`
 showed the plain text boot console, not a black screen.
 
 ## Limits
@@ -150,13 +160,13 @@ showed the plain text boot console, not a black screen.
   If a `console=` option such as `console=ttyS0` is added, Plymouth selects its
   text/details display instead of the graphical splash; the default ISO and
   installed boot command line have no such option.
-- `Esc` toggling and the text fallback are Plymouth's built-in handlers; the
-  Celestial script theme does not print status/log text itself.
+- `Esc` (Plymouth's built-in details view, inside Plymouth) and the text
+  fallback are Plymouth's built-in handlers; the Celestial script theme does
+  not print status/log text itself.
 - Celestial snapshots created before the theme was installed keep the old
   initrd and old Plymouth theme until they are replaced by a new snapshot.
 - Safe mode is deliberately plain text (`nomodeset`, no splash); this is the
   troubleshooting fallback, not the graphical screen.
-- Shutdown and reboot have no Celestial splash; they keep the existing systemd
-  console behavior. The crash screen is separate and unchanged.
+- The crash screen is separate and unchanged; it does not use Plymouth.
 - QEMU screenshots use the ISO's default VGA resolution; the layout scales
   with the screen width and height.

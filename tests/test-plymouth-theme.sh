@@ -18,7 +18,7 @@ bad() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
 
 # ---- theme files ----------------------------------------------------------
 for f in celestial.plymouth celestial.script logo.png title.png subtitle.png \
-	dot.png bar.png divider.png; do
+	subtitle-shutdown.png subtitle-reboot.png dot.png bar.png divider.png; do
 	[ -f "$THEME/$f" ] && ok "theme has $f" || bad "theme has no $f"
 done
 # Keep the ISO tiny: the whole theme is about 11 KiB.
@@ -56,14 +56,22 @@ check((35, 42, 51, 255) in cs, "divider.png uses #232a33")
 dot, cs = colors("dot.png")
 check(any(r > 80 and b > 200 and r < 120 for r, g, b, a in cs if a > 128),
       "dot.png uses light Celestial blue")
-for name in ("title.png", "subtitle.png"):
+for name in ("title.png", "subtitle.png", "subtitle-shutdown.png",
+             "subtitle-reboot.png"):
     im, cs = colors(name)
     check(im.size[0] > 40 and im.size[1] > 8, f"{name} has rendered text")
 title, cs = colors("title.png")
 check((255, 255, 255, 255) in cs, "title.png is white")
-subtitle, cs = colors("subtitle.png")
-check(any(r > 120 and r < 170 and g > 140 and b > 150 for r, g, b, a in cs
-          if a > 128), "subtitle.png uses muted #93a0ae")
+for name in ("subtitle.png", "subtitle-shutdown.png", "subtitle-reboot.png"):
+    subtitle, cs = colors(name)
+    check(any(r > 120 and r < 170 and g > 140 and b > 150
+              for r, g, b, a in cs if a > 128),
+          f"{name} uses muted #93a0ae")
+boot = Image.open(os.path.join(d, "subtitle.png")).convert("RGBA").tobytes()
+shutdown = Image.open(os.path.join(d, "subtitle-shutdown.png")).convert("RGBA").tobytes()
+reboot = Image.open(os.path.join(d, "subtitle-reboot.png")).convert("RGBA").tobytes()
+check(boot != shutdown and boot != reboot and shutdown != reboot,
+      "boot, shutdown and reboot subtitles show different text")
 sys.exit(1 if fails else 0)
 PY
 
@@ -80,7 +88,11 @@ script=$(cat "$THEME/celestial.script")
 for needle in \
 	'Window.SetBackgroundTopColor(BG_R, BG_G, BG_B)' \
 	'BG_R = 20 / 255;' 'BG_G = 24 / 255;' 'BG_B = 29 / 255;' \
-	'Image("logo.png")' 'Image("title.png")' 'Image("subtitle.png")' \
+	'Image("logo.png")' 'Image("title.png")' \
+	'Image("subtitle.png")' 'Image("subtitle-shutdown.png")' \
+	'Image("subtitle-reboot.png")' \
+	'mode = Plymouth.GetMode();' 'if (mode == "shutdown")' \
+	'if (mode == "reboot")' \
 	'Image("dot.png")' 'Image("bar.png")' 'Image("divider.png")' \
 	'Plymouth.SetRefreshFunction(refresh_callback)' \
 	'Plymouth.SetRefreshRate(20)'; do
@@ -94,6 +106,15 @@ if printf '%s' "$script" | grep -Eq 'Image\.Text|update_status|Debug\('; then
 else
 	ok "celestial.script keeps boot text quiet by default"
 fi
+# Escape is Plymouth's own details key; the theme must not take it over
+# so the real boot log stays in Plymouth instead of a plain text TTY.
+for forbidden in 'SetKeyboardInputFunction' 'SetQuitFunction' 'hide_splash'; do
+	if printf '%s' "$script" | grep -Fq -- "$forbidden"; then
+		bad "celestial.script overrides Plymouth's Escape handling ($forbidden)"
+	else
+		ok "celestial.script leaves Escape and splash control to Plymouth"
+	fi
+done
 for f in "$CONF" "$REPO/config/includes.chroot/usr/share/plymouth/plymouthd.defaults"; do
 	name=${f##*/}
 	for needle in 'Theme=celestial' '\[Daemon\]'; do
