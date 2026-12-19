@@ -1,0 +1,15 @@
+[Unit]
+Description=Celestial safe-to-turn-off screen
+Documentation=file:///usr/share/doc/celestial/boot-screen/README.md
+DefaultDependencies=no
+After=shutdown.target umount.target final.target plymouth-halt.service
+Before=systemd-halt.service
+ConditionPathExists=/run/celestial/plymouth-halt
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+ExecStart=/usr/local/sbin/celestial-plymouth-log --halt-screen
+
+[Install]
+WantedBy=halt.target

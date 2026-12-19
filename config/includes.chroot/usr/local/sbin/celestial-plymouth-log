@@ -21,6 +21,30 @@ if [ "${1:-}" = "--detach" ]; then
 	exit 0
 fi
 
+# Run by celestial-halt-screen.service at the very end of halt.target.  Let
+# the normal "Shutting down" splash draw first, switch the theme to the
+# safe-to-turn-off screen, let that draw, then keep the unit running.  A kernel
+# halt lets device_shutdown run and DRM drivers call
+# drm_atomic_helper_shutdown(), which turns the display off, so the final
+# screen would be cleared.  Holding the unit open keeps systemd at the end of
+# the halt transaction: every other unit, mount and filesystem has already
+# stopped, the CPU goes idle, and the last frame stays on screen.  The flag is
+# written by the plymouth-halt drop-in, so poweroff and reboot never reach
+# this screen.
+if [ "${1:-}" = "--halt-screen" ]; then
+	[ -f /run/celestial/plymouth-halt ] || exit 0
+	if plymouth --ping >/dev/null 2>&1; then
+		sleep 1
+		plymouth update --status="@chalt" >/dev/null 2>&1 || true
+		sleep 1
+		sync
+		while :; do
+			sleep 3600
+		done
+	fi
+	exit 0
+fi
+
 # Take the last ROWS wrapped log lines, newest at the bottom.  Empty rows are
 # kept at the top so the newest lines stay in the bottom rows of the panel.
 snapshot () {
