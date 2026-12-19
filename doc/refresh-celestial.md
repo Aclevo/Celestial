@@ -11,7 +11,11 @@ on the Troubleshoot page). It also has a command-line form:
     sudo celestial-refresh apply [DEVICE] --yes
 
 `plan` reads the disk and prints what will be kept and replaced. It changes
-nothing. `apply` repeats the checks and writes only with `--yes`.
+nothing. `apply` repeats the checks and writes only with `--yes`. Both check
+first that `unsquashfs` (package `squashfs-tools`) and every layer file are
+present and readable, and that the medium carries the recovery kernel and
+initrd. A missing tool or file stops the refresh with a plain message before
+anything is written.
 
 ## Design
 
@@ -159,7 +163,9 @@ available.
 - Unknown extra subvolumes at the top level are left untouched and not
   mounted, but are not listed as kept system data.
 - Refresh Celestial requires the live medium's layers to be mounted at
-  `/run/live/medium/live` or `/run/live/medium/@recovery/live`.
+  `/run/live/medium/live` or `/run/live/medium/@recovery/live`. On an installed
+  recovery boot the kernel and initrd sit beside `@recovery/live`; Refresh
+  presents them in the same `live/` layout the target setup expects.
 
 ## Tests
 
@@ -170,8 +176,10 @@ Fast tests (no root, no Btrfs, no ISO):
 They cover the layout checks (`@`, `@home`, fstab, extra mounts, non-Celestial
 root), account merge (passwords, groups, system users, `nobody`), preserved
 settings and `/root`, `/etc/sudoers.d` modes, fstab output with the EFI line,
-snapshot numbering and `info.xml`, layer ordering, source version from a real
-squashfs, CLI plan refusal and `apply` without `--yes`.
+snapshot numbering and `info.xml`, layer ordering, the installed-recovery
+medium layout, the preflight check (missing `unsquashfs`, missing or unreadable
+layers, missing kernel), source version from a real squashfs, CLI plan refusal
+and `apply` without `--yes`.
 
 The recovery gate also compiles the helper and drives the screen without a
 display:

@@ -266,6 +266,67 @@ write(os.path.join(single, "filesystem.squashfs"), "x")
 check([os.path.basename(p) for p in mod.list_layers(single)] ==
       ["filesystem.squashfs"], "a single filesystem.squashfs also works")
 
+# ---- preflight check: tools, layers and medium files -----------------------
+pflive = os.path.join(tmp, "pf-live")
+os.makedirs(pflive)
+pflayer = os.path.join(pflive, "50-celestial.squashfs")
+write(pflayer, "x")
+orig_which = mod.shutil.which
+mod.shutil.which = lambda name: None
+err = mod.preflight_layers(pflive, [pflayer])
+mod.shutil.which = orig_which
+check(err and "unsquashfs" in err and "squashfs-tools" in err,
+      "preflight refuses a missing unsquashfs with a clear message")
+mod.shutil.which = lambda name: "/usr/bin/unsquashfs"
+err = mod.preflight_layers(pflive, [pflayer])
+check(err and "vmlinuz" in err,
+      "preflight reports a medium with no kernel before apply")
+write(os.path.join(pflive, "vmlinuz"), "kernel")
+write(os.path.join(pflive, "initrd.img"), "initrd")
+check(mod.preflight_layers(pflive, [pflayer]) == "",
+      "preflight accepts a complete live medium")
+missing_layer = os.path.join(pflive, "10-missing.squashfs")
+err = mod.preflight_layers(pflive, [pflayer, missing_layer])
+check(err and "missing" in err.lower() and "squashfs" in err,
+      "preflight reports a missing squashfs layer")
+unreadable = os.path.join(pflive, "20-unreadable.squashfs")
+write(unreadable, "x", 0o000)
+err = mod.preflight_layers(pflive, [pflayer, unreadable])
+os.chmod(unreadable, 0o644)
+check(err and "not readable" in err,
+      "preflight reports an unreadable squashfs layer")
+# Installed recovery layout: layers in @recovery/live, kernel and initrd in
+# @recovery beside it.
+rec = os.path.join(tmp, "rec", "@recovery")
+reclive = os.path.join(rec, "live")
+write(os.path.join(reclive, "50-celestial.squashfs"), "x")
+write(os.path.join(rec, "vmlinuz"), "kernel")
+write(os.path.join(rec, "initrd.img"), "initrd")
+write(os.path.join(rec, "memtest.bin"), "memtest")
+reclayer = os.path.join(reclive, "50-celestial.squashfs")
+check(mod.preflight_layers(reclive, [reclayer]) == "",
+      "preflight accepts the installed recovery layout")
+extra = mod.live_extra_files(reclive)
+check(sorted(name for _, name in extra) ==
+      ["initrd.img", "memtest.bin", "vmlinuz"],
+      "the medium view adds kernel, initrd and memtest from @recovery")
+check(mod.live_extra_files(pflive) == [],
+      "a normal ISO live dir needs no extra medium files")
+os.unlink(os.path.join(rec, "vmlinuz"))
+err = mod.preflight_layers(reclive, [reclayer])
+check(err and "vmlinuz" in err,
+      "preflight reports a recovery layout with no kernel")
+mod.shutil.which = orig_which
+
+installer_path = os.path.join(
+    repo, "config/includes.chroot/etc/calamares/scripts/"
+    "celestial-recovery-install.sh")
+installer = open(installer_path).read()
+check("@recovery.new-" in installer and
+      installer.index("btrfs subvolume create \"$NEW_RECOVERY\"") <
+      installer.index("mv \"$NEW_RECOVERY\" \"$TMP/@recovery\""),
+      "@recovery is built beside the old one before it is replaced")
+
 if subprocess.run(["sh", "-c", "command -v mksquashfs >/dev/null"]).returncode == 0:
     stage = os.path.join(tmp, "layer50")
     write(os.path.join(stage, "usr/lib/os-release"),

@@ -70,6 +70,7 @@ PRESERVE_SYSTEM_FILES = (
     'etc/hostname', 'etc/hosts', 'etc/timezone', 'etc/localtime',
     'etc/default/keyboard', 'etc/default/locale',
 )
+LIVE_MEDIUM_FILES = ('vmlinuz', 'initrd.img', 'memtest.bin', 'memtest.efi')
 
 
 def say(msg):
@@ -595,6 +596,60 @@ def list_layers(live_dir):
     return [single] if os.path.isfile(single) else []
 
 
+def live_medium_source(live_dir):
+    """Directory that holds the live kernel and initrd beside the layers."""
+    path = os.path.normpath(live_dir)
+    if os.path.basename(path) == 'live':
+        return os.path.dirname(path)
+    return path
+
+
+def live_extra_files(live_dir):
+    """Return (source, filename) for medium files kept outside live_dir.
+
+    An installed recovery stores the kernel, initrd and memtest images in
+    @recovery beside @recovery/live. The target setup expects the ISO layout,
+    where they are inside live/ with the layers.
+    """
+    parent = live_medium_source(live_dir)
+    if parent == os.path.normpath(live_dir):
+        return []
+    out = []
+    for name in LIVE_MEDIUM_FILES:
+        src = os.path.join(parent, name)
+        dst = os.path.join(live_dir, name)
+        if os.path.isfile(src) and not os.path.lexists(dst):
+            out.append((src, name))
+    return out
+
+
+def preflight_layers(live_dir, layers):
+    """Return an error string when Refresh cannot unpack the medium."""
+    if not shutil.which('unsquashfs'):
+        return ('unsquashfs is not installed (package squashfs-tools); '
+                'Refresh Celestial cannot unpack the Celestial layers')
+    if not layers:
+        return 'no Celestial squashfs image on the running medium'
+    for path in layers:
+        name = os.path.basename(path)
+        if not os.path.isfile(path):
+            return 'missing Celestial layer %s on the running medium' % name
+        try:
+            mode = os.stat(path).st_mode
+        except OSError as exc:
+            return 'cannot read Celestial layer %s: %s' % (name, exc)
+        if not mode & 0o444:
+            return 'Celestial layer %s is not readable' % name
+    for name in ('vmlinuz', 'initrd.img'):
+        if os.path.isfile(os.path.join(live_dir, name)):
+            continue
+        if os.path.isfile(os.path.join(live_medium_source(live_dir), name)):
+            continue
+        return ('the running medium has no %s for the recovery system' %
+                name)
+    return ''
+
+
 def source_version(live_dir):
     layer50 = os.path.join(live_dir, '50-celestial.squashfs')
     if os.path.isfile(layer50):
@@ -632,23 +687,39 @@ def probe_mount(device):
     return tmp, True
 
 
+def is_mounted(path):
+    """True for a directory mount or a file bind mount at PATH."""
+    target = os.path.normpath(path)
+    try:
+        with open('/proc/self/mountinfo') as fh:
+            for line in fh:
+                fields = line.split()
+                if len(fields) > 4:
+                    mp = fields[4].replace('\\040', ' ').replace('\\134', '\\')
+                    if os.path.normpath(mp) == target:
+                        return True
+    except OSError:
+        pass
+    return os.path.ismount(path)
+
+
 def unmount_path(path):
     for _ in range(5):
-        if not os.path.ismount(path):
+        if not is_mounted(path):
             return
         rc = subprocess.run(['umount', path],
                             stderr=subprocess.DEVNULL).returncode
         if rc != 0:
             subprocess.run(['umount', '-l', path], stderr=subprocess.DEVNULL)
         time.sleep(0.1)
-    if os.path.ismount(path):
+    if is_mounted(path):
         raise RuntimeError('cannot unmount %s' % path)
 
 
 def unmount_quiet(path):
-    if os.path.ismount(path):
+    if is_mounted(path):
         subprocess.run(['umount', path], stderr=subprocess.DEVNULL)
-        if os.path.ismount(path):
+        if is_mounted(path):
             subprocess.run(['umount', '-l', path], stderr=subprocess.DEVNULL)
 
 
@@ -661,8 +732,9 @@ def gather_plan(device):
         raise ValueError('the running medium does not hold the Celestial '
                          'layers')
     layers = list_layers(live_dir)
-    if not layers:
-        raise ValueError('no Celestial squashfs image on the running medium')
+    err = preflight_layers(live_dir, layers)
+    if err:
+        raise ValueError(err)
     top, owned = probe_mount(device)
     try:
         info = inspect_top(top)
@@ -822,10 +894,18 @@ class RefreshSession:
         self.track(self.root)
 
     def unpack_layers(self, layers):
+        if not shutil.which('unsquashfs'):
+            raise RuntimeError('unsquashfs is not installed (package '
+                               'squashfs-tools); cannot unpack the Celestial '
+                               'layers')
         for layer in layers:
             say('unpacking %s' % os.path.basename(layer))
-            run(['unsquashfs', '-f', '-no-progress', '-d', self.root, layer],
-                quiet=True)
+            try:
+                run(['unsquashfs', '-f', '-no-progress', '-d', self.root,
+                     layer], quiet=True)
+            except RuntimeError as exc:
+                raise RuntimeError('cannot unpack %s: %s' %
+                                   (os.path.basename(layer), exc))
         kernel = ensure_kernel(self.live_dir, self.root)
         if kernel:
             say('kernel in new root: %s' % kernel)
@@ -872,6 +952,31 @@ class RefreshSession:
         self.esp = esp['line'] if esp else None
         self.fstab_entries = entries
 
+    def setup_media_view(self):
+        live = os.path.join(self.media_view, 'live')
+        os.makedirs(live, exist_ok=True)
+        entries = []
+        for name in sorted(os.listdir(self.live_dir)):
+            src = os.path.join(self.live_dir, name)
+            if os.path.isfile(src) or os.path.islink(src):
+                entries.append((src, name))
+        # On an installed recovery boot the layers are in @recovery/live and
+        # kernel, initrd and memtest are in @recovery beside it. Bind them
+        # into the view so the target setup sees the ISO live/ layout. Bind
+        # each file, not the directory: the source subvolume is read-only.
+        entries.extend(live_extra_files(self.live_dir))
+        for src, name in entries:
+            dst = os.path.join(live, name)
+            if not os.path.lexists(dst):
+                open(dst, 'w').close()
+            run(['mount', '--bind', src, dst], quiet=True)
+            self.track(dst)
+        # --rbind keeps the live/ bind mounts under media_view visible inside
+        # the chroot; a plain --bind would show an empty live directory.
+        run(['mount', '--rbind', self.media_view,
+             os.path.join(self.root, 'run/live/medium')], quiet=True)
+        self.track(os.path.join(self.root, 'run/live/medium'))
+
     def setup_chroot_mounts(self):
         root = self.root
         os.makedirs(os.path.join(root, 'run'), exist_ok=True)
@@ -895,15 +1000,7 @@ class RefreshSession:
             if run(['mount', '-t', 'efivarfs', 'efivarfs', efi_dir],
                    check=False, quiet=True) == 0:
                 self.track(efi_dir)
-        os.makedirs(os.path.join(self.media_view, 'live'), exist_ok=True)
-        run(['mount', '--bind', self.live_dir,
-             os.path.join(self.media_view, 'live')], quiet=True)
-        self.track(os.path.join(self.media_view, 'live'))
-        # --rbind keeps the live/ bind mount under media_view visible inside
-        # the chroot; a plain --bind would show an empty live directory.
-        run(['mount', '--rbind', self.media_view,
-             os.path.join(root, 'run/live/medium')], quiet=True)
-        self.track(os.path.join(root, 'run/live/medium'))
+        self.setup_media_view()
         # Mount every data subvolume, but never @home.
         for name, mount in DATA_SUBVOLUMES:
             target = root + mount
