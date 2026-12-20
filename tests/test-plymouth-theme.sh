@@ -318,11 +318,31 @@ for needle in \
 	'libdatrie.so.1' 'libpixman-1.so.0' 'libfribidi.so.0' \
 	'libgraphite2.so.3' 'libatomic.so.1' 'libgio-2.0.so.0' \
 	'libgmodule-2.0.so.0' 'libXau.so.6' 'libXdmcp.so.6' 'libXext.so.6' \
-	'/etc/fonts/fonts.conf' '/etc/fonts/conf.d/60-latin.conf'; do
+	'/etc/fonts/fonts.conf' '/etc/fonts/conf.d/60-latin.conf' \
+	'/etc/systemd/system/plymouth-start.service.d/10-celestial-wait-drm.conf'; do
 	grep -Fq -- "$needle" "$DRACUT_CONF" &&
 		ok "dracut config installs $needle" ||
 		bad "dracut config misses $needle"
 done
+
+# ---- installed system: wait for DRM before plymouth-start --------------
+WAIT_DRM=$REPO/config/includes.chroot/etc/systemd/system/plymouth-start.service.d/10-celestial-wait-drm.conf
+if [ -f "$WAIT_DRM" ]; then
+	ok "plymouth-start waits for DRM via a drop-in"
+else
+	bad "plymouth-start DRM wait drop-in is missing"
+fi
+for needle in '[Service]' 'ExecStartPre=' '/dev/dri/card0' 'sleep 0.25'; do
+	grep -Fq -- "$needle" "$WAIT_DRM" &&
+		ok "DRM wait drop-in has: $needle" ||
+		bad "DRM wait drop-in missing: $needle"
+done
+if grep -Eq '^ExecStartPre=.*/dev/dri/card0' "$WAIT_DRM" &&
+	! grep -Eq '^ExecStartPre=.*(kill|reboot|poweroff)' "$WAIT_DRM"; then
+	ok "DRM wait drop-in only waits and does not stop boot"
+else
+	bad "DRM wait drop-in stops boot or has no wait"
+fi
 
 # ---- installed system: GRUB drop-in and entries ---------------------------
 for needle in '99-celestial-splash.cfg' \
