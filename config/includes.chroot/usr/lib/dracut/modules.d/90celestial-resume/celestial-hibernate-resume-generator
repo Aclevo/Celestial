@@ -65,6 +65,8 @@ cat >"$dest/systemd-hibernate-resume.service.d/90-celestial-resume.conf" <<EOF
 [Unit]
 BindsTo=$unit
 After=$unit
+# Resume before Plymouth opens the DRM device or takes over the console.
+Before=plymouth-start.service
 
 [Service]
 ExecStart=

@@ -351,8 +351,10 @@ check_repo() {
 			sh "$gen" "$gtmp/out" &&
 			grep -q 'resume /dev/disk/by-uuid/11111111-2222-3333-4444-555555555555 4242' \
 				"$gtmp/out/systemd-hibernate-resume.service.d/90-celestial-resume.conf" &&
+			grep -qx 'Before=plymouth-start.service' \
+				"$gtmp/out/systemd-hibernate-resume.service.d/90-celestial-resume.conf" &&
 			[ -L "$gtmp/out/sysinit.target.wants/systemd-hibernate-resume.service" ]; then
-			pass "the initrd resume generator writes the explicit resume device and offset"
+			pass "the initrd resume generator writes the explicit resume device and offset before Plymouth"
 		else
 			fail "the initrd resume generator did not write the resume service drop-in from resume.conf"
 		fi
