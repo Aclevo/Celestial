@@ -64,14 +64,33 @@ The script:
 
 1. Checks that `crashkernel=` reserved memory (`/sys/kernel/kexec_crash_size`
    is greater than 0) and that the feature is enabled.
-2. Builds the dedicated crash initrd in `/run/celestial-crash/initrd.img` (a
-   tmpfs file, deleted again after the load, so it costs RAM only for a moment).
+2. Uses the saved crash initrd `/var/cache/celestial/crash/initrd-<kver>.img`
+   when its key file `initrd-<kver>.key` matches the current inputs. The key
+   covers the kernel file, this script, the crash screen and logo,
+   `makedumpfile`, `modules.dep` and the shared libraries. If the saved image
+   is missing or stale, the script builds it in `/run/celestial-crash/initrd.img`
+   and saves it in `/var/cache/celestial/crash/` for the next boot. The saved
+   copy lives on `@cache`, outside `@`, so snapshots do not churn it.
 3. Loads the running kernel image `/boot/vmlinuz-$(uname -r)` with that initrd
    using `kexec -p`:
    `rdinit=/init console=ttyS0,115200 quiet loglevel=3 nr_cpus=1 reset_devices
    irqpoll panic=10 celestial.crash=1 celestial.crash_timeout=30
    celestial.hostname=<hostname> celestial.help_url=<HELP_URL>`.
+   The saved image is not deleted after the load; a temporary boot-built image
+   is deleted again after the load.
 4. Asserts `/sys/kernel/kexec_crash_loaded` is `1`.
+
+The saved image is built ahead of time by:
+
+- the installer: `celestial-initramfs` runs in the Calamares target chroot;
+- `sudo celestial-initramfs`: it refreshes the saved image for every installed
+  kernel after dracut builds its initrd;
+- a kernel update: `/etc/kernel/postinst.d/zz-celestial-crash` rebuilds the
+  saved image for the new kernel (`postrm` removes it for a removed kernel);
+- any other change (for example an ISO update or an edited crash setup): the
+  key no longer matches at boot, so the service rebuilds and saves the image
+  once. This is the fallback; it keeps the crash screen correct without a
+  separate trigger for every possible change.
 
 The crash kernel is the stock trixie kernel. `panic=10` in the crash kernel
 makes the machine reboot if the crash screen itself panics.
@@ -80,8 +99,9 @@ makes the machine reboot if the crash screen itself panics.
 
 ### Crash initrd
 
-The initrd is built at boot from files that are already in the image, so the
-ISO does not carry a second initrd. It contains:
+The initrd is built from files that are already in the image, so the ISO does
+not carry a second initrd. The installed system keeps a saved copy in
+`/var/cache/celestial/crash/`; the live medium builds it at boot. It contains:
 
 | Path | Content |
 |---|---|
@@ -288,16 +308,19 @@ Exact numbers from the test build are recorded in
   dependencies), in `config/package-lists/calamares.list.chroot`.
 - Added files in the image: the compiled renderer (384,528 bytes with the
   unified dark screen and fonts), the generated logo (15,565 bytes), the setup
-  script (about 7.9 KB), the systemd unit, the sysctl drop-in and the config
-  file. The crash initrd is built at boot and not stored in the image.
+  script, the systemd unit, the sysctl drop-in, the config file and the two
+  small kernel hooks. The crash initrd is not stored in the ISO; the installed
+  system saves it in `/var/cache/celestial/crash/` (`@cache`).
 - Added packages: 12 packages (packages and versions are in
   `doc/crash-screen-verification/README.md`).
 - ISO size increase: **0 bytes**. The built ISO is 2,113,929,216 bytes, the
   same size as the baseline build without the feature; the compressed
   filesystem grew by 319,488 bytes, which fits in xorriso's cylinder padding
   (the ISO size is aligned to cylinder blocks).
-- Crash initrd: 5,428,359 bytes (about 5.2 MiB), built at boot in `/run` and
-  deleted after `kexec -p`.
+- Crash initrd: about 5.8 MiB gzip-compressed (6,050,161 bytes; 9,345,536
+  bytes uncompressed on the trixie kernel). It is built at boot on the live
+  medium and deleted after `kexec -p`; on an installed system a saved copy of
+  about 5.8 MiB stays in `/var/cache/celestial/crash/`.
 - Reserved RAM: 128 MB at 512 MB–3 GB of RAM and above 3 GB, none below
   512 MB.
 

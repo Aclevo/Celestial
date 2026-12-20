@@ -1,0 +1,8 @@
+#!/bin/sh
+# Drop the saved Celestial crash initrd of a removed kernel.
+set -eu
+version=${1:-}
+[ -n "$version" ] || exit 0
+rm -f "/var/cache/celestial/crash/initrd-$version.img" \
+	"/var/cache/celestial/crash/initrd-$version.key"
+exit 0

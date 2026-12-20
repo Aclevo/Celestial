@@ -1,0 +1,12 @@
+#!/bin/sh
+# Rebuild the saved Celestial crash initrd for a newly installed kernel, so the
+# next boot does not build it. A failure here is not fatal: the boot service
+# builds and saves it again if the key does not match. See doc/crash-screen.md.
+set -eu
+version=${1:-}
+[ -n "$version" ] || exit 0
+[ -x /usr/local/sbin/celestial-crash-setup ] || exit 0
+if ! /usr/local/sbin/celestial-crash-setup build-saved "$version" >/dev/null 2>&1; then
+	echo "warning: saved Celestial crash initrd for $version was not rebuilt; the next boot will build it" >&2
+fi
+exit 0

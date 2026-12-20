@@ -44,8 +44,12 @@ Added files in the image:
 | `/usr/local/sbin/celestial-crash-setup` | 7,972 bytes |
 | systemd unit, sysctl drop-in, `/etc/celestial/crash-screen.conf` | small text files |
 
-The crash initrd is still built at boot in `/run/celestial-crash/` and deleted
-after `kexec -p`. The 128 MB crash reservation is unchanged.
+The installed system now keeps a saved crash initrd in
+`/var/cache/celestial/crash/` (`@cache`), built by the installer, by
+`celestial-initramfs` and by the kernel postinst hook; the boot service uses it
+when its key matches and rebuilds it at boot when missing or stale. The live
+medium still builds it at boot in `/run/celestial-crash/` and deletes it after
+`kexec -p`. The 128 MB crash reservation is unchanged.
 
 ## Tests
 
