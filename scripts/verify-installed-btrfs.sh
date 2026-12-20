@@ -129,6 +129,12 @@ command -v dracut >/dev/null 2>&1 && command -v zstd >/dev/null 2>&1 &&
 [ -x /usr/local/sbin/celestial-initramfs ] &&
 	ok "celestial-initramfs is installed" ||
 	bad "celestial-initramfs is missing"
+grep -q 'celestial-resume' /etc/dracut.conf.d/99-celestial.conf 2>/dev/null &&
+	ok "dracut includes the Celestial resume module" ||
+	bad "dracut does not include the Celestial resume module"
+[ -x /usr/lib/dracut/modules.d/90celestial-resume/celestial-hibernate-resume-generator ] &&
+	ok "the initrd resume generator is installed" ||
+	bad "the initrd resume generator is missing"
 [ -x /etc/kernel/postinst.d/dracut ] &&
 	ok "dracut kernel postinst hook is installed" ||
 	bad "dracut kernel postinst hook is missing"

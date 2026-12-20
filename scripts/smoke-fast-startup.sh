@@ -180,7 +180,7 @@ NETUP='ip -4 -brief addr show 2>/dev/null | grep -v "^lo " | grep -q "inet " || 
 # line, so an assertion cannot match a resume= printed for something else.
 step_diag() { # step_diag REPORT_NAME
 	cat <<EOF
-$NETUP  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E '^(SwapTotal|SwapFree|MemTotal)' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=\$(cat /sys/power/resume 2>&1) offset=\$(cat /sys/power/resume_offset 2>&1)"; echo "call=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk '/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" \$0; exit}' /boot/grub/grub.cfg; echo "entries=\$(grep -c '^menuentry ' /boot/grub/grub.cfg)"; grep -m1 '^set default' /boot/grub/grub.cfg; echo "env=\$(cat /boot/grub/grubenv 2>/dev/null | tr '\\n' ' ')"; grep -n 'grub.d' /etc/default/grub | head -3; echo "dropin=\$(tr '\\n' '|' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=\$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=\$(sed -n 's/.*resume=\([^ "[:space:]]*\).*/\1/p' /etc/dracut.conf.d/99-celestial-fast-startup.conf 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=\$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=\$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=\$?"; echo "== resume conf =="; cat /etc/dracut.conf.d/99-celestial-fast-startup.conf 2>&1; echo "== fstab =="; cel_f=\$(grep -m1 '/var/lib/celestial/swap.img' /etc/fstab); echo "fstab_swap=\${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=\$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=\${cel_r#resume=}"; cel_o=\$(grep -m1 -oE 'resume_offset=[0-9]+' /boot/grub/grub.cfg); echo "grub_offset=\${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=\$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=\$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=\$(loginctl list-sessions --no-legend | awk '{print \$3}' | tr '\\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:$PORT/up/$1
+$NETUP  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E '^(SwapTotal|SwapFree|MemTotal)' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=\$(cat /sys/power/resume 2>&1) offset=\$(cat /sys/power/resume_offset 2>&1)"; echo "call=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk '/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" \$0; exit}' /boot/grub/grub.cfg; echo "entries=\$(grep -c '^menuentry ' /boot/grub/grub.cfg)"; grep -m1 '^set default' /boot/grub/grub.cfg; echo "env=\$(cat /boot/grub/grubenv 2>/dev/null | tr '\\n' ' ')"; grep -n 'grub.d' /etc/default/grub | head -3; echo "dropin=\$(tr '\\n' '|' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=\$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=\$(sed -n 's/^RESUME=//p' /etc/celestial/resume.conf 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=\$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=\$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=\$?"; echo "== resume conf =="; cat /etc/celestial/resume.conf 2>&1; echo "== fstab =="; cel_f=\$(grep -m1 '/var/lib/celestial/swap.img' /etc/fstab); echo "fstab_swap=\${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=\$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=\${cel_r#resume=}"; cel_o=\$(grep -m1 -oE 'resume_offset=[0-9]+' /boot/grub/grub.cfg); echo "grub_offset=\${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=\$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=\$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=\$(loginctl list-sessions --no-legend | awk '{print \$3}' | tr '\\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:$PORT/up/$1
 EOF
 }
 
@@ -236,7 +236,7 @@ else
 fi
 echo "== check =="; celestial-fast-startup check 2>&1; echo "check_rc=\$?"
 echo "== fstab =="; grep -n swap /etc/fstab 2>&1
-echo "== resume conf =="; cat /etc/dracut.conf.d/99-celestial-fast-startup.conf 2>&1
+echo "== resume conf =="; cat /etc/celestial/resume.conf 2>&1
 echo "== grub =="; grep -m1 -oE 'resume(_offset)?=[^ ]*' /boot/grub/grub.cfg 2>&1
 sync
 } >/tmp/cfs-prep.txt 2>&1
@@ -1252,8 +1252,8 @@ scen_prep() { # scen_prep TAG
 	local rec cmd want_target want_off boot_target boot_off
 	rec=$(tr -d '\r' <"$report")
 	cmd=$(printf '%s\n' "$rec" | sed -n '/^== cmdline ==$/{n;p;}')
-	want_target=$(printf '%s\n' "$rec" | sed -n 's/^.*kernel_cmdline.*resume=\([^ "[:space:]]*\).*/\1/p' | head -1)
-	want_off=$(printf '%s\n' "$rec" | sed -n 's/^.*kernel_cmdline.*resume_offset=\([0-9][0-9]*\).*/\1/p' | head -1)
+	want_target=$(printf '%s\n' "$rec" | sed -n 's/^RESUME=//p' | head -1)
+	want_off=$(printf '%s\n' "$rec" | sed -n 's/^RESUME_OFFSET=//p' | head -1)
 	boot_target=$(printf '%s\n' "$cmd" | sed -n 's/.* resume=\([^ ]*\).*/\1/p')
 	boot_off=$(printf '%s\n' "$cmd" | sed -n 's/.* resume_offset=\([0-9]*\).*/\1/p')
 	if [ -n "$want_target" ] &&
@@ -1489,7 +1489,7 @@ printf 'UUID=%s /var/lib/celestial btrfs defaults 0 0\n' "\$(blkid -s UUID -o va
 echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=\$?"
 echo "== fstype =="; findmnt -no FSTYPE --target /var/lib/celestial/swap.img
 echo "== map-swapfile =="; btrfs inspect-internal map-swapfile -r /var/lib/celestial/swap.img
-echo "== resume conf =="; cat /etc/dracut.conf.d/99-celestial-fast-startup.conf
+echo "== resume conf =="; cat /etc/celestial/resume.conf
 echo "== fstab =="; cat /etc/fstab
 echo "== check =="; celestial-fast-startup check; echo "check_rc=\$?"
 sync
@@ -1508,13 +1508,13 @@ EOF
 	fi
 	scen_has "$setup_report" "btrfs: the swap file is on a btrfs filesystem" '^btrfs$'
 	btrfs_uuid=$(tr -d '\r' <"$setup_report" | sed -n '/^== uuid ==$/{n;p;}')
-	if [ -n "$btrfs_uuid" ] && grep -qF "resume=UUID=$btrfs_uuid" "$setup_report" 2>/dev/null; then
+	if [ -n "$btrfs_uuid" ] && grep -qF "RESUME=UUID=$btrfs_uuid" "$setup_report" 2>/dev/null; then
 		pass "btrfs: the resume target is the btrfs disk's UUID ($btrfs_uuid)"
 	else
 		fail "btrfs: the resume target is not the btrfs disk's UUID ('$btrfs_uuid')"
 	fi
 	off=$(tr -d '\r' <"$setup_report" | sed -n '/^== map-swapfile ==$/{n;p;}')
-	rec=$(tr -d '\r' <"$setup_report" | sed -n 's/^.*kernel_cmdline.*resume_offset=\([0-9][0-9]*\).*/\1/p' | head -1)
+	rec=$(tr -d '\r' <"$setup_report" | sed -n 's/^RESUME_OFFSET=//p' | head -1)
 	case $off in
 	'' | *[!0-9]*)
 		fail "btrfs: map-swapfile -r reported no offset ('$off')"
@@ -1689,17 +1689,17 @@ EOF
 
 # Both offset scenarios start from the same broken disk: the two recordings of
 # the swap file's offset - the GRUB drop-in the kernel reads and the
-# Celestial dracut resume conf - are moved 4096 pages (16 MiB) past the file's real first
-# extent, so neither can find the swap header. The guest prints both values for
-# the assertions below.
+# Celestial resume config the initrd generator uses - are moved 4096 pages
+# (16 MiB) past the file's real first extent, so neither can find the swap
+# header. The guest prints both values for the assertions below.
 scen_offset_prologue() {
 	cat <<'GUEST'
-conf=/etc/dracut.conf.d/99-celestial-fast-startup.conf
+conf=/etc/celestial/resume.conf
 drop=/etc/default/grub.d/99-celestial-fast-startup.cfg
-true_off=$(sed -n 's/.*resume_offset=\([0-9][0-9]*\).*/\1/p' "$conf" | head -1)
-[ -n "$true_off" ] || { echo "no resume_offset in $conf"; exit 1; }
+true_off=$(sed -n 's/^RESUME_OFFSET=//p' "$conf" | head -1)
+[ -n "$true_off" ] || { echo "no RESUME_OFFSET in $conf"; exit 1; }
 bogus=$((true_off + 4096))
-sed -i -E "s/resume_offset=[0-9]+/resume_offset=$bogus/g" "$conf"
+sed -i -E "s/^RESUME_OFFSET=.*/RESUME_OFFSET=$bogus/" "$conf"
 sed -i -E "s/resume_offset=[0-9]+/resume_offset=$bogus/g" "$drop"
 echo "true_offset=$true_off"
 echo "bogus_offset=$bogus"
@@ -1751,7 +1751,7 @@ echo "== sddm =="; systemctl is-active sddm 2>&1
 echo "== check (wrong offset) =="; celestial-fast-startup check 2>&1; echo check_rc=\$?
 echo "== restore =="; celestial-fast-startup setup 2>&1; echo setup_rc=\$?
 echo "== check (restored) =="; celestial-fast-startup check 2>&1; echo check_after_rc=\$?
-echo "== resume conf =="; cat /etc/dracut.conf.d/99-celestial-fast-startup.conf
+echo "== resume conf =="; cat /etc/celestial/resume.conf
 echo "== entry =="; grep -m1 -oE 'resume(_offset)?=[^ ]*' /boot/grub/grub.cfg
 sync
 } >/tmp/cfs-badoffset-verify.txt 2>&1

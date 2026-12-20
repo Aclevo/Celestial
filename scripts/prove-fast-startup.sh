@@ -308,11 +308,11 @@ fi
 # ---- g. a drifted offset: detected, then repaired by verify-resume ----------
 # d2 left the sandbox provisioned. Drift both recordings of the offset the way a
 # moved or re-created swap file leaves them, then let verify-resume repair it.
-RESUME_ETC=$ETC/dracut.conf.d/99-celestial-fast-startup.conf
-true_off=$(sed -n 's/.*resume_offset=\([0-9][0-9]*\).*/\1/p' "$RESUME_ETC" 2>/dev/null | head -n 1)
+RESUME_ETC=$ETC/celestial/resume.conf
+true_off=$(sed -n 's/^RESUME_OFFSET=//p' "$RESUME_ETC" 2>/dev/null | head -n 1)
 [ -n "$true_off" ] || fail "g: the sandbox has no recorded offset to drift"
 bogus=$(( ${true_off:-0} + 4096 ))
-sed -i -E "s/resume_offset=[0-9]+/resume_offset=$bogus/g" "$RESUME_ETC"
+sed -i -E "s/^RESUME_OFFSET=.*/RESUME_OFFSET=$bogus/" "$RESUME_ETC"
 sed -i -E "s/resume_offset=[0-9]+/resume_offset=$bogus/g" "$ETC/default/grub.d/99-celestial-fast-startup.cfg"
 EXPECT='resume configuration is missing or stale'
 EXPECT_RC=1
@@ -325,7 +325,7 @@ EXPECT_CALL='update-grub'
 EXPECT_NO_CALL=
 case_run g2 "verify-resume repairs a drifted offset (rewrites the conf and the entry)" \
 	"$HELPER" verify-resume
-repaired=$(sed -n 's/.*resume_offset=\([0-9][0-9]*\).*/\1/p' "$RESUME_ETC" 2>/dev/null | head -n 1)
+repaired=$(sed -n 's/^RESUME_OFFSET=//p' "$RESUME_ETC" 2>/dev/null | head -n 1)
 if [ "$repaired" = "$true_off" ]; then
 	printf 'repaired offset: %s (drifted %s, real %s)\n' "$repaired" "$bogus" "$true_off" >>"$OUT"
 else

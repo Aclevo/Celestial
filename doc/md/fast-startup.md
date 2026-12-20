@@ -55,13 +55,19 @@ The helper's `setup` step (run automatically the first time it is needed) writes
   never used: it lives in RAM, so the image would disappear at power-off.
 - `/etc/fstab` — the swap file, with `pri=-2`, so normal swapping still prefers
   the compressed zram device.
-- `/etc/dracut.conf.d/99-celestial-fast-startup.conf` — a `kernel_cmdline`
-  line with `resume=` (and `resume_offset=` for a swap file), which dracut
-  embeds in the initramfs, so the initramfs can point the kernel at the image.
+- `/etc/celestial/resume.conf` — `RESUME=UUID=...` (and `RESUME_OFFSET=...`
+  for a swap file). The Celestial dracut module `90celestial-resume` copies it
+  into the initramfs and installs a systemd generator
+  (`celestial-hibernate-resume-generator`) that points
+  `systemd-hibernate-resume.service` at that device and offset. The initrd can
+  therefore find the hibernation image on its own; systemd's own hibernate-resume
+  generator only reads `resume=` from `/proc/cmdline`, not dracut's embedded
+  configuration.
 - `/etc/default/grub.d/99-celestial-fast-startup.cfg` — `resume=` and
-  `resume_offset=` on the kernel command line, then `update-grub` and
+  `resume_offset=` on the kernel command line as well, then `update-grub` and
   `celestial-initramfs` (which rebuilds the initramfs with dracut for every
-  installed kernel).
+  installed kernel). The command line is automatic, not a manual edit; the
+  initramfs configuration also covers boots without it.
 
 The image itself is written by the kernel at shutdown, so a machine that
 hibernates needs one RAM-size of free space on the root filesystem. Below that,
@@ -104,7 +110,7 @@ sudo celestial-fast-startup enable
 `disable` leaves the swap file and the resume configuration in place, so it can
 be turned back on without provisioning again. To undo the setup completely,
 delete `/var/lib/celestial/swap.img`, its `/etc/fstab` line,
-`/etc/dracut.conf.d/99-celestial-fast-startup.conf` and
+`/etc/celestial/resume.conf` and
 `/etc/default/grub.d/99-celestial-fast-startup.cfg`, then run
 `sudo celestial-initramfs && sudo update-grub`.
 

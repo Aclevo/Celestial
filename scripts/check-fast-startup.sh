@@ -193,10 +193,46 @@ check_tree() {
 	if [ -e "$base/etc/dracut.conf.d/99-celestial-fast-startup.conf" ]; then
 		fail "etc/dracut.conf.d/99-celestial-fast-startup.conf must be absent from the image"
 	fi
+	if [ -e "$base/etc/celestial/resume.conf" ]; then
+		fail "etc/celestial/resume.conf must be absent from the image (it belongs to the installed machine)"
+	fi
 	if [ -f "$base/etc/dracut.conf.d/99-celestial.conf" ]; then
 		pass "dracut configuration installed"
+		if grep -q 'celestial-resume' "$base/etc/dracut.conf.d/99-celestial.conf"; then
+			pass "dracut configuration includes the Celestial resume module"
+		else
+			fail "etc/dracut.conf.d/99-celestial.conf does not include celestial-resume"
+		fi
 	else
 		fail "etc/dracut.conf.d/99-celestial.conf is missing"
+	fi
+	# The initrd must be able to find the resume target on its own: the module
+	# carries /etc/celestial/resume.conf and installs a systemd generator that
+	# points systemd-hibernate-resume at the device and offset.
+	gen=$base/usr/lib/dracut/modules.d/90celestial-resume/celestial-hibernate-resume-generator
+	mod=$base/usr/lib/dracut/modules.d/90celestial-resume/module-setup.sh
+	if [ -f "$mod" ] && grep -q 'inst_simple' "$mod" &&
+		grep -q '/etc/celestial/resume.conf' "$mod"; then
+		pass "dracut resume module installs the generator and resume.conf"
+	else
+		fail "the dracut resume module is missing or does not carry resume.conf"
+	fi
+	if [ -f "$gen" ] && [ -x "$gen" ]; then
+		pass "initrd resume generator installed and executable"
+	else
+		fail "usr/lib/dracut/modules.d/90celestial-resume/celestial-hibernate-resume-generator is missing or not executable"
+	fi
+	if [ -f "$gen" ] && sh -n "$gen" 2>/dev/null; then
+		pass "initrd resume generator parses"
+	else
+		fail "the initrd resume generator has a syntax error"
+	fi
+	if [ -f "$gen" ] && grep -q 'systemd-hibernate-resume' "$gen" &&
+		grep -q 'RESUME_OFFSET' "$gen" &&
+		grep -q 'resume=' "$gen"; then
+		pass "the initrd resume generator handles UUID, offset and the cmdline fallback"
+	else
+		fail "the initrd resume generator does not handle the resume target"
 	fi
 	if [ -x "$base/usr/local/sbin/celestial-initramfs" ]; then
 		pass "dracut initramfs helper installed"
@@ -289,6 +325,40 @@ check_repo() {
 	else
 		fail "the Makefile does not reference scripts/check-fast-startup.sh"
 	fi
+
+	# Exercise the initrd generator on fixtures: it must generate the resume
+	# service drop-ins from resume.conf when the kernel command line has no
+	# resume=, and stay out of the way when it does or when nothing is set.
+	gen=$repo/config/includes.chroot/usr/lib/dracut/modules.d/90celestial-resume/celestial-hibernate-resume-generator
+	if [ -f "$gen" ]; then
+		gtmp=$(mktemp -d)
+		printf 'x\n' >"$gtmp/initrd-release"
+		printf 'RESUME=UUID=11111111-2222-3333-4444-555555555555\nRESUME_OFFSET=4242\n' >"$gtmp/resume.conf"
+		printf 'root=UUID=root ro quiet\n' >"$gtmp/cmdline"
+		if CELESTIAL_RESUME_INITRD_RELEASE="$gtmp/initrd-release" \
+			CELESTIAL_RESUME_CMDLINE="$gtmp/cmdline" \
+			CELESTIAL_RESUME_CONF="$gtmp/resume.conf" \
+			sh "$gen" "$gtmp/out" &&
+			grep -q 'resume /dev/disk/by-uuid/11111111-2222-3333-4444-555555555555 4242' \
+				"$gtmp/out/systemd-hibernate-resume.service.d/90-celestial-resume.conf" &&
+			[ -L "$gtmp/out/sysinit.target.wants/systemd-hibernate-resume.service" ]; then
+			pass "the initrd resume generator writes the explicit resume device and offset"
+		else
+			fail "the initrd resume generator did not write the resume service drop-in from resume.conf"
+		fi
+		printf 'root=UUID=root ro resume=UUID=other resume_offset=1\n' >"$gtmp/cmdline"
+		if CELESTIAL_RESUME_INITRD_RELEASE="$gtmp/initrd-release" \
+			CELESTIAL_RESUME_CMDLINE="$gtmp/cmdline" \
+			CELESTIAL_RESUME_CONF="$gtmp/resume.conf" \
+			sh "$gen" "$gtmp/out2" && [ ! -e "$gtmp/out2/systemd-hibernate-resume.service.d/90-celestial-resume.conf" ]; then
+			pass "the initrd resume generator leaves a kernel cmdline resume= to systemd"
+		else
+			fail "the initrd resume generator conflicts with a resume= on the kernel command line"
+		fi
+		rm -rf "$gtmp"
+	else
+		fail "the initrd resume generator is missing"
+	fi
 }
 
 case ${1:-} in
@@ -307,6 +377,7 @@ case ${1:-} in
 	unsquashfs -d "$TMP/root" "$SQUASHFS" \
 		usr/local/bin/celestial-fast-startup etc \
 		usr/share/applications usr/lib/systemd/system-sleep \
+		usr/lib/dracut/modules.d/90celestial-resume \
 		var/lib/celestial >/dev/null 2>&1 ||
 		die "cannot extract the fast-startup files from $SQUASHFS"
 	check_tree "$TMP/root"
