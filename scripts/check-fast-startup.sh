@@ -315,6 +315,14 @@ check_repo() {
 	else
 		fail "the helper rejects logind's challenge answer"
 	fi
+	if grep -Fq "awk '\$2 >= 1000" "$help" &&
+		grep -q 'plasma_logout' "$help" &&
+		grep -q 'org.kde.Shutdown.logout' "$help" &&
+		grep -q 'ensure_greeter' "$help"; then
+		pass "fast shutdown logs out human sessions and keeps the SDDM greeter"
+	else
+		fail "fast shutdown does not separate human sessions from the SDDM greeter"
+	fi
 
 	fast_build=$repo/scripts/build-iso-fast.sh
 	if [ -f "$fast_build" ] && bash -n "$fast_build" 2>/dev/null &&
