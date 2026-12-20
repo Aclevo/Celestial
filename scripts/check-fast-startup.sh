@@ -245,6 +245,15 @@ check_tree() {
 	if [ -e "$base/var/lib/celestial/swap.img" ]; then
 		fail "a swap file was baked into the image"
 	fi
+	# A fresh install must already have enough swap for hibernation, so the
+	# Calamares target setup provisions Fast Startup before the disk boots.
+	target_setup=$base/etc/calamares/scripts/celestial-target-setup.sh
+	if [ -f "$target_setup" ] &&
+		grep -q 'celestial-fast-startup setup' "$target_setup"; then
+		pass "the installer provisions the Fast Startup swap file and resume target"
+	else
+		fail "the installer does not provision the Fast Startup swap file and resume target"
+	fi
 }
 
 check_repo() {
