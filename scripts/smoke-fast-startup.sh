@@ -72,13 +72,13 @@ scen_select() { # scen_select LIST
 	IFS=,
 	for s in $1; do
 		case $s in
-		all) SCENARIOS=(greeter disabled inhibitor lowspace btrfs lockdown badoffset drift prepstale live) ;;
-		greeter | disabled | inhibitor | lowspace | btrfs | lockdown | badoffset | drift | prepstale | live)
+		all) SCENARIOS=(greeter disabled inhibitor lowspace btrfs lockdown badoffset drift prepstale initrd live) ;;
+		greeter | disabled | inhibitor | lowspace | btrfs | lockdown | badoffset | drift | prepstale | initrd | live)
 			SCENARIOS+=("$s")
 			;;
 		'') ;;
 		*)
-			die "unknown scenario '$s' (greeter, disabled, inhibitor, lowspace, btrfs, lockdown, badoffset, drift, prepstale, live, all)"
+			die "unknown scenario '$s' (greeter, disabled, inhibitor, lowspace, btrfs, lockdown, badoffset, drift, prepstale, initrd, live, all)"
 			;;
 		esac
 	done
@@ -614,20 +614,19 @@ fail() {
 	fails=$((fails + 1))
 }
 
-# Did the report's logind snapshot list the test account as logged in? The test
-# logs "user" in on a tty, so that name proves a session existed before the fast
-# shutdown and, after the resume, that it is gone.
-# Fast startup logs out every non-root session, so the assertion is about any
-# session with a non-zero UID. In this guest that is SDDM's greeter session
-# (uid 101); a human desktop session would be handled by the same
-# loginctl terminate-user call. Note the report line is written by the guest and
-# lists "uid:user" pairs.
+# Did the report's logind snapshot list a human login session? Fast startup logs
+# out real accounts (uid 1000 and up) but must leave SDDM's greeter (user sddm,
+# uid 107) alive so the login screen is back after the resume. The report block
+# comes from "loginctl list-sessions --no-legend": first field session id,
+# second UID, third user name.
 has_nonroot_session() { # has_nonroot_session REPORT
-	# Read the guest's own "loginctl list-sessions --no-legend" block: first field
-	# is the session id, second the UID. Any line with a non-zero UID is a
-	# non-root session, which is what the fast shutdown has to end.
 	sed -n '/^== sessions ==$/,/^session_users=/p' "$1" 2>/dev/null |
-		awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 != 0 {found = 1} END {exit !found}'
+		awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 >= 1000 {found = 1} END {exit !found}'
+}
+
+has_greeter_session() { # has_greeter_session REPORT
+	sed -n '/^== sessions ==$/,/^session_users=/p' "$1" 2>/dev/null |
+		awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 == "sddm" {found = 1} END {exit !found}'
 }
 
 wait_pid() { # wait_pid PID TIMEOUT LABEL
@@ -1101,9 +1100,14 @@ phase_verify() { # phase_verify CYCLE
 	fi
 
 	if has_nonroot_session "$report"; then
-		fail "cycle $cyc: a non-root session survived the fast shutdown"
+		fail "cycle $cyc: a human session survived the fast shutdown"
 	else
-		pass "cycle $cyc: no non-root session is left after the resume"
+		pass "cycle $cyc: no human session is left after the resume"
+	fi
+	if has_greeter_session "$report"; then
+		pass "cycle $cyc: the SDDM greeter session stays after the resume"
+	else
+		fail "cycle $cyc: the SDDM greeter session is gone after the resume"
 	fi
 
 	# The boot that hibernated in cycle 1 started before setup ran, so only a
@@ -1303,6 +1307,11 @@ scen_greeter() {
 			pass "greeter: the next boot resumed the kernel image"
 		else
 			fail "greeter: the next boot did not resume the kernel image"
+		fi
+		if has_greeter_session "$report"; then
+			pass "greeter: the SDDM greeter session stays after the resume"
+		else
+			fail "greeter: the SDDM greeter session is gone after the resume"
 		fi
 		;;
 	*)
@@ -1951,6 +1960,87 @@ EOF
 		scen_has "$fixed" "prepstale: it needed no second setup" 'check_before=0'
 		scen_has "$fixed" "prepstale: the machine is READY on that boot" 'check_rc=0'
 	fi
+	scen_stop
+}
+
+# ---- initrd: resume from the initramfs alone, no resume= on the cmdline ----
+# The helper records /etc/celestial/resume.conf and the Celestial dracut module
+# installs it with a systemd generator in the initrd. Remove the GRUB resume
+# arguments, reboot, and the initrd itself must point the kernel at the swap
+# file: /proc/cmdline has no resume=, /sys/power/resume is set, logind can
+# hibernate, and the next hibernation resumes.
+scen_initrd() {
+	local prep=$INBOX/scen-initrd-prep.txt boot=$INBOX/scen-initrd-boot.txt
+	local report=$INBOX/scen-initrd-verify.txt act=$WORK/console-initrd-prep.log
+	local body cmdline
+	say "scenario initrd: resume from the initramfs alone, without resume= on the cmdline"
+	scen_prep initrd || {
+		scen_stop
+		return
+	}
+	body=$(cat <<EOF
+{
+echo "== before =="
+grep -m1 -oE 'resume(_offset)?=[^ ]*' /boot/grub/grub.cfg || true
+mv /etc/default/grub.d/99-celestial-fast-startup.cfg /root/99-celestial-fast-startup.cfg.scenario
+update-grub >/dev/null 2>&1; echo grub_rc=\$?
+echo "== entry =="
+if grep -qE 'resume(_offset)?=[^ ]*' /boot/grub/grub.cfg; then echo resume-still-on-cmdline; else echo no-resume-on-cmdline; fi
+sync
+} >/tmp/cfs-initrd-prep.txt 2>&1
+curl -s -X POST --data-binary @/tmp/cfs-initrd-prep.txt http://10.0.2.2:$PORT/up/scen-initrd-prep.txt
+EOF
+)
+	console_step "$WORK/serial-initrd-prep.sock" "$act" \
+		--step "$(guest_script prep-initrd "$body")" "@$prep" 1200 || true
+	scen_wait_report "$prep" initrd-prep
+	scen_has "$prep" "initrd: the GRUB entry lost its resume arguments" 'no-resume-on-cmdline'
+	scen_has "$prep" "initrd: update-grub succeeded" 'grub_rc=0'
+	scen_reboot initrd-prep
+	body=$(cat <<EOF
+{ echo "== cmdline =="; cat /proc/cmdline
+echo "== sysfs =="; echo "resume=\$(cat /sys/power/resume 2>&1) offset=\$(cat /sys/power/resume_offset 2>&1)"
+echo "== resume conf =="; cat /etc/celestial/resume.conf 2>&1
+echo "== initrd =="; lsinitrd /boot/initrd.img-\$(ls /lib/modules | head -1) 2>/dev/null | grep -E 'celestial-hibernate-resume-generator|etc/celestial/resume.conf' | head -5
+echo "== logind =="; echo "call=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"
+echo "== check =="; celestial-fast-startup check 2>&1; echo check_rc=\$?
+sync
+} >/tmp/cfs-initrd-boot.txt 2>&1
+curl -s -X POST --data-binary @/tmp/cfs-initrd-boot.txt http://10.0.2.2:$PORT/up/$boot
+EOF
+)
+	console_step "$WORK/serial-initrd-prep.sock" "$WORK/console-initrd-boot.log" \
+		--step "$(guest_script boot-initrd "$body")" "@$boot" 1200 || true
+	scen_wait_report "$boot" initrd-boot
+	cmdline=$(sed -n '/^== cmdline ==$/{n;p;}' "$boot" | tr -d '\r')
+	case " $cmdline " in
+	*" resume="*) fail "initrd: the boot still carries resume= on the command line ($cmdline)" ;;
+	*) pass "initrd: the boot has no resume= on the kernel command line" ;;
+	esac
+	scen_has "$boot" "initrd: the initrd sets /sys/power/resume and the offset" 'resume=[0-9][0-9]*:[0-9][0-9]* offset=[0-9][0-9]*'
+	scen_has "$boot" "initrd: the initrd carries the Celestial resume generator" 'celestial-hibernate-resume-generator'
+	scen_has "$boot" "initrd: logind reports CanHibernate=yes" 'CanHibernate.*yes'
+	scen_has "$boot" "initrd: the machine is READY" 'check_rc=0'
+	console_step "$WORK/serial-initrd-prep.sock" "$WORK/console-initrd-hib.log" \
+		--step "$(step_hibernate scen-initrd-hib)" "@$INBOX/scen-initrd-hib" 1800 || true
+	scen_expect_exit "initrd: the hibernation powered the VM off" 420
+	scen_boot initrd-b
+	console_step "$WORK/serial-initrd-b.sock" "$WORK/console-initrd-verify.log" \
+		--step "$(step_scen_verify initrd scen-initrd-verify.txt 'mv /root/99-celestial-fast-startup.cfg.scenario /etc/default/grub.d/99-celestial-fast-startup.cfg 2>/dev/null; update-grub >/dev/null 2>&1;')" \
+		"@$report" 900 || true
+	scen_wait_report "$report" initrd
+	if [ "$(scen_verdict "$report")" = RESUMED ]; then
+		pass "initrd: the kernel resumed from the initramfs-only setup"
+	else
+		fail "initrd: the kernel did not resume from the initramfs-only setup"
+	fi
+	if has_greeter_session "$report"; then
+		pass "initrd: the SDDM greeter session stays after the resume"
+	else
+		fail "initrd: the SDDM greeter session is gone after the resume"
+	fi
+	scen_has "$report" "initrd: the resumed kernel's log shows the hibernation entry" 'hibernation entry'
+	scen_has "$report" "initrd: the machine is READY after the resume" 'check_rc=0'
 	scen_stop
 }
 
