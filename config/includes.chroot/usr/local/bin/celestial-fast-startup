@@ -100,6 +100,9 @@ load_conf() {
 # ---------------------------------------------------------------- system facts
 
 is_live() {
+	# The installer's target chroot still sees the live kernel's cmdline and
+	# /run/live, but writes the installed system's own /etc and /swap.
+	[ "${CELESTIAL_FAST_STARTUP_TARGET:-}" = 1 ] && return 1
 	[ -d /run/live ] && return 0
 	[ -r /proc/cmdline ] && grep -qw 'boot=live' /proc/cmdline && return 0
 	return 1

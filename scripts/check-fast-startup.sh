@@ -249,7 +249,8 @@ check_tree() {
 	# Calamares target setup provisions Fast Startup before the disk boots.
 	target_setup=$base/etc/calamares/scripts/celestial-target-setup.sh
 	if [ -f "$target_setup" ] &&
-		grep -q 'celestial-fast-startup setup' "$target_setup"; then
+		grep -q 'CELESTIAL_FAST_STARTUP_TARGET=1 /usr/local/bin/celestial-fast-startup setup' "$target_setup" &&
+		grep -q 'CELESTIAL_FAST_STARTUP_TARGET' "$helper"; then
 		pass "the installer provisions the Fast Startup swap file and resume target"
 	else
 		fail "the installer does not provision the Fast Startup swap file and resume target"

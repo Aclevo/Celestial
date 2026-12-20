@@ -223,6 +223,6 @@ rm -rf "$pkgdir"
 #     The bootloader job runs update-grub again afterwards.
 if [ -x /usr/local/bin/celestial-fast-startup ]; then
 	say "fast-startup: provisioning the hibernation swap file and resume configuration"
-	/usr/local/bin/celestial-fast-startup setup ||
+	CELESTIAL_FAST_STARTUP_TARGET=1 /usr/local/bin/celestial-fast-startup setup ||
 		die "fast-startup: cannot provision the hibernation swap file"
 fi
