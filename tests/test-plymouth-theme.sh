@@ -307,6 +307,23 @@ else
 	ok "live append has no quiet (plain text fallback stays visible)"
 fi
 
+# ---- installed system: dracut initrd carries Pango and fontconfig ---------
+DRACUT_CONF=$REPO/config/includes.chroot/etc/dracut.conf.d/99-celestial.conf
+for needle in \
+	'/usr/lib/x86_64-linux-gnu/plymouth/label-pango.so' \
+	'libpango-1.0.so.0' 'libpangocairo-1.0.so.0' 'libpangoft2-1.0.so.0' \
+	'libcairo.so.2' 'libglib-2.0.so.0' 'libgobject-2.0.so.0' \
+	'libharfbuzz.so.0' 'libfontconfig.so.1' 'libffi.so.8' 'libexpat.so.1' \
+	'libX11.so.6' 'libxcb.so.1' 'libXrender.so.1' 'libthai.so.0' \
+	'libdatrie.so.1' 'libpixman-1.so.0' 'libfribidi.so.0' \
+	'libgraphite2.so.3' 'libatomic.so.1' 'libgio-2.0.so.0' \
+	'libgmodule-2.0.so.0' 'libXau.so.6' 'libXdmcp.so.6' 'libXext.so.6' \
+	'/etc/fonts/fonts.conf' '/etc/fonts/conf.d/60-latin.conf'; do
+	grep -Fq -- "$needle" "$DRACUT_CONF" &&
+		ok "dracut config installs $needle" ||
+		bad "dracut config misses $needle"
+done
+
 # ---- installed system: GRUB drop-in and entries ---------------------------
 for needle in '99-celestial-splash.cfg' \
 	'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT splash"' \
