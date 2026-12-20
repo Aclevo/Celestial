@@ -239,6 +239,14 @@ if printf '%s' "$halt_loop" | grep -Fq 'plymouth update --status="@chalt"' &&
 else
 	bad "halt screen helper does not resend @chalt"
 fi
+# Plymouth leaves the active VT in K_OFF, where the kernel suppresses
+# Ctrl+Alt+Delete.  The halt helper must restore a normal keyboard mode on
+# the active console (-f is required to leave K_OFF).
+for needle in '/sys/class/tty/tty0/active' 'kbd_mode -f -u -C'; do
+	printf '%s' "$halt_loop" | grep -Fq -- "$needle" &&
+		ok "halt screen helper restores keyboard mode: $needle" ||
+		bad "halt screen helper missing keyboard mode restore: $needle"
+done
 for needle in 'ExecStart=/usr/local/sbin/celestial-plymouth-log' \
 	'ConditionPathExists=/run/plymouth/pid' 'Before=sysinit.target'; do
 	grep -Fq -- "$needle" "$UNIT" &&

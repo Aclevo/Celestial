@@ -141,9 +141,12 @@ Recovery.
   through systemd's default path: the kernel sends SIGINT to PID 1 (systemd is
   still running), systemd starts `ctrl-alt-del.target` (an alias of
   `reboot.target`), and the machine reboots cleanly with all filesystems
-  already synced and stopped, back into the Celestial boot screen. No extra
-  hook or unit is needed, and the repo does not mask `ctrl-alt-del.target` or
-  change the Ctrl+Alt+Delete burst action. **L** still toggles the log over
+  already synced and stopped, back into the Celestial boot screen. Plymouth
+  leaves the active VT keyboard in `K_OFF`, where the kernel suppresses
+  Ctrl+Alt+Delete, so the halt helper first switches the active console back
+  to Unicode keyboard mode with `kbd_mode -f -u`; no extra hook or unit is
+  needed, and the repo does not mask `ctrl-alt-del.target` or change the
+  Ctrl+Alt+Delete burst action. **L** still toggles the log over
   both lines, and Esc still opens Plymouth's details view; the helper resends
   `@chalt` every second, and the theme ignores repeats once the halt screen
   is up, so leaving the details view restores the halt screen without

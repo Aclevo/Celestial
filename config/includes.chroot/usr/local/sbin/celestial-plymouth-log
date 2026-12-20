@@ -37,8 +37,18 @@ fi
 # ctrl-alt-del.target (an alias of reboot.target), and the machine reboots
 # cleanly.  All filesystems have already stopped and been synced.  The screen
 # tells the user: "Press Ctrl+Alt+Delete to restart."
+#
+# Plymouth leaves the active VT keyboard in K_OFF (KD_GRAPHICS).  The kernel
+# VT keyboard handler drops Ctrl+Alt+Delete in K_OFF, so the default SIGINT
+# path never fires while the splash is up.  Restore a normal keyboard mode on
+# the active console; kbd_mode needs -f to leave K_OFF.
 if [ "${1:-}" = "--halt-screen" ]; then
 	[ -f /run/celestial/plymouth-halt ] || exit 0
+	tty=$(cat /sys/class/tty/tty0/active 2>/dev/null || true)
+	[ -n "$tty" ] || tty=tty1
+	if command -v kbd_mode >/dev/null 2>&1; then
+		kbd_mode -f -u -C "/dev/$tty" >/dev/null 2>&1 || true
+	fi
 	if plymouth --ping >/dev/null 2>&1; then
 		sleep 1
 		plymouth update --status="@chalt" >/dev/null 2>&1 || true
