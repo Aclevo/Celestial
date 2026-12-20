@@ -153,7 +153,7 @@ if [ -n "$CONSOLE" ]; then
 # Celestial test hook: serial console on the installed system.
 case " \$GRUB_CMDLINE_LINUX_DEFAULT " in
 *" console=$CONSOLE "*) ;;
-*) GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT console=$CONSOLE" ;;
+*) GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT console=tty0 console=$CONSOLE plymouth.ignore-serial-consoles" ;;
 esac
 EOF
 	say "console: console=$CONSOLE will be in the kernel command line"

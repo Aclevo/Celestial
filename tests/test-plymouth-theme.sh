@@ -352,6 +352,14 @@ for needle in '99-celestial-splash.cfg' \
 		ok "target setup has: $needle" ||
 		bad "target setup missing: $needle"
 done
+# Serial test hook must keep tty0 and tell Plymouth to ignore the serial
+# console, or Plymouth forces its text details view and hides the theme.
+for needle in \
+	'console=tty0 console=$CONSOLE plymouth.ignore-serial-consoles'; do
+	grep -Fq -- "$needle" "$TARGET_SETUP" &&
+		ok "target setup serial hook has: $needle" ||
+		bad "target setup serial hook missing: $needle"
+done
 sh -n "$TARGET_SETUP" && ok "target setup parses" ||
 	bad "target setup has a syntax error"
 
