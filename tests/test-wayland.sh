@@ -105,6 +105,12 @@ if [ -f "$SPLASH" ] && ! grep -q 'bottomRect' "$SPLASH"; then
 else
 	bad "Oxygen splash screen still has the bottomRect ReferenceError"
 fi
+if grep -q 'rm -f /etc/debian_chroot' \
+	"$TREE/etc/calamares/scripts/celestial-target-setup.sh"; then
+	ok "installed system removes the live-build debian_chroot marker"
+else
+	bad "installed system keeps the (live) prompt marker"
+fi
 
 # ---- Celestial apps and helpers under Wayland ------------------------------
 HUB=$TREE/usr/local/bin/celestial-hub

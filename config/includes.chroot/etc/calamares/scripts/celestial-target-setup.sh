@@ -181,6 +181,10 @@ SystemMaxUse=128M
 EOF
 say "journald: persistent journal on /var/log/journal, capped at 128M"
 
+# The live build writes /etc/debian_chroot=liveduring the image build; left in
+# the installed root it makes every shell prompt say "(live)". Remove it.
+rm -f /etc/debian_chroot
+
 # 8. Dracut is the installed system's initramfs generator. The live image
 #    keeps initramfs-tools for its live-boot initrd, and Debian's dracut
 #    conflicts with initramfs-tools, so dracut ships as offline .deb files in
