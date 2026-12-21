@@ -11,6 +11,8 @@
 # (/var/cache/celestial/crash/initrd-KERNEL.img) so the boot-time crash preload
 # does not have to build it. See doc/crash-screen.md.
 set -eu
+# Do not pass a live-session TMPDIR (for example /tmp/user/0) to dracut.
+unset TMPDIR TMP TEMP
 
 say() { echo "celestial-initramfs: $*"; }
 die() { echo "celestial-initramfs: $*" >&2; exit 1; }

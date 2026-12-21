@@ -16,6 +16,9 @@ set -eu
 # Same as the target helper: a service PATH may lack /usr/sbin.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
+# The live session may export TMPDIR=/tmp/user/0, which does not exist inside
+# the installed target; update-grub and dracut then fail on mktemp.
+unset TMPDIR TMP TEMP
 
 TARGET=/usr/local/sbin/celestial-recovery-target
 ROOT=/run/celestial-recovery/target
