@@ -70,6 +70,21 @@ DENY_PREFIXES = (
     ".snapshots",
     "home",
     "root",
+    # Per-system settings written by the installer or the user. The live
+    # layer carries generic defaults (for example SNAPPER_CONFIGS=""), so
+    # overwriting these breaks snapper, keyboard and locale configuration.
+    "etc/default/snapper",
+    "etc/default/keyboard",
+    "etc/default/locale",
+    "etc/default/grub",
+    "etc/default/grub.d",
+    "etc/locale.gen",
+    "etc/fstab",
+    "etc/hostname",
+    "etc/hosts",
+    "etc/timezone",
+    "etc/localtime",
+    "etc/machine-id",
 )
 # Files the installer removes from an installed system. Do not put them back.
 EXCLUDE_EXACT = (

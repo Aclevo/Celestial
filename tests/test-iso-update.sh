@@ -97,6 +97,9 @@ write(os.path.join(root, "usr/local/bin/celestial-same"), "same\n", 0o644)
 write(os.path.join(root, "usr/local/bin/celestial-old"), "old-file\n", 0o755)
 write(os.path.join(root, "usr/local/bin/celestial-dpkg"), "package-file\n", 0o644)
 write(os.path.join(root, "home/user/keep.txt"), "home\n", 0o644)
+write(os.path.join(root, "etc/default/snapper"), 'SNAPPER_CONFIGS="root"\n')
+write(os.path.join(root, "etc/default/keyboard"), 'XKBLAYOUT="de"\n')
+write(os.path.join(root, "etc/locale.gen"), "de_DE.UTF-8 UTF-8\n")
 previous_state = {
     "format": 1,
     "version": "5.2.1",
@@ -119,6 +122,9 @@ os.symlink("../usr/lib/os-release", os.path.join(stage, "etc/os-release"))
 write(os.path.join(stage, "boot/grub/splash.png"), "boot\n", 0o644)
 write(os.path.join(stage, "etc/calamares/settings.conf"), "installer\n", 0o644)
 write(os.path.join(stage, "home/user/evil.txt"), "never\n", 0o644)
+write(os.path.join(stage, "etc/default/snapper"), 'SNAPPER_CONFIGS=""\n')
+write(os.path.join(stage, "etc/default/keyboard"), 'XKBLAYOUT="us"\n')
+write(os.path.join(stage, "etc/locale.gen"), "en_US.UTF-8 UTF-8\n")
 
 installed = mod.read_os_release(root)
 iso_info = mod.parse_os_release(open(os.path.join(stage, "usr/lib/os-release")).read())
@@ -134,6 +140,11 @@ check(plan["unchanged"] == 1, "plan counts unchanged file")
 check("boot/grub/splash.png" in plan["protected"]
       and "etc/calamares/settings.conf" in plan["protected"]
       and "home/user/evil.txt" in plan["protected"], "plan skips protected paths")
+check("etc/default/snapper" in plan["protected"]
+      and "etc/default/keyboard" in plan["protected"]
+      and "etc/locale.gen" in plan["protected"]
+      and "etc/default/snapper" not in plan["replaced"],
+      "plan keeps per-system snapper, keyboard and locale files")
 check("usr/local/bin/celestial-dpkg" in plan["skipped_deletes"],
       "plan keeps a dpkg-owned recorded path")
 
