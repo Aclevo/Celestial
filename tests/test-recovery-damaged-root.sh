@@ -99,6 +99,17 @@ grep -Fq 'snapshot $2 is damaged or unreadable' "$ROLLBACK" &&
 	ok "rollback reports a damaged snapshot separately from a missing one" ||
 	bad "rollback calls a damaged snapshot missing"
 
+# 9b. A damaged @snapshots tree is reported as damaged, not as missing.
+grep -Fq 'has damaged metadata; snapshots cannot be listed' "$HELPER" &&
+	ok "recovery target warns about damaged @snapshots metadata" ||
+	bad "recovery target does not warn about damaged @snapshots metadata"
+grep -Fq 'has a damaged @snapshots subvolume; snapshots cannot be listed' "$HELPER" &&
+	ok "snapshot list reports damaged @snapshots, not missing" ||
+	bad "snapshot list can call damaged @snapshots missing"
+grep -Fq '@snapshots on $1 is damaged or unreadable; snapshot $2 cannot be restored' "$ROLLBACK" &&
+	ok "rollback reports damaged @snapshots, not a missing snapshot" ||
+	bad "rollback can call a damaged @snapshots snapshot missing"
+
 # 10. The explicit repair path warns, checks kernel readability, and the screen
 # requires a typed confirmation word.
 REPAIR=$TREE/usr/local/sbin/celestial-recovery-repair

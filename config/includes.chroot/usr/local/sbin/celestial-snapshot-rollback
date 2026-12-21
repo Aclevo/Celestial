@@ -64,7 +64,9 @@ rename_path() { # rename_path SRC DST (rename syscall does not read SRC tree)
 	fi
 }
 missing_snapshot() { # missing_snapshot TOP NAME
-	if [ -d "$1/@snapshots" ] && has_top_name "$1/@snapshots" "$2"; then
+	if has_top_name "$1" '@snapshots' && ! ls -1 "$1/@snapshots" >/dev/null 2>&1; then
+		echo "celestial-snapshot-rollback: @snapshots on $1 is damaged or unreadable; snapshot $2 cannot be restored" >&2
+	elif [ -d "$1/@snapshots" ] && has_top_name "$1/@snapshots" "$2"; then
 		echo "celestial-snapshot-rollback: snapshot $2 is damaged or unreadable" >&2
 	else
 		echo "celestial-snapshot-rollback: $1 has no snapshot $2" >&2

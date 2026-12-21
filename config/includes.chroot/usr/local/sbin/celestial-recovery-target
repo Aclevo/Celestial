@@ -200,6 +200,10 @@ cmd_find() {
 		elif [ -d "$tmp/@/boot" ] && ! ls -1 "$tmp/@/boot" >/dev/null 2>&1; then
 			say "warning: @ on $dev has damaged metadata; restore a snapshot if needed"
 		fi
+		if ls -1 "$tmp" 2>/dev/null | grep -qx '@snapshots' &&
+			! ls -1 "$tmp/@snapshots" >/dev/null 2>&1; then
+			say "warning: @snapshots on $dev has damaged metadata; snapshots cannot be listed; use file-system repair"
+		fi
 		kernel=$(ls -1 "$tmp"/@/boot/vmlinuz-* 2>/dev/null |
 			sed 's|.*/vmlinuz-||' | sort -V | tail -1 || true)
 		snaps=0
@@ -240,6 +244,10 @@ cmd_snapshots() {
 		say "warning: @ on $dev is damaged or incomplete; restore a snapshot to fix it"
 	elif [ -d "$tmp/@/boot" ] && ! ls -1 "$tmp/@/boot" >/dev/null 2>&1; then
 		say "warning: @ on $dev has damaged metadata; restore a snapshot if needed"
+	fi
+	if ls -1 "$tmp" 2>/dev/null | grep -qx '@snapshots' &&
+		! ls -1 "$tmp/@snapshots" >/dev/null 2>&1; then
+		die "$dev has a damaged @snapshots subvolume; snapshots cannot be listed; use file-system repair"
 	fi
 	[ -d "$tmp/@snapshots" ] || die "$dev has no @snapshots subvolume"
 	for num in $(ls -1 "$tmp/@snapshots" 2>/dev/null | grep -E '^[0-9]+$' | sort -n); do
