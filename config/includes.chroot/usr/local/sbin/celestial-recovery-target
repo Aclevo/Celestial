@@ -85,7 +85,17 @@ is_celestial_root() { # is_celestial_root PATH-TO-ROOT-OF-@
 	return 0
 }
 
-is_celestial_top() { is_celestial_root "$1/@"; }
+is_celestial_top() {
+	is_celestial_root "$1/@" && return 0
+	# A crash between the two rollback renames can leave @ missing, with the
+	# completed target at @.rollback-new-* and the rollback journal present.
+	# The target must still be found so recovery can finish that swap.
+	_j="$1/@.rollback-journal"
+	[ -f "$_j" ] || return 1
+	_n=$(sed -n 's/^new=//p' "$_j" | head -1)
+	case $_n in '' | */* | *..*) return 1 ;; @.rollback-new-*) ;; *) return 1 ;; esac
+	is_celestial_root "$1/$_n"
+}
 has_boot_pair() { # has_boot_pair SNAPSHOT_DIR - one kernel with its own initrd
 	for _k in "$1"/boot/vmlinuz-*; do
 		[ -f "$_k" ] || continue
@@ -175,7 +185,13 @@ cmd_find() {
 			fi
 			continue
 		fi
-		kernel=$(ls -1 "$tmp"/@/boot/vmlinuz-* 2>/dev/null |
+		if [ -d "$tmp/@" ]; then
+			_root="$tmp/@"
+		else
+			_newname=$(sed -n 's/^new=//p' "$tmp/@.rollback-journal" | head -1)
+			_root="$tmp/$_newname"
+		fi
+		kernel=$(ls -1 "$_root"/boot/vmlinuz-* 2>/dev/null |
 			sed 's|.*/vmlinuz-||' | sort -V | tail -1 || true)
 		snaps=0
 		for d in "$tmp"/@snapshots/[0-9]*; do

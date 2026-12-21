@@ -8,6 +8,7 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TREE=$REPO/config/includes.chroot
 ROLLBACK=$TREE/usr/local/sbin/celestial-snapshot-rollback
 BOOTGUARD=$TREE/usr/local/sbin/celestial-bootguard
+TARGET=$TREE/usr/local/sbin/celestial-recovery-target
 T=$(mktemp -d /var/tmp/test-rollback-cleanup.XXXXXX)
 trap 'rm -rf "$T"' EXIT
 
@@ -151,6 +152,37 @@ else
 	ok "boot guard rollback-good rejects a non-number"
 fi
 
+# Target discovery must still find a top level that crashed between the two
+# rollback renames: @ is missing, the prepared target and journal remain.
+eval "$(sed -n '/^is_celestial_root() {/,/^}/p;/^is_celestial_top() {/,/^}/p' "$TARGET")"
+rtest=$T/rtest
+mkdir -p "$rtest/@/etc/celestial"
+: >"$rtest/@/etc/fstab"
+echo 'ID=celestial' >"$rtest/@/etc/os-release"
+is_celestial_top "$rtest" && ok "target finds a normal top level with @" ||
+	bad "target rejected a normal top level"
+mv "$rtest/@" "$rtest/@.rolledback-old"
+mkdir -p "$rtest/@.rollback-new-test/etc/celestial"
+: >"$rtest/@.rollback-new-test/etc/fstab"
+echo 'ID=celestial' >"$rtest/@.rollback-new-test/etc/os-release"
+printf 'snapshot=7\nnew=@.rollback-new-test\nold=@.rolledback-old\n' >"$rtest/@.rollback-journal"
+is_celestial_top "$rtest" &&
+	ok "target finds a top level whose rollback stopped between renames" ||
+	bad "target lost a top level whose rollback stopped between renames"
+printf 'snapshot=7\nnew=@.rollback-new-missing\nold=@.rolledback-old\n' >"$rtest/@.rollback-journal"
+if is_celestial_top "$rtest"; then
+	bad "target accepted a journal pointing at a missing prepared root"
+else
+	ok "target rejects a journal pointing at a missing prepared root"
+fi
+printf 'snapshot=7\nnew=../escape\nold=@.rolledback-old\n' >"$rtest/@.rollback-journal"
+if is_celestial_top "$rtest"; then
+	bad "target accepted an unsafe prepared root name"
+else
+	ok "target rejects an unsafe prepared root name"
+fi
+
+sh -n "$TARGET" && ok "recovery target parses" || bad "recovery target syntax error"
 sh -n "$ROLLBACK" && ok "rollback parses" || bad "rollback syntax error"
 sh -n "$BOOTGUARD" && ok "boot guard parses" || bad "boot guard syntax error"
 
