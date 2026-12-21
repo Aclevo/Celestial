@@ -1066,12 +1066,12 @@ class Recovery:
             self.snap_note.set_text('No snapshot found on that file system.')
             return False
         self.snap_note.set_text('%d snapshots. The newest is selected. A '
-                                'snapshot needs /etc and a kernel to be '
-                                'restorable.' % len(snaps))
+                                'snapshot needs /etc and a kernel with its initrd '
+                                'to be restorable.' % len(snaps))
         # Newest first, the way the boot menu lists them last.
         for snap in sorted(snaps, key=lambda s: int(s['NUM']), reverse=True):
             ok = snap.get('RESTORABLE') == 'yes'
-            note = '' if ok else '   ·   cannot restore (no /etc or kernel)'
+            note = '' if ok else '   ·   cannot restore (no /etc or bootable kernel)'
             row = Gtk.ListBoxRow()
             lab = Gtk.Label()
             lab.set_xalign(0)

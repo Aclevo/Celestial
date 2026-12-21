@@ -93,18 +93,46 @@ btrfs property get -t s "$TOP/@snapshots/$N/snapshot" ro 2>/dev/null |
 	echo "celestial-snapshot-rollback: snapshot $N is not read-only" >&2
 	exit 1
 }
-# A snapshot without /etc or a kernel cannot be a root file system.
-[ -d "$TOP/@snapshots/$N/snapshot/etc" ] &&
-	ls "$TOP"/@snapshots/"$N"/snapshot/boot/vmlinuz-* >/dev/null 2>&1 || {
-	echo "celestial-snapshot-rollback: snapshot $N has no /etc or no kernel" >&2
+# A snapshot without /etc or a bootable kernel (vmlinuz + matching initrd)
+# cannot be a root file system.
+SNAP=$TOP/@snapshots/$N/snapshot
+[ -d "$SNAP/etc" ] || {
+	echo "celestial-snapshot-rollback: snapshot $N has no /etc" >&2
+	exit 1
+}
+bootable=no
+for k in "$SNAP"/boot/vmlinuz-*; do
+	[ -f "$k" ] || continue
+	kver=${k##*/vmlinuz-}
+	if [ -f "$SNAP/boot/initrd.img-$kver" ]; then
+		bootable=yes
+		break
+	fi
+done
+[ "$bootable" = yes ] || {
+	echo "celestial-snapshot-rollback: snapshot $N has no kernel with a matching initrd" >&2
 	exit 1
 }
 
 STAMP=$(date +%Y%m%d-%H%M%S)
 # Keep the current root and a read-only copy before changing anything.
-btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP"
-mv "$TOP/@" "$TOP/@.rolledback-$STAMP"
-btrfs subvolume snapshot "$TOP/@snapshots/$N/snapshot" "$TOP/@"
+btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP" || {
+	echo "celestial-snapshot-rollback: cannot make the safety copy; nothing changed" >&2
+	exit 1
+}
+if ! mv "$TOP/@" "$TOP/@.rolledback-$STAMP"; then
+	echo "celestial-snapshot-rollback: cannot move @ aside; nothing changed" >&2
+	exit 1
+fi
+if ! btrfs subvolume snapshot "$SNAP" "$TOP/@"; then
+	# Put the old root back instead of leaving the disk without @.
+	if mv "$TOP/@.rolledback-$STAMP" "$TOP/@"; then
+		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N; the old root is back in place" >&2
+	else
+		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N and could not move @ back from @.rolledback-$STAMP" >&2
+	fi
+	exit 1
+fi
 sync
 
 cat <<EOF

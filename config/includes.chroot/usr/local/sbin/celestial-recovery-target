@@ -209,12 +209,20 @@ cmd_snapshots() {
 		date=$(sed -n 's:.*<date>\(.*\)</date>.*:\1:p' "$dir/info.xml" | head -1)
 		desc=$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$dir/info.xml" | head -1)
 		type=$(sed -n 's:.*<type>\(.*\)</type>.*:\1:p' "$dir/info.xml" | head -1)
-		# A snapshot can only be restored when it holds a system: /etc and one
-		# kernel. A read-only check keeps "ro=true" honest.
+		# A snapshot can only be restored when it holds a system: /etc and a
+		# kernel with its matching initrd, or the restored system cannot boot.
+		# A read-only check keeps "ro=true" honest.
 		restorable=no
-		if [ -d "$snap/etc" ] && ls "$snap"/boot/vmlinuz-* >/dev/null 2>&1 &&
+		if [ -d "$snap/etc" ] &&
 			[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
-			restorable=yes
+			for k in "$snap"/boot/vmlinuz-*; do
+				[ -f "$k" ] || continue
+				kver=${k##*/vmlinuz-}
+				if [ -f "$snap/boot/initrd.img-$kver" ]; then
+					restorable=yes
+					break
+				fi
+			done
 		fi
 		printf 'NUM=%s\n' "$num"
 		printf 'DATE=%s\n' "${date:-unknown}"

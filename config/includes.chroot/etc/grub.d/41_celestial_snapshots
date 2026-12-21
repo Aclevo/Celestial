@@ -23,11 +23,20 @@ for dir in /.snapshots/[0-9]*; do
 	[ -d "$snap" ] || continue
 	n=${dir##*/}
 	[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ] || continue
-	kernel=$(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
-	[ -n "$kernel" ] || continue
-	ver=${kernel##*/vmlinuz-}
+	# Use the newest kernel that has its own matching initrd. Picking a newer
+	# vmlinuz with no initrd, or a different version's initrd, makes an entry
+	# that cannot boot.
+	ver=
+	for k in $(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null |
+		sed 's|.*/vmlinuz-||' | sort -V -r); do
+		[ -f "$snap/boot/vmlinuz-$k" ] || continue
+		if [ -f "$snap/boot/initrd.img-$k" ]; then
+			ver=$k
+			break
+		fi
+	done
+	[ -n "$ver" ] || continue
 	initrd=$snap/boot/initrd.img-$ver
-	[ -f "$initrd" ] || initrd=$(ls -1 "$snap"/boot/initrd.img-* 2>/dev/null | sort -V | tail -1 || true)
 	[ -f "$initrd" ] || continue
 	desc=$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$dir/info.xml" | head -1)
 	[ -n "$desc" ] || desc="snapshot $n"

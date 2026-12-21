@@ -213,6 +213,25 @@ PY
 sh -n "$HELPER" && ok "helper parses" || bad "helper has a syntax error"
 sh -n "$GENERATOR" && ok "generator parses" || bad "generator has a syntax error"
 
+# ---- snapshot GRUB generator: matching kernel and initrd ---------------
+# 41_celestial_snapshots hardcodes /.snapshots; point a copy at the fake tree.
+GEN41=$T/41_celestial_snapshots
+sed "s|/\\.snapshots|$snaps|g" \
+	"$TREE/etc/grub.d/41_celestial_snapshots" >"$GEN41"
+chmod +x "$GEN41"
+out=$(sh "$GEN41")
+printf '%s\n' "$out" | grep -Fq 'menuentry' &&
+	ok "41 generator emits snapshot entries" || bad "41 generator emitted nothing: $out"
+if printf '%s\n' "$out" | grep -Fq '/@snapshots/3/'; then
+	bad "41 generator emitted a snapshot whose kernel has no matching initrd"
+else
+	ok "41 generator skips a kernel without a matching initrd"
+fi
+printf '%s\n' "$out" | grep -Fq 'linux /@snapshots/2/snapshot/boot/vmlinuz-6.12.2 ' &&
+	printf '%s\n' "$out" | grep -Fq 'initrd /@snapshots/2/snapshot/boot/initrd.img-6.12.2' &&
+	ok "41 generator pairs the newest kernel with its own initrd" ||
+	bad "41 generator did not pair kernel and initrd: $out"
+
 if [ "$fails" -eq 0 ]; then
 	echo "test-last-good-snapshot: all checks passed"
 	exit 0
