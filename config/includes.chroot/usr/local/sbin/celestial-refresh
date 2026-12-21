@@ -224,10 +224,13 @@ def inspect_fstab_layout(entries):
         return 'fstab has no /home entry'
     if home['fs'] != 'btrfs' or not has_subvol(home['options'], '@home'):
         return 'fstab /home is not the separate Btrfs subvolume @home'
-    for mount in entries:
-        if mount not in ALLOWED_MOUNTS:
-            return 'fstab mounts %s, which is not part of the Celestial layout' \
-                % mount
+    for mount, entry in entries.items():
+        if mount in ALLOWED_MOUNTS:
+            continue
+        # Celestial Fast Startup adds a swap file line with mount point none.
+        if mount == 'none' and entry['fs'] == 'swap':
+            continue
+        return 'fstab mounts %s, which is not part of the Celestial layout' % mount
     return ''
 
 
@@ -495,11 +498,13 @@ def ensure_kernel(live_dir, new_root):
     return dest
 
 
-def build_fstab(uuid, esp_line=None):
+def build_fstab(uuid, esp_line=None, swap_line=None):
     lines = ['# /etc/fstab: Celestial layout. Written by Refresh Celestial.']
     for sv, mp in SUBVOLUMES:
         lines.append('UUID=%s %s btrfs %s,subvol=%s 0 0' %
                      (uuid, mp, BTRFS_OPTS, sv))
+    if swap_line:
+        lines.append(swap_line)
     if esp_line:
         lines.append(esp_line)
     return '\n'.join(lines) + '\n'
@@ -926,8 +931,11 @@ class RefreshSession:
         if not uuid:
             raise RuntimeError('cannot read the UUID of %s' % self.device)
         esp = entries.get('/boot/efi')
+        swap = entries.get('none')
+        swap_line = swap['line'] if swap and swap['fs'] == 'swap' else None
         with open(os.path.join(self.root, 'etc/fstab'), 'w') as fh:
-            fh.write(build_fstab(uuid, esp['line'] if esp else None))
+            fh.write(build_fstab(uuid, esp['line'] if esp else None,
+                                 swap_line))
         say('fstab written with the @ layout and the same UUIDs')
         for _, mount in SUBVOLUMES:
             os.makedirs(self.root + mount, exist_ok=True)
