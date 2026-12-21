@@ -152,6 +152,41 @@ else
 	ok "boot guard rollback-good rejects a non-number"
 fi
 
+# Recovering an interrupted rollback to the same snapshot must finish the swap
+# once, not swap @ out and back in again.
+top2=$T/top2
+mkdir -p "$top2" "$top2/@snapshots/7/snapshot/etc" "$top2/@snapshots/7/snapshot/boot" \
+	"$top2/@.rolledback-old/etc" "$top2/@.rollback-new-old/etc"
+: >"$top2/@snapshots/7/snapshot/boot/vmlinuz-6.12.0"
+: >"$top2/@snapshots/7/snapshot/boot/initrd.img-6.12.0"
+echo OLD >"$top2/@.rolledback-old/etc/stress-marker"
+echo TARGET >"$top2/@.rollback-new-old/etc/stress-marker"
+printf 'snapshot=7\nnew=@.rollback-new-old\nold=@.rolledback-old\n' >"$top2/@.rollback-journal"
+export BTRFS_LOG=$T/btrfs-journal.log
+if "$ROLLBACK" --top "$top2" 7 >"$T/rb-journal.out" 2>&1; then
+	ok "rollback completes an interrupted rollback for the requested snapshot"
+else
+	bad "rollback failed to complete an interrupted rollback: $(cat "$T/rb-journal.out")"
+fi
+grep -q 'completed interrupted rollback from @.rollback-new-old' "$T/rb-journal.out" &&
+	ok "rollback reports the completed interrupted swap" ||
+	bad "rollback did not report the interrupted swap: $(cat "$T/rb-journal.out")"
+[ "$(cat "$top2/@/etc/stress-marker" 2>/dev/null)" = TARGET ] &&
+	ok "interrupted rollback left the prepared target at @" ||
+	bad "interrupted rollback did not leave the target at @"
+[ "$(cat "$top2/@.rolledback-old/etc/stress-marker" 2>/dev/null)" = OLD ] &&
+	ok "interrupted rollback kept the old root" ||
+	bad "interrupted rollback lost the old root"
+[ ! -e "$top2/@.rollback-journal" ] &&
+	ok "interrupted rollback removed the journal" ||
+	bad "interrupted rollback left the journal"
+if ls -d "$top2"/@.before-rollback-* >/dev/null 2>&1 ||
+	grep -q 'subvolume snapshot' "$BTRFS_LOG" 2>/dev/null; then
+	bad "interrupted rollback redid the swap and made an extra copy"
+else
+	ok "interrupted rollback did not redo the swap for the same snapshot"
+fi
+
 # Target discovery must still find a top level that crashed between the two
 # rollback renames: @ is missing, the prepared target and journal remain.
 eval "$(sed -n '/^is_celestial_root() {/,/^}/p;/^is_celestial_top() {/,/^}/p' "$TARGET")"

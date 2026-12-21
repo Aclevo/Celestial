@@ -91,15 +91,33 @@ JOURNAL="$TOP/@.rollback-journal"
 # the swap did not happen, so delete the leftover copy.
 if [ -f "$JOURNAL" ]; then
 	new_name=$(sed -n 's/^new=//p' "$JOURNAL" | head -1)
+	recovered_snap=$(sed -n 's/^snapshot=//p' "$JOURNAL" | head -1)
+	recovered_old=$(sed -n 's/^old=//p' "$JOURNAL" | head -1)
 	case $new_name in '' | */* | *..*) new_name= ;; esac
 	case $new_name in @.rollback-new-*) ;;
 	*) new_name= ;; esac
+	case $recovered_old in @.rolledback-*) ;;
+	*) recovered_old= ;; esac
 	if [ ! -d "$TOP/@" ] && [ -n "$new_name" ] && [ -d "$TOP/$new_name" ]; then
 		if mv "$TOP/$new_name" "$TOP/@"; then
 			sync
 			rm -f "$JOURNAL"
 			sync
 			echo "celestial-snapshot-rollback: completed interrupted rollback from $new_name"
+			# If this was already the snapshot the caller asked for, do not
+			# swap it out and back in again (that would keep a second old root
+			# and safety copy for no reason). A different request continues.
+			if [ -n "$recovered_snap" ] && [ "$recovered_snap" = "$N" ]; then
+				echo "Rolled back to snapshot $N."
+				echo "  new root:               @"
+				if [ -n "$recovered_old" ]; then
+					echo "  old root kept as:       $recovered_old"
+					_safety="@.before-rollback-${recovered_old#@.rolledback-}"
+					[ -d "$TOP/$_safety" ] && echo "  safety copy:            $_safety"
+				fi
+				echo "  the interrupted rollback was completed; @ was not changed again."
+				exit 0
+			fi
 		else
 			echo "celestial-snapshot-rollback: cannot complete interrupted rollback from $new_name" >&2
 			exit 1
