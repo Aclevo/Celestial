@@ -28,8 +28,6 @@ for f in /etc/default/grub.d/*.cfg; do
 done
 extra=$(printf '%s %s' "${GRUB_CMDLINE_LINUX_DEFAULT:-}" "${GRUB_CMDLINE_LINUX:-}" |
 	sed -E 's/(^|[[:space:]])(quiet|splash|root=[^[:space:]]*|rootflags=[^[:space:]]*|resume=[^[:space:]]*|resume_offset=[^[:space:]]*|crashkernel=[^[:space:]]*|oops=panic|panic=[^[:space:]]*|ro|rw)//g; s/[[:space:]]+/ /g; s/^ //; s/ $//')
-args="root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 ${extra:+$extra }rootflags=subvol=@snapshots/$n/snapshot noresume"
-args=$(printf '%s' "$args" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
 
 entries=0
 body=$(mktemp)
@@ -40,6 +38,8 @@ for dir in /.snapshots/[0-9]*; do
 	snap=$dir/snapshot
 	[ -d "$snap" ] || continue
 	n=${dir##*/}
+	args="root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 ${extra:+$extra }rootflags=subvol=@snapshots/$n/snapshot noresume"
+	args=$(printf '%s' "$args" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
 	[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ] || continue
 	kernel=$(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
 	[ -n "$kernel" ] || continue
