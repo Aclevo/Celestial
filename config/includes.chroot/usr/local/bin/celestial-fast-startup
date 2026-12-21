@@ -50,6 +50,10 @@ SWAP_MARGIN_MB=256
 # instead of queueing it, so asking once would leave the machine running after
 # the program lets go; 0 gives up immediately.
 INHIBIT_WAIT_S=120
+# Seconds fast-shutdown waits for a running dpkg transaction to finish.
+# Logging the user out during an install makes dpkg stop halfway and leaves
+# packages half configured, so fast startup waits instead of interrupting it.
+UPDATE_WAIT_S=300
 
 # Exit codes of fast-shutdown and greeter-shutdown: 0 means the kernel was
 # hibernated (or, with --dry-run, would be); 2 means fast startup refused and a
@@ -583,6 +587,11 @@ shutdown_inhibitors() {
 		awk '$(NF) == "block" && /shutdown/ {print}'
 }
 
+package_update_running() {
+	pgrep -x 'dpkg' \
+		>/dev/null 2>&1
+}
+
 user_sessions() {
 	# Only real login accounts (uid 1000 and up). System sessions such as
 	# SDDM's greeter (user sddm) must stay alive: killing the greeter leaves
@@ -709,6 +718,28 @@ fast_shutdown() {
 			systemctl poweroff || true
 		fi
 		return "$REFUSED"
+	fi
+
+	if package_update_running; then
+		if [ "$dry" = 1 ]; then
+			warn "fast startup refused: dpkg is running a package update"
+			say "would wait for the package update to finish before hibernating"
+			return 1
+		fi
+		say "dpkg is running a package update; waiting for it to finish before fast startup"
+		i=0
+		while package_update_running && [ "$i" -lt "$UPDATE_WAIT_S" ]; do
+			if [ "$i" = 0 ] || [ $((i % 15)) = 0 ]; then
+				say "waiting for dpkg to finish the package update (${i}s of ${UPDATE_WAIT_S}s)"
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+		if package_update_running; then
+			warn "fast startup refused: dpkg is still running after ${UPDATE_WAIT_S}s"
+			return 1
+		fi
+		say "dpkg finished the package update; continuing fast startup"
 	fi
 
 	state=$(can_hibernate)
