@@ -68,9 +68,12 @@ class Console:
 
     def send(self, text):
         data = text.encode()
-        for i in range(0, len(data), CHUNK):
-            self.sock.sendall(data[i:i + CHUNK])
-            time.sleep(CHUNK_PAUSE)
+        try:
+            for i in range(0, len(data), CHUNK):
+                self.sock.sendall(data[i:i + CHUNK])
+                time.sleep(CHUNK_PAUSE)
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            raise SystemExit(f'serial: connection closed while sending: {exc}')
 
     def line(self, text):
         self.send(text + '\n')
