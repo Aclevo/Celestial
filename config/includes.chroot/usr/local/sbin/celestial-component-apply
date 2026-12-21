@@ -58,6 +58,17 @@ def rel_no_slash(path):
     return path.lstrip("/")
 
 
+def rel_journal_path(path):
+    # Apply journals record paths relative to the root, without a leading slash.
+    if not isinstance(path, str) or not path or path.startswith("/"):
+        die(f"unsafe journal path: {path!r}")
+    if any(part in ("", ".", "..") for part in path.split("/")):
+        die(f"unsafe journal path: {path!r}")
+    if "\x00" in path or "\n" in path:
+        die(f"unsafe journal path: {path!r}")
+    return path
+
+
 def denied(rel):
     return any(rel == p or rel.startswith(p + "/") for p in DENY_PREFIXES)
 
@@ -353,7 +364,7 @@ def recover_stale_journals(root):
         for change in reversed(changes):
             if not isinstance(change, dict):
                 die(f"interrupted apply journal {journal_path} is damaged; restore a snapshot")
-            rel = rel_no_slash(change.get("path"))
+            rel = rel_journal_path(change.get("path"))
             action = change.get("action")
             index = change.get("index")
             if not isinstance(index, int) or action not in ("write", "delete"):

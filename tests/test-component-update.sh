@@ -221,8 +221,8 @@ journal_path = os.path.join(root, "var/lib/celestial/components/demo.journal.jso
 journal = {"name": "demo", "version": "4", "snapshot": "43",
            "backup_dir": backup_dir,
            "changes": [
-               {"path": "/" + target_rel, "action": "write", "index": 0, "existed": True},
-               {"path": "/" + state_rel, "action": "write", "index": 1, "existed": True},
+               {"path": target_rel, "action": "write", "index": 0, "existed": True},
+               {"path": state_rel, "action": "write", "index": 1, "existed": True},
            ]}
 with open(journal_path, "w") as fh:
     json.dump(journal, fh)
