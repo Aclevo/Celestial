@@ -47,7 +47,9 @@ STATE_FILE = os.environ.get('CELESTIAL_BOOTGUARD_STATE',
 ICON_PATH = '/usr/share/icons/hicolor/scalable/apps/celestial-hub.svg'
 
 CSS = b"""
-window, dialog { background-color: #14181d; color: #cfd8e3; }
+window, dialog, dialog > box, dialog .dialog-vbox,
+dialog .dialog-action-area, .background {
+    background-color: #14181d; color: #cfd8e3; }
 label { color: #cfd8e3; }
 label.h1 { color: #ffffff; font-size: 24px; font-weight: bold; }
 label.page-title { color: #ffffff; font-size: 20px; font-weight: bold; }
@@ -63,7 +65,10 @@ label.detail { color: #a9b5c2; font-size: 12px; font-family: monospace; }
 box.topbar { background-color: #4040d9; min-height: 6px; }
 box.header { background-color: #1a2027; border-bottom: 1px solid #33404e;
          padding: 12px 18px; }
-notebook { background-color: #14181d; }
+notebook, notebook > stack, notebook > stack > scrolledwindow,
+notebook > stack > scrolledwindow > viewport,
+scrolledwindow, viewport { background-color: #14181d; }
+notebook header, notebook > header { background-color: #1a2027; }
 notebook tab { background-color: #1a2027; color: #93a0ae;
                border: 1px solid #33404e; border-bottom: none;
                border-radius: 4px 4px 0 0; padding: 8px 18px; }
