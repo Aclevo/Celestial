@@ -148,13 +148,15 @@ snapshot_valid() {
 	[ -d "$SNAPSHOTS/$n/snapshot/etc" ] || return 1
 	[ "$(btrfs property get -t s "$SNAPSHOTS/$n/snapshot" ro 2>/dev/null || true)" = "ro=true" ] ||
 		return 1
-	# A snapshot needs a kernel with its matching initrd to be bootable.
-	kernel=$(ls -1 "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* 2>/dev/null |
-		sort -V | tail -1 || true)
-	[ -n "$kernel" ] || return 1
-	kver=${kernel##*/vmlinuz-}
-	[ -f "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ] || return 1
-	return 0
+	# A snapshot needs a kernel with its matching initrd to be bootable. Use
+	# the newest kernel that has both, the same rule as last-good-snapshot.
+	for kver in $(ls -1 "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* 2>/dev/null |
+		sed 's|.*/vmlinuz-||' | sort -V -r); do
+		if [ -f "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ]; then
+			return 0
+		fi
+	done
+	return 1
 }
 
 snapshot_numbers_desc() {
@@ -451,12 +453,31 @@ has_live_session() {
 	return 1
 }
 
+has_login_screen() {
+	# Reaching the display manager's greeter is a successful boot too.
+	# Installed Celestial does not log in automatically: a machine that
+	# waits at the login screen until the next reboot must not be counted
+	# as a failed boot and sent to recovery.
+	if ! systemctl is-active --quiet sddm.service 2>/dev/null &&
+		! systemctl is-active --quiet display-manager.service 2>/dev/null; then
+		return 1
+	fi
+	command -v loginctl >/dev/null 2>&1 || return 1
+	for sid in $(loginctl list-sessions --no-legend --no-pager 2>/dev/null |
+		awk '{ print $1 }'); do
+		class=$(loginctl show-session "$sid" -p Class --value 2>/dev/null || true)
+		state=$(loginctl show-session "$sid" -p State --value 2>/dev/null || true)
+		[ "$class" = greeter ] && [ "$state" = active ] && return 0
+	done
+	return 1
+}
+
 cmd_wait_good() {
 	if is_live || is_recovery || is_safe_mode; then
 		exit 0
 	fi
 	while :; do
-		if has_live_session; then
+		if has_live_session || has_login_screen; then
 			cmd_mark_good
 			exit 0
 		fi

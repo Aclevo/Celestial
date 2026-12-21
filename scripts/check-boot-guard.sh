@@ -114,7 +114,8 @@ rm -rf "$tmp"
 guard=$(cat_of /usr/local/sbin/celestial-bootguard)
 for needle in '/var/log/celestial-bootguard' 'celestial-recovery' \
 	'celestial-snapshot-' 'next_entry' 'last_good_snapshot' 'bad_snapshots' \
-	'celestial.safe=1' 'celestial-snapshot-rollback' 'armed_fallback'; do
+	'celestial.safe=1' 'celestial-snapshot-rollback' 'armed_fallback' \
+	'has_login_screen' 'Class' 'greeter'; do
 	printf '%s' "$guard" | grep -Fq -- "$needle" &&
 		pass "bootguard handles '$needle'" ||
 		fail "bootguard does not handle '$needle'"
