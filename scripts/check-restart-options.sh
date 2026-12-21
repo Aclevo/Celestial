@@ -158,6 +158,15 @@ for needle in 'systemctl restart sddm' 'systemctl soft-reboot' \
 		fail "the helper does not handle '$needle'"
 	fi
 done
+# A bad initrd must be rejected before kexec -l/-e can jump into it.
+for needle in 'initrd_image_ok' 'is not an initramfs image' \
+	'28b52ffd' '303730373031'; do
+	if printf '%s' "$helper" | grep -Fq -- "$needle"; then
+		pass "the helper rejects a bad initrd ('$needle')"
+	else
+		fail "the helper does not reject a bad initrd ('$needle')"
+	fi
+done
 # The load must be guarded: -e may only be reached after -l succeeds.
 load_line=$(printf '%s\n' "$helper" | grep -n 'kexec_bin" -l "\$kimage"' | head -1 | cut -d: -f1)
 exec_line=$(printf '%s\n' "$helper" | grep -n 'kexec_bin" -e' | tail -1 | cut -d: -f1)
