@@ -1,0 +1,4 @@
+# Celestial: mark root changes while a hibernation image is waiting.
+# Dpkg runs this before unpack/configure/remove. The helper does nothing when
+# no image is pending and never fails the package operation.
+pre-invoke="/usr/local/sbin/celestial-hibernate-pending >/dev/null 2>&1 || true"
