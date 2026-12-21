@@ -1039,15 +1039,29 @@ check() {
 		bad "no resume area has been provisioned yet; run 'celestial-fast-startup setup'"
 	fi
 
-	state=$(can_hibernate)
-	if [ "$state" = yes ]; then
-		ok "logind reports CanHibernate=yes"
+	noresume_boot=0
+	if grep -qw -- noresume /proc/cmdline 2>/dev/null; then
+		noresume_boot=1
+		ok "hibernation is off for this boot (noresume on the kernel command line)"
 	else
-		bad "logind reports CanHibernate=$state"
+		state=$(can_hibernate)
+		if [ "$state" = yes ]; then
+			ok "logind reports CanHibernate=yes"
+		else
+			bad "logind reports CanHibernate=$state"
+		fi
 	fi
 
-	[ "$rc" = 0 ] && echo "READY" || echo "NOT READY"
-	return "$rc"
+	if [ "$rc" != 0 ]; then
+		echo "NOT READY"
+		return 1
+	fi
+	if [ "$noresume_boot" = 1 ]; then
+		echo "OFF: hibernation is off for this boot; the next normal boot turns Fast Startup on"
+	else
+		echo "READY"
+	fi
+	return 0
 }
 
 set_enabled() {
