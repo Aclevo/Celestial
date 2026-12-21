@@ -110,10 +110,48 @@ if [ -n "$recent" ]; then
 	exit 0
 fi
 
+# Automatic snapshots, oldest first (numbers only).
+automatic_numbers() {
+	for d in "$SNAPSHOT_DIR"/[0-9]*; do
+		[ -d "$d" ] || continue
+		[ -f "$d/info.xml" ] || continue
+		desc=$(field description "$d/info.xml")
+		is_automatic "$desc" || continue
+		printf '%s\n' "${d##*/}"
+	done | sort -n
+}
+
+# True when a snapper create failure looks like a full filesystem. Other
+# failures (a broken config, a missing tool) must not delete old snapshots.
+is_space_error() {
+	case $(printf '%s' "$1" | tr 'A-Z' 'a-z') in
+	*"no space"* | *enospc* | *"space left"* | *"disk full"* | *"insufficient space"* | *"not enough free space"* | *"free space"*)
+		return 0 ;;
+	esac
+	return 1
+}
+
 stamp=$(date +%Y%m%d-%H%M%S)
 name="${SNAPSHOT_PREFIX}-${stamp}"
 out=$(snapper -c root create -d "$name" -c number -p 2>&1)
 rc=$?
+# A full disk must not leave the update without a rollback point. When
+# snapper reports no space, delete the oldest automatic pre-update snapshot
+# and retry, one at a time. Manual, "after install", last_good and other
+# snapshots are never deleted here.
+while [ "$rc" -ne 0 ] && is_space_error "$out"; do
+	oldest=$(automatic_numbers | head -1)
+	[ -n "$oldest" ] || break
+	desc=$(field description "$SNAPSHOT_DIR/$oldest/info.xml")
+	del=$(snapper -c root delete "$oldest" 2>&1)
+	if [ $? -ne 0 ]; then
+		warn "disk full: cannot delete old snapshot $oldest ($desc): $(printf '%s' "$del" | tr '\n' ' ')"
+		break
+	fi
+	log "disk full: deleted old snapshot $oldest ($desc) to make room for $name"
+	out=$(snapper -c root create -d "$name" -c number -p 2>&1)
+	rc=$?
+done
 if [ "$rc" -ne 0 ]; then
 	warn "snapshot failed (snapper rc=$rc): $(printf '%s' "$out" | tr '\n' ' ')"
 	exit 0
