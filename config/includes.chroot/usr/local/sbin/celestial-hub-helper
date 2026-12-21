@@ -21,6 +21,7 @@ Destructive actions refuse to run without --yes. The GUI asks its own clear
 confirmation first and passes --yes only after the user agrees.
 """
 import argparse
+import fcntl
 import os
 import re
 import subprocess
@@ -42,6 +43,8 @@ ISO_UPDATE = '/usr/local/sbin/celestial-iso-update'
 HEALTH_HELPER = '/usr/local/bin/celestial-health-report'
 GRUBENV = '/boot/grub/grubenv'
 ROLLBACK_HELPER = '/usr/local/sbin/celestial-snapshot-rollback'
+UPDATE_LOCK = os.environ.get('CELESTIAL_UPDATE_LOCK',
+                             '/run/lock/celestial-updates.lock')
 
 
 class HelperError(Exception):
@@ -110,6 +113,43 @@ def require_yes(args, what):
         raise HelperError('refusing to %s without --yes' % what)
 
 
+class UpdateLock:
+    def __init__(self, fd):
+        self.fd = fd
+
+    def close(self):
+        if self.fd is not None:
+            fd, self.fd = self.fd, None
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def __del__(self):
+        self.close()
+
+
+def take_update_lock():
+    """Serialize snapshot, rollback and package update actions.
+
+    ISO/component updates take the same fcntl lock for their whole apply. A
+    manual snapshot or rollback must not run in the middle of an update, and
+    an update must not start while a snapshot is being created.
+    """
+    try:
+        os.makedirs(os.path.dirname(UPDATE_LOCK), exist_ok=True)
+        fd = os.open(UPDATE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise HelperError('cannot open update lock %s: %s' % (UPDATE_LOCK, exc))
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise HelperError('another Celestial update or snapshot is busy (%s); '
+                          'wait for it to finish and try again' % UPDATE_LOCK)
+    return UpdateLock(fd)
+
+
 def cmd_refresh_lists(args):
     require_yes(args, 'refresh package lists')
     env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
@@ -122,6 +162,7 @@ def cmd_update(args):
     require_yes(args, 'install updates')
     if not root_is_btrfs():
         raise HelperError('updates need an installed Celestial Btrfs system')
+    lock_fd = take_update_lock()
     before = set(snapshot_numbers())
     env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
     print('i: Refreshing package lists...', flush=True)
@@ -159,6 +200,7 @@ def cmd_snapshot(args):
     require_yes(args, 'create a snapshot')
     if not root_is_btrfs() or not os.path.isdir(SNAPSHOT_DIR):
         raise HelperError('snapshots need an installed Celestial Btrfs system')
+    lock_fd = take_update_lock()
     stamp = time.strftime('%Y%m%d-%H%M%S')
     name = 'manual-%s via Celestial Hub' % stamp
     rc, out = run_capture(['snapper', '-c', 'root', 'create', '-d', name,
@@ -191,6 +233,7 @@ def cmd_rollback(args):
                           'Recovery to restore the snapshot')
     if not os.path.isdir(os.path.join(SNAPSHOT_DIR, num, 'snapshot')):
         raise HelperError('no snapshot %s in %s' % (num, SNAPSHOT_DIR))
+    lock_fd = take_update_lock()
     rc, src = run_capture(['findmnt', '-no', 'SOURCE', '/'])
     if rc != 0 or not src.strip():
         raise HelperError('cannot find the root device')

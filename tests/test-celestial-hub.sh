@@ -280,6 +280,7 @@ helper.ROLLBACK_TARGET = rollback_script
 helper.ISO_UPDATE = iso_script
 helper.HEALTH_HELPER = health_script
 helper.GRUBENV = os.path.join(tmp, "grubenv")
+helper.UPDATE_LOCK = os.path.join(tmp, "celestial-updates.lock")
 
 
 def run_stdout(fn, *a):
@@ -314,6 +315,37 @@ check(rc == 0 and "SNAPSHOT_TAKEN=7" in out and
       "via Celestial Hub" in out, "snapshot creates a manual snapshot")
 check(os.path.isfile(os.path.join(snapenv, "7/info.xml")),
       "snapshot writes into the snapshots directory")
+
+# A busy update lock must stop a manual snapshot, a hub update and a rollback
+# before any command runs.
+# fcntl locks are per process, so a child process must hold the lock to make
+# the busy case real.
+_holder = subprocess.Popen(
+    [sys.executable, "-c",
+     "import fcntl, os, sys, time; "
+     "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); "
+     "fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); "
+     "print('LOCKED', flush=True); time.sleep(60)",
+     helper.UPDATE_LOCK],
+    stdout=subprocess.PIPE, text=True)
+if _holder.stdout.readline().strip() != "LOCKED":
+    sys.exit("FAIL: lock holder did not start")
+for _name, _fn, _args in (
+        ("snapshot", helper.cmd_snapshot, SimpleNamespace(yes=True)),
+        ("update", helper.cmd_update, SimpleNamespace(yes=True)),
+        ("rollback", helper.cmd_rollback,
+         SimpleNamespace(yes=True, number="7"))):
+    try:
+        _fn(_args)
+    except helper.HelperError as _exc:
+        if "another Celestial update or snapshot is busy" in str(_exc):
+            check(True, "%s refuses while the update lock is busy" % _name)
+        else:
+            check(False, "%s busy lock error is unclear: %s" % (_name, _exc))
+    else:
+        check(False, "%s ran while the update lock was busy" % _name)
+_holder.terminate()
+_holder.wait()
 
 # Update goes through apt and reports the new snapshot from the hook.
 rc, out = run_stdout(helper.cmd_update, SimpleNamespace(yes=True))
