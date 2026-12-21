@@ -91,11 +91,20 @@ else
 	bad "saved initrd is not a valid crash initrd"
 fi
 
-key1=$(cat "$KEY")
+key1=$(sed -n 's/^key=//p' "$KEY")
 [ -n "$key1" ] && ok "cache key is not empty" || bad "cache key is empty"
 computed=$("$SCRIPT" cache-key "$KVER")
 [ "$computed" = "$key1" ] && ok "cache-key matches the saved key" ||
 	bad "cache-key '$computed' does not match saved key '$key1'"
+grep -qx "kver=$KVER" "$KEY" && ok "cache key records the kernel version" ||
+	bad "cache key does not record the kernel version"
+img1=$(sed -n 's/^img=//p' "$KEY")
+[ "$img1" = "$(sha256sum "$IMG" | cut -d' ' -f1)" ] &&
+	ok "cache key records the image sha256" ||
+	bad "cache key does not record the image sha256"
+"$SCRIPT" check-saved "$KVER" >/dev/null 2>&1 &&
+	ok "check-saved accepts a fresh saved image" ||
+	bad "check-saved rejects a fresh saved image"
 
 # ---- the key changes when an input changes ---------------------------------
 check_key_changes() { # check_key_changes NAME CMD...
@@ -111,7 +120,7 @@ check_key_changes() { # check_key_changes NAME CMD...
 	fi
 	# Restore the matched state by rebuilding the saved image and key.
 	"$SCRIPT" build-saved "$KVER" >/dev/null 2>&1
-	key1=$(cat "$KEY")
+	key1=$(sed -n 's/^key=//p' "$KEY")
 }
 
 check_key_changes "the kernel file changes" \
@@ -129,6 +138,41 @@ check_key_changes "the crash setup script changes" \
 check_key_changes "a shared library changes" \
 	touch -d '2020-01-01 00:00:00' "$T/libfake.so.1"
 
+# ---- a damaged, stale or wrong-version cache is rejected -------------------
+cp "$IMG" "$T/img.good"
+cp "$KEY" "$T/key.good"
+reject() { # reject NAME
+	if "$SCRIPT" check-saved "$KVER" >/dev/null 2>&1; then
+		bad "check-saved accepted $1"
+	else
+		ok "check-saved rejects $1"
+	fi
+}
+truncate -s 200 "$IMG"
+reject "a truncated saved initrd with a matching key"
+cp "$T/img.good" "$IMG"
+sed 's/^kver=.*/kver=6.12.1-wrong/' "$T/key.good" >"$KEY"
+reject "a saved key for another kernel version"
+cp "$T/key.good" "$KEY"
+printf 'corrupt\n' >>"$IMG"
+reject "a modified saved initrd with a matching key"
+cp "$T/img.good" "$IMG"
+printf '%s\n' "$key1" >"$KEY"
+reject "the old one-line key format (no image hash)"
+cp "$T/key.good" "$KEY"
+printf 'other-kernel\n' >"$BOOT/vmlinuz-other"
+cp "$T/img.good" "$CACHE/initrd-other.img"
+cp "$T/key.good" "$CACHE/initrd-other.key"
+if "$SCRIPT" check-saved other >/dev/null 2>&1; then
+	bad "check-saved accepted a saved image copied to another kernel version"
+else
+	ok "check-saved rejects a saved image copied to another kernel version"
+fi
+rm -f "$CACHE/initrd-other.img" "$CACHE/initrd-other.key" "$BOOT/vmlinuz-other" "$T/img.good" "$T/key.good"
+"$SCRIPT" check-saved "$KVER" >/dev/null 2>&1 &&
+	ok "check-saved accepts the restored cache" ||
+	bad "check-saved rejects the restored cache"
+
 # ---- the release does not depend on the test temp dir ----------------------
 grep -q '/var/cache/celestial/crash' "$SRC" &&
 	ok "default saved cache directory is /var/cache/celestial/crash" ||
@@ -139,6 +183,9 @@ grep -q 'kexec -c -p' "$SRC" &&
 grep -q 'missing or stale; building at boot' "$SRC" &&
 	ok "preload falls back to building a missing or stale image" ||
 	bad "preload has no stale/missing fallback"
+grep -q 'cache_valid "$key"' "$SRC" &&
+	ok "preload verifies the saved image hash before using it" ||
+	bad "preload does not verify the saved image hash"
 
 echo
 if [ "$fails" = 0 ]; then
