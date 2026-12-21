@@ -555,6 +555,13 @@ if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys
 else
 	fail "celestial-refresh does not compile"
 fi
+repair=$(cat_of /usr/local/sbin/celestial-recovery-repair)
+for needle in 'no kernel image under /boot' \
+	'has no Linux kernel boot entry' 'no installed kernel matches /lib/modules'; do
+	printf '%s' "$repair" | grep -Fq -- "$needle" &&
+		pass "the repair helper handles '$needle'" ||
+		fail "the repair helper does not handle '$needle'"
+done
 refresh=$(cat_of /usr/local/sbin/celestial-refresh)
 for needle in \
 	'@.refresh-new-' "'btrfs', 'subvolume', 'snapshot'" 'before refresh' \

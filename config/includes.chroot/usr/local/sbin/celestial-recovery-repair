@@ -64,6 +64,12 @@ cmd_bootloader() {
 	mount_root "$dev"
 	trap unmount_root EXIT
 
+	# grub-install and update-grub cannot make a system with no kernel boot.
+	# Say so before touching the boot loader instead of reporting success.
+	if ! ls "$ROOT"/boot/vmlinuz-* >/dev/null 2>&1; then
+		die "no kernel image under /boot in $dev; the boot loader alone cannot make this system boot. Restore a snapshot with a kernel or reinstall Celestial."
+	fi
+
 	if [ -d /sys/firmware/efi ]; then
 		[ -d "$ROOT/boot/efi/EFI" ] ||
 			die "the ESP is not mounted at /boot/efi; the EFI boot loader cannot be repaired"
@@ -86,6 +92,10 @@ cmd_bootloader() {
 	run chroot "$ROOT" update-grub || die "update-grub failed"
 	run chroot "$ROOT" grub-script-check /boot/grub/grub.cfg ||
 		die "the new grub.cfg does not parse"
+	if ! grep -Eq '^[[:space:]]*linux[[:space:]].*vmlinuz-' \
+		"$ROOT/boot/grub/grub.cfg"; then
+		die "the new grub.cfg has no Linux kernel boot entry; the system is still not bootable. Restore a snapshot or reinstall Celestial."
+	fi
 	ls -l "$ROOT/boot/grub/grub.cfg" || true
 	say "boot loader repaired"
 }
@@ -121,17 +131,24 @@ cmd_initramfs() {
 	dev=$1
 	mount_root "$dev"
 	trap unmount_root EXIT
+	# With no kernel there is nothing to rebuild; do not print "rebuilt".
+	if ! ls "$ROOT"/boot/vmlinuz-* >/dev/null 2>&1; then
+		die "no kernel image under /boot in $dev; nothing to rebuild. Restore a snapshot with a kernel or reinstall Celestial."
+	fi
 	say "rebuilding the initramfs for every installed kernel with dracut"
 	if [ -x "$ROOT/usr/local/sbin/celestial-initramfs" ]; then
 		run chroot "$ROOT" /usr/local/sbin/celestial-initramfs || die "celestial-initramfs failed"
 	elif chroot "$ROOT" sh -c 'command -v dracut >/dev/null 2>&1'; then
+		built=0
 		for dir in "$ROOT"/lib/modules/*; do
 			[ -d "$dir" ] || continue
 			kver=${dir##*/}
 			[ -f "$ROOT/boot/vmlinuz-$kver" ] || continue
 			run chroot "$ROOT" dracut --force --kver "$kver" "/boot/initrd.img-$kver" ||
 				die "dracut failed for $kver"
+			built=$((built + 1))
 		done
+		[ "$built" -gt 0 ] || die "no installed kernel matches /lib/modules; nothing was rebuilt"
 	elif chroot "$ROOT" sh -c 'command -v update-initramfs >/dev/null 2>&1'; then
 		# Older 5.3.0 installs predate dracut and carry initramfs-tools.
 		run chroot "$ROOT" update-initramfs -u -k all || die "update-initramfs failed"
