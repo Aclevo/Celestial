@@ -20,15 +20,29 @@ command -v dracut >/dev/null 2>&1 || die "dracut is not installed"
 [ -f /etc/dracut.conf.d/99-celestial.conf ] ||
 	die "/etc/dracut.conf.d/99-celestial.conf is missing"
 
+tmp=
+cleanup_tmp() { [ -z "$tmp" ] || rm -f "$tmp"; }
+trap cleanup_tmp EXIT HUP INT TERM
+
 found=0
 for dir in /lib/modules/*; do
 	[ -d "$dir" ] || continue
 	kver=${dir##*/}
 	[ -f "/boot/vmlinuz-$kver" ] || continue
 	out="/boot/initrd.img-$kver"
+	mp="/boot/.initrd.img-$kver.tmp.$$"
+	rm -f "$tmp"
 	say "building $out with dracut"
-	dracut --force --kver "$kver" "$out"
-	chmod 0600 "$out"
+	# Build beside the old image and rename only after dracut succeeds. A full
+	# /boot or a killed build must not destroy the only working initramfs.
+	if ! dracut --force --kver "$kver" "$tmp"; then
+		rm -f "$tmp"
+		tmp=
+		die "dracut failed for $kver; old $out was kept"
+	fi
+	chmod 0600 "$tmp"
+	mv -f "$tmp" "$out"
+	tmp=
 	found=$((found + 1))
 	if [ -x /usr/local/sbin/celestial-crash-setup ]; then
 		if ! /usr/local/sbin/celestial-crash-setup build-saved "$kver"; then
