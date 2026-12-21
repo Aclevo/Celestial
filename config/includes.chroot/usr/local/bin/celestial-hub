@@ -437,10 +437,11 @@ class Hub:
                            display.get_monitor(0))
             if monitor is not None:
                 work = monitor.get_workarea()
-                # Fit inside the screen work area (minus the KWin titlebar) so
-                # the bottom action buttons are never hidden behind the panel.
-                width = min(1120, max(720, work.width - 40))
-                height = min(800, max(520, work.height - 40))
+                # Fit inside the screen work area (minus the KWin titlebar and
+                # the panel, which GTK's work area does not always exclude) so
+                # the bottom action buttons are never hidden.
+                width = min(1120, max(640, work.width - 40))
+                height = min(800, max(360, work.height - 70))
         except Exception:
             pass
         self.win.set_default_size(width, height)

@@ -159,7 +159,7 @@ check(empty["sections"] == [] and empty["summary"], "empty report is safe")
 # ---- Hub page colours, auth message and close guard -----------------------
 hub_src = open(os.path.join(tree, "usr/local/bin/celestial-hub")).read()
 for needle in ("notebook > stack", "scrolledwindow, viewport",
-               "workarea"):
+               "workarea", "max(360, work.height"):
     check(needle in hub_src, "Hub styles and sizes itself (%r)" % needle)
 auth = app.auth_failure_text()
 check("cancelled" in auth and "No changes were made" in auth,
