@@ -38,7 +38,7 @@ for dir in /.snapshots/[0-9]*; do
 		echo "  insmod part_gpt"
 		echo "  insmod part_msdos"
 		echo "  search --no-floppy --fs-uuid --set=root $UUID"
-		echo "  linux /@snapshots/$n/snapshot/boot/vmlinuz-$ver root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 rootflags=subvol=@snapshots/$n/snapshot"
+		echo "  linux /@snapshots/$n/snapshot/boot/vmlinuz-$ver root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 rootflags=subvol=@snapshots/$n/snapshot noresume"
 		echo "  initrd /@snapshots/$n/snapshot/boot/initrd.img-$ver"
 		echo "}"
 	} >>"$body"
