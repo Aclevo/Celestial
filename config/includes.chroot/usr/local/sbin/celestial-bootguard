@@ -199,10 +199,37 @@ newest_good_snapshot() {
 
 # ---------------------------------------------------------------- GRUB env
 
+# Never follow a symlink for the GRUB environment and never write into a
+# corrupt or truncated block: remove it and create a fresh, valid block
+# instead. Returns 0 when FILE is a valid environment block, 1 on failure.
+grubenv_sanitize_file() {
+	f=$1
+	command -v grub-editenv >/dev/null 2>&1 || return 1
+	[ -d "${f%/*}" ] || return 1
+	if [ -L "$f" ]; then
+		rm -f "$f" || return 1
+		log "repaired GRUB environment: removed symlink $f"
+	elif [ -f "$f" ] && { [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -ne 1024 ] ||
+		! grub-editenv "$f" list >/dev/null 2>&1; }; then
+		rm -f "$f" || return 1
+		log "repaired GRUB environment: recreated invalid $f"
+	fi
+	if [ ! -e "$f" ]; then
+		grub-editenv "$f" create >/dev/null 2>&1 || return 1
+	fi
+	[ ! -L "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -eq 1024 ] &&
+		grub-editenv "$f" list >/dev/null 2>&1
+}
+
 grubenv_unset_next_file() {
 	f=$1
-	[ -f "$f" ] || return 0
 	command -v grub-editenv >/dev/null 2>&1 || return 1
+	[ -d "${f%/*}" ] || return 0
+	if [ -L "$f" ] || { [ -f "$f" ] && { [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -ne 1024 ] ||
+		! grub-editenv "$f" list >/dev/null 2>&1; }; }; then
+		grubenv_sanitize_file "$f" || return 1
+	fi
+	[ -f "$f" ] || return 0
 	grub-editenv "$f" list 2>/dev/null | grep -q '^next_entry=' || return 0
 	grub-editenv "$f" unset next_entry >/dev/null 2>&1
 }
@@ -212,7 +239,7 @@ grubenv_unset_next() {
 }
 
 grubenv_get_next() {
-	[ -f "$GRUBENV" ] || return 0
+	[ -f "$GRUBENV" ] && [ ! -L "$GRUBENV" ] || return 0
 	command -v grub-editenv >/dev/null 2>&1 || return 0
 	grub-editenv "$GRUBENV" list 2>/dev/null | sed -n 's/^next_entry=//p'
 }
@@ -222,8 +249,10 @@ grubenv_set_next() {
 		log "grub-editenv is not installed"
 		return 1
 	}
-	[ -f "$GRUBENV" ] ||
-		grub-editenv "$GRUBENV" create >/dev/null 2>&1 || true
+	if ! grubenv_sanitize_file "$GRUBENV"; then
+		log "cannot create a valid GRUB environment at $GRUBENV"
+		return 1
+	fi
 	if grub-editenv "$GRUBENV" set next_entry="$1" >/dev/null 2>&1; then
 		log "set GRUB next_entry=$1"
 		return 0

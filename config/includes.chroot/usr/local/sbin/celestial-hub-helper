@@ -212,6 +212,14 @@ def cmd_recovery_next(args):
     require_yes(args, 'set the next boot entry')
     if not which('grub-editenv'):
         raise HelperError('grub-editenv is not installed')
+    # Never follow a symlink for grubenv and always recreate a corrupt or
+    # truncated block so GRUB gets a valid environment.
+    if os.path.islink(GRUBENV):
+        os.unlink(GRUBENV)
+    if os.path.exists(GRUBENV):
+        rc, _out = run_capture(['grub-editenv', GRUBENV, 'list'])
+        if rc != 0 or os.path.getsize(GRUBENV) != 1024:
+            os.unlink(GRUBENV)
     if not os.path.exists(GRUBENV):
         rc, out = run_capture(['grub-editenv', GRUBENV, 'create'])
         if rc != 0:
