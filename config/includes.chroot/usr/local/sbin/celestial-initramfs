@@ -32,7 +32,7 @@ for dir in /lib/modules/*; do
 	kver=${dir##*/}
 	[ -f "/boot/vmlinuz-$kver" ] || continue
 	out="/boot/initrd.img-$kver"
-	mp="/boot/.initrd.img-$kver.tmp.$$"
+	tmp="/boot/.initrd.img-$kver.tmp.$$"
 	rm -f "$tmp"
 	say "building $out with dracut"
 	# Build beside the old image and rename only after dracut succeeds. A full
