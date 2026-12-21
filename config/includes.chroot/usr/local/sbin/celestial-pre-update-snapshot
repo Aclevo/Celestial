@@ -41,8 +41,11 @@ case $KEEP_SNAPSHOTS in '' | *[!0-9]*) KEEP_SNAPSHOTS=5 ;; esac
 log() {
 	_dir=${LOG_FILE%/*}
 	[ "$_dir" = "$LOG_FILE" ] || mkdir -p "$_dir" 2>/dev/null || true
-	printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
-		>>"$LOG_FILE" 2>/dev/null || true
+	# Put the whole redirection inside the group: on a full disk the shell's
+	# own "cannot create" error from opening the log must not leak to apt.
+	{
+		printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG_FILE"
+	} 2>/dev/null || true
 }
 
 warn() {
