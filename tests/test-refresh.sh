@@ -59,6 +59,13 @@ slash_fstab = fstab.replace("subvol=@", "subvol=/@")
 entries_slash, _ = mod.parse_fstab(slash_fstab)
 check(mod.inspect_fstab_layout(entries_slash) == "",
       "fstab with subvol=/@ (Calamares style) passes layout check")
+swap_line = "/var/lib/celestial/swap.img none swap sw,pri=-2 0 0"
+swap_fstab = fstab + swap_line + "\n"
+entries_swap, _ = mod.parse_fstab(swap_fstab)
+check(mod.inspect_fstab_layout(entries_swap) == "",
+      "fstab with the Fast Startup swap line passes layout check")
+check(swap_line in mod.build_fstab("1111-2222", None, swap_line),
+      "fstab keeps the Fast Startup swap line")
 
 # ---- fake installed Celestial disk -----------------------------------------
 top = os.path.join(tmp, "top")
