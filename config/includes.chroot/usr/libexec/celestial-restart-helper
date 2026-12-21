@@ -146,8 +146,8 @@ initrd_image_ok() {
 
 resolve_kernel() {
 	kver=$(uname -r)
-	if [ -n "${CELESTIAL_RESTART_KERNEL_IMAGE:-}" ]; then
-		kimage=$CELESTIAL_RESTART_KERNEL_IMAGE
+	if [ -n "${CELESTIAL_RESTART_KERNEL_IMAGE:-}" ] || [ -n "${CELESTIAL_RESTART_INITRD:-}" ]; then
+		kimage=${CELESTIAL_RESTART_KERNEL_IMAGE:-/boot/vmlinuz-$kver}
 		initrd=${CELESTIAL_RESTART_INITRD:-/boot/initrd.img-$kver}
 	elif kernel_file_ok "/boot/vmlinuz-$kver"; then
 		kimage=/boot/vmlinuz-$kver
