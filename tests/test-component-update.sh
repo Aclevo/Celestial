@@ -46,7 +46,7 @@ entry = {"path": "/usr/local/bin/celestial", "type": "f", "mode": "755",
          "uid": 0, "gid": 0, "sha256": sha(b"new\n")}
 manifest = {"format": 1, "name": "celestial-test", "version": "2",
             "min_base": "5.0", "max_base": "5.9", "files": [entry],
-            "deletes": [], "squashfs_sha256": "x" * 64}
+            "deletes": [], "squashfs_sha256": "a" * 64}
 mod.verify_extracted(stage, manifest)
 check(True, "verify extracted file hashes and modes")
 with open(os.path.join(stage, "usr/local/bin/extra"), "wb") as fh:
@@ -75,6 +75,36 @@ try:
     check(False, "non-UTF-8 manifest must fail")
 except BaseException as exc:
     check(isinstance(exc, SystemExit), "non-UTF-8 manifest gives a clean error")
+
+# Bad manifest shapes and missing checksums must be clean errors at load time.
+def bad_manifest(label, data):
+    path = os.path.join(tmp, "bad-" + label.replace(" ", "-") + ".json")
+    with open(path, "w") as fh:
+        json.dump(data, fh)
+    try:
+        mod.load_manifest(path)
+        check(False, f"reject manifest with {label}")
+    except BaseException as exc:
+        check(isinstance(exc, SystemExit), f"{label} gives a clean error")
+
+base_manifest = {"format": 1, "name": "celestial-test", "version": "2",
+                 "files": [entry], "deletes": [], "squashfs_sha256": "a" * 64}
+bad_manifest("top-level array", [])
+no_sha = json.loads(json.dumps(base_manifest))
+del no_sha["files"][0]["sha256"]
+bad_manifest("missing file sha256", no_sha)
+bad_sha = json.loads(json.dumps(base_manifest))
+bad_sha["files"][0]["sha256"] = "not-a-hash"
+bad_manifest("invalid file sha256", bad_sha)
+no_squash = json.loads(json.dumps(base_manifest))
+del no_squash["squashfs_sha256"]
+bad_manifest("missing squashfs sha256", no_squash)
+bad_name = json.loads(json.dumps(base_manifest))
+bad_name["name"] = "../outside"
+bad_manifest("unsafe component name", bad_name)
+bad_version = json.loads(json.dumps(base_manifest))
+bad_version["version"] = ""
+bad_manifest("empty version", bad_version)
 
 # Build a real component squashfs + unsigned manifest with the build command.
 owned = os.path.join(tmp, "owned")

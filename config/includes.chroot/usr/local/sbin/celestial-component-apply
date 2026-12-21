@@ -123,11 +123,24 @@ def load_manifest(path):
             data = json.load(fh)
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         die(f"cannot read manifest {path}: {exc}")
+    if not isinstance(data, dict):
+        die("manifest must be a JSON object")
     if data.get("format") != FORMAT:
         die(f"unsupported component manifest format: {data.get('format')!r}")
     for key in ("name", "version", "files", "deletes", "squashfs_sha256"):
         if key not in data:
             die(f"manifest is missing {key}")
+    name = data["name"]
+    if (not isinstance(name, str) or len(name) > 64 or
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)):
+        die(f"bad component name in manifest: {name!r}")
+    version = data["version"]
+    if (not isinstance(version, str) or not version or len(version) > 64 or
+            any(ord(c) < 32 for c in version)):
+        die(f"bad component version in manifest: {version!r}")
+    squash_sha = data["squashfs_sha256"]
+    if not isinstance(squash_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", squash_sha):
+        die("manifest squashfs_sha256 is missing or invalid")
     if not isinstance(data["files"], list) or not isinstance(data["deletes"], list):
         die("manifest files and deletes must be lists")
     seen = set()
@@ -149,8 +162,12 @@ def load_manifest(path):
                 die(f"bad mode in manifest for /{rel}: {entry.get('mode')!r}")
         if dpkg_owned("/" + rel):
             die(f"path is owned by a dpkg package: /{rel}")
-        if entry.get("type") == "l" and not isinstance(entry.get("sha256"), str):
-            die(f"symlink entry is missing its target hash for /{rel}")
+        sha = entry.get("sha256")
+        if entry.get("type") == "l":
+            if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+                die(f"symlink entry is missing its target hash for /{rel}")
+        elif not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            die(f"file entry is missing its sha256 for /{rel}")
     for path in data["deletes"]:
         rel = rel_no_slash(path)
         if denied(rel) or dpkg_owned("/" + rel):
