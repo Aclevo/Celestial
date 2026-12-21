@@ -1,0 +1,89 @@
+#!/bin/bash
+# Unit test for Celestial recovery target detection on a damaged disk root.
+# No root or Btrfs needed: the top level is a directory tree and the marker
+# functions are read from the helper without running its root-only main.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+TREE=$REPO/config/includes.chroot
+HELPER=$TREE/usr/local/sbin/celestial-recovery-target
+ROLLBACK=$TREE/usr/local/sbin/celestial-snapshot-rollback
+T=$(mktemp -d /var/tmp/test-recovery-damaged.XXXXXX)
+trap 'rm -rf "$T"' EXIT
+
+fails=0
+ok() { echo "ok: $*"; }
+bad() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
+
+sh -n "$HELPER" && ok "target helper parses" || bad "target helper has a syntax error"
+sh -n "$ROLLBACK" && ok "rollback helper parses" || bad "rollback helper has a syntax error"
+
+eval "$(sed -n '/^is_celestial_root()/,/^}/p
+/^has_celestial_snapshot()/,/^}/p
+/^is_celestial_top()/,/^}/p' "$HELPER")"
+
+mark_root() { # mark_root DIR - create the normal @ marker files
+	mkdir -p "$1/etc/celestial" "$1/usr/local/sbin" "$1/usr/lib/celestial"
+	printf 'ID=celestial\n' >"$1/etc/os-release"
+	: >"$1/etc/fstab"
+	: >"$1/usr/local/sbin/celestial-recovery-target"
+	chmod 755 "$1/usr/local/sbin/celestial-recovery-target"
+}
+
+# 1. Normal root with /etc markers is accepted.
+r=$T/good
+mark_root "$r"
+is_celestial_root "$r" && ok "accepts a normal Celestial root" ||
+	bad "rejects a normal Celestial root"
+
+# 2. Missing /etc must not hide the installed system from recovery.
+r=$T/no-etc
+mark_root "$r"
+rm -rf "$r/etc"
+is_celestial_root "$r" && ok "accepts a Celestial root with /etc missing" ||
+	bad "rejects a Celestial root with /etc missing"
+
+# 3. Unrelated tree with only /usr folders is not accepted.
+r=$T/plain
+mkdir -p "$r/usr/local/sbin" "$r/usr/lib/celestial"
+is_celestial_root "$r" && bad "accepted a tree without Celestial markers" ||
+	ok "rejects a tree without Celestial markers"
+
+# 4. Missing @: recovery image plus a marked snapshot is a Celestial top.
+top=$T/top-no-at
+mark_root "$top/@snapshots/1/snapshot"
+mkdir -p "$top/@recovery"
+: >"$top/@recovery/vmlinuz"
+is_celestial_top "$top" && ok "accepts a top level with @ missing and a Celestial snapshot" ||
+	bad "rejects a top level with @ missing and a Celestial snapshot"
+
+# 5. Same top with a damaged (empty) @ and a marked snapshot is accepted.
+top=$T/top-bad-at
+mark_root "$top/@snapshots/2/snapshot"
+mkdir -p "$top/@recovery" "$top/@"
+: >"$top/@recovery/vmlinuz"
+is_celestial_top "$top" && ok "accepts a damaged @ beside a Celestial snapshot" ||
+	bad "rejects a damaged @ beside a Celestial snapshot"
+
+# 6. A snapshot without Celestial markers is not enough.
+top=$T/top-plain-snap
+mkdir -p "$top/@recovery" "$top/@snapshots/1/snapshot/etc"
+: >"$top/@recovery/vmlinuz"
+is_celestial_top "$top" && bad "accepted a top level with an unmarked snapshot" ||
+	ok "rejects a top level with an unmarked snapshot"
+
+# 7. The rollback path handles a missing @ without moving one aside.
+grep -Fq 'there is no @ subvolume; creating it from snapshot' "$ROLLBACK" &&
+	ok "rollback reports that it creates a missing @" ||
+	bad "rollback has no missing-@ path"
+grep -Fq 'HAD_OLD=0' "$ROLLBACK" &&
+	ok "rollback tracks whether there is an old @" ||
+	bad "rollback does not track whether there is an old @"
+
+echo
+if [ "$fails" = 0 ]; then
+	echo "test-recovery-damaged-root: all checks passed"
+	exit 0
+fi
+echo "test-recovery-damaged-root: $fails check(s) failed" >&2
+exit 1

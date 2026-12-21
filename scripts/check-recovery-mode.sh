@@ -728,6 +728,16 @@ printf '%s' "$hardware" | grep -Fq -- 'celestial-memtest' &&
 printf '%s' "$target" | grep -Fq -- '@recovery' &&
 	pass "the target helper allows recovery on the installed disk" ||
 	fail "the target helper does not handle @recovery boot"
+printf '%s' "$target" | grep -Fq -- 'usr/local/sbin/celestial-recovery-target' &&
+	pass "the target helper finds a Celestial root without /etc" ||
+	fail "the target helper requires /etc to find a Celestial root"
+printf '%s' "$target" | grep -Fq -- 'has_celestial_snapshot' &&
+	pass "the target helper accepts a top level with @ missing and a snapshot present" ||
+	fail "the target helper cannot accept a top level with @ missing"
+rollback=$(cat_of /usr/local/sbin/celestial-snapshot-rollback)
+printf '%s' "$rollback" | grep -Fq -- 'HAD_OLD=0' &&
+	pass "rollback can create a missing @ from a snapshot" ||
+	fail "rollback refuses when @ is missing"
 
 # ---- the boot entries -----------------------------------------------------
 entries=$(grep -cE '^[[:space:]]*append[[:space:]].*celestial\.recovery=1' \

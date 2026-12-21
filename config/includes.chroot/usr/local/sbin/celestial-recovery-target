@@ -79,13 +79,35 @@ on_live_disk() { # on_live_disk DEVICE
 }
 
 is_celestial_root() { # is_celestial_root PATH-TO-ROOT-OF-@
-	[ -f "$1/etc/fstab" ] || return 1
-	[ -d "$1/etc/celestial" ] || return 1
-	grep -q '^ID=celestial' "$1/etc/os-release" 2>/dev/null || return 1
-	return 0
+	if [ -f "$1/etc/fstab" ] && [ -d "$1/etc/celestial" ] &&
+		grep -q '^ID=celestial' "$1/etc/os-release" 2>/dev/null; then
+		return 0
+	fi
+	# A damaged root can lose /etc. The Celestial recovery tools in /usr are
+	# a marker that does not depend on /etc, so recovery can still see the
+	# system and offer snapshot restore or the file system check.
+	[ -x "$1/usr/local/sbin/celestial-recovery-target" ] &&
+		[ -d "$1/usr/lib/celestial" ]
 }
 
-is_celestial_top() { is_celestial_root "$1/@"; }
+has_celestial_snapshot() { # has_celestial_snapshot TOP
+	[ -d "$1/@snapshots" ] || return 1
+	for _s in "$1"/@snapshots/[0-9]*/snapshot; do
+		[ -d "$_s" ] || continue
+		[ -d "$_s/etc/celestial" ] || continue
+		[ -x "$_s/usr/local/sbin/celestial-recovery-target" ] && return 0
+	done
+	return 1
+}
+
+is_celestial_top() { # is_celestial_top TOP
+	is_celestial_root "$1/@" && return 0
+	# @ itself can be missing or damaged (for example after an interrupted
+	# rollback). Accept the top level when the Celestial recovery image and a
+	# Celestial snapshot are present; the screen can then restore a snapshot
+	# and create @ again.
+	[ -e "$1/@recovery/vmlinuz" ] && has_celestial_snapshot "$1"
+}
 
 mounted() { mountpoint -q "$1"; }
 

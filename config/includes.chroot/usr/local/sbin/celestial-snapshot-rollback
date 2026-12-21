@@ -84,10 +84,10 @@ else
 	}
 fi
 
-[ -d "$TOP/@" ] || {
-	echo "celestial-snapshot-rollback: $TOP has no @ subvolume" >&2
-	exit 1
-}
+HAD_OLD=0
+if [ -d "$TOP/@" ]; then
+	HAD_OLD=1
+fi
 btrfs property get -t s "$TOP/@snapshots/$N/snapshot" ro 2>/dev/null |
 	grep -q 'ro=true' || {
 	echo "celestial-snapshot-rollback: snapshot $N is not read-only" >&2
@@ -115,27 +115,34 @@ done
 }
 
 STAMP=$(date +%Y%m%d-%H%M%S)
-# Keep the current root and a read-only copy before changing anything.
-btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP" || {
-	echo "celestial-snapshot-rollback: cannot make the safety copy; nothing changed" >&2
-	exit 1
-}
-if ! mv "$TOP/@" "$TOP/@.rolledback-$STAMP"; then
-	echo "celestial-snapshot-rollback: cannot move @ aside; nothing changed" >&2
-	exit 1
+if [ "$HAD_OLD" = 1 ]; then
+	# Keep the current root and a read-only copy before changing anything.
+	btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP" || {
+		echo "celestial-snapshot-rollback: cannot make the safety copy; nothing changed" >&2
+		exit 1
+	}
+	if ! mv "$TOP/@" "$TOP/@.rolledback-$STAMP"; then
+		echo "celestial-snapshot-rollback: cannot move @ aside; nothing changed" >&2
+		exit 1
+	fi
+else
+	echo "celestial-snapshot-rollback: there is no @ subvolume; creating it from snapshot $N" >&2
 fi
 if ! btrfs subvolume snapshot "$SNAP" "$TOP/@"; then
 	# Put the old root back instead of leaving the disk without @.
-	if mv "$TOP/@.rolledback-$STAMP" "$TOP/@"; then
+	if [ "$HAD_OLD" = 1 ] && mv "$TOP/@.rolledback-$STAMP" "$TOP/@"; then
 		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N; the old root is back in place" >&2
-	else
+	elif [ "$HAD_OLD" = 1 ]; then
 		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N and could not move @ back from @.rolledback-$STAMP" >&2
+	else
+		echo "celestial-snapshot-rollback: cannot create @ from snapshot $N" >&2
 	fi
 	exit 1
 fi
 sync
 
-cat <<EOF
+if [ "$HAD_OLD" = 1 ]; then
+	cat <<EOF
 Rolled back to snapshot $N.
   new root:               @
   old root kept as:       @.rolledback-$STAMP
@@ -143,3 +150,10 @@ Rolled back to snapshot $N.
 The old root is not snapshotted; remove it from a live medium when its files
 are no longer needed. Reboot now.
 EOF
+else
+	cat <<EOF
+Rolled back to snapshot $N.
+  new root:               @ (created from the snapshot; there was no old @)
+The old root was missing, so there is no safety copy. Reboot now.
+EOF
+fi
