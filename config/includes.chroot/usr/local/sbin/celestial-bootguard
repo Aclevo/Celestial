@@ -18,15 +18,15 @@
 # screen, safe mode and snapshots never count as a failed normal boot.
 set -u
 
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PATH=${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 PROG=celestial-bootguard
-STATE_DIR=/var/log/celestial-bootguard
-STATE=$STATE_DIR/state
-GRUBENV=/boot/grub/grubenv
-GRUBCFG=/boot/grub/grub.cfg
-SNAPSHOTS=/.snapshots
+STATE=${CELESTIAL_BOOTGUARD_STATE:-/var/log/celestial-bootguard/state}
+STATE_DIR=${STATE%/*}
+GRUBENV=${CELESTIAL_GRUBENV:-/boot/grub/grubenv}
+GRUBCFG=${CELESTIAL_GRUBCFG:-/boot/grub/grub.cfg}
+SNAPSHOTS=${CELESTIAL_SNAPSHOTS_DIR:-/.snapshots}
 RECOVERY_ID=celestial-recovery
 MAX_FAILED=2
 
@@ -148,13 +148,18 @@ snapshot_valid() {
 	[ -d "$SNAPSHOTS/$n/snapshot/etc" ] || return 1
 	[ "$(btrfs property get -t s "$SNAPSHOTS/$n/snapshot" ro 2>/dev/null || true)" = "ro=true" ] ||
 		return 1
-	# A snapshot needs a kernel with its matching initrd to be bootable.
-	kernel=$(ls -1 "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* 2>/dev/null |
-		sort -V | tail -1 || true)
-	[ -n "$kernel" ] || return 1
-	kver=${kernel##*/vmlinuz-}
-	[ -f "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ] || return 1
-	return 0
+	# A snapshot needs a kernel with its matching initrd to be bootable. Try
+	# each kernel from newest to oldest so a newer kernel without its own initrd
+	# does not hide an older working pair.
+	for kernel in $(ls -1 "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* 2>/dev/null |
+		sort -V -r || true); do
+		kver=${kernel##*/vmlinuz-}
+		if [ -f "$SNAPSHOTS/$n/snapshot/boot/vmlinuz-$kver" ] &&
+			[ -f "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ]; then
+			return 0
+		fi
+	done
+	return 1
 }
 
 snapshot_numbers_desc() {
