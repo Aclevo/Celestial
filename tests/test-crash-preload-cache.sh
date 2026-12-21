@@ -90,6 +90,11 @@ if gzip -dc "$IMG" 2>/dev/null | cpio -t 2>/dev/null | grep -qx 'init' &&
 else
 	bad "saved initrd is not a valid crash initrd"
 fi
+if grep -q 'module not in modules.dep: #' "$T/err1"; then
+	bad "build reports comment words as missing modules"
+else
+	ok "build does not treat modules.dep comments as module names"
+fi
 
 key1=$(sed -n 's/^key=//p' "$KEY")
 [ -n "$key1" ] && ok "cache key is not empty" || bad "cache key is empty"

@@ -57,9 +57,10 @@ set_kernel() { # set_kernel KVER
 
 # The modules the crash kernel needs to find the disk, save the log and read
 # the keyboard. Paths are as modules.dep names them (under $MODDIR).
-MODULES_BASE="
 # libcrc32c has a soft dependency on the crc32c crypto algorithm, which the
-# kernel cannot request_module() in the crash initrd.
+# kernel cannot request_module() in the crash initrd. Keep comments outside
+# MODULES_BASE: the list is word-split on the command line.
+MODULES_BASE="
 kernel/crypto/crc32c_generic.ko.xz
 kernel/arch/x86/crypto/crc32c-intel.ko.xz
 kernel/fs/btrfs/btrfs.ko.xz
