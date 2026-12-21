@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -47,6 +48,7 @@ LAYERS = (
     "60-state",
 )
 STATE_REL = "var/lib/celestial/iso-update.json"
+JOURNAL_REL = "var/lib/celestial/iso-update.journal.json"
 LIVE_MEDIUM = "/run/live/medium"
 TARGET_HELPER = "/usr/local/sbin/celestial-recovery-target"
 UPDATE_BASE = "/run/celestial-iso-update"
@@ -121,6 +123,80 @@ def sha256_file(path):
 
 def sha256_text(text):
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+CHECKSUM_FILES = (("sha256sum.txt", "sha256"), ("md5sum.txt", "md5"))
+
+
+class SourceError(Exception):
+    """A source ISO or layer that cannot be used safely."""
+
+
+def hash_file(path, algo):
+    h = hashlib.new(algo)
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def parse_checksum_file(path):
+    entries = {}
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                continue
+            digest, name = parts
+            name = name.strip()
+            if name.startswith("*"):
+                name = name[1:]
+            while name.startswith("./"):
+                name = name[2:]
+            name = name.lstrip("/")
+            if name:
+                entries[name] = digest.lower()
+    return entries
+
+
+def verify_source_checksums(source_dir):
+    """Check the ISO files used by the update against its checksum lists."""
+    present = []
+    listed_layer = False
+    for fname, algo in CHECKSUM_FILES:
+        path = os.path.join(source_dir, fname)
+        if not os.path.isfile(path):
+            continue
+        try:
+            entries = parse_checksum_file(path)
+        except OSError as exc:
+            raise SourceError(f"cannot read {fname}: {exc}")
+        present.append(fname)
+        for rel, required in ((LAYER, True), ("live/filesystem.packages", False)):
+            if rel not in entries:
+                continue
+            if rel == LAYER:
+                listed_layer = True
+            target = os.path.join(source_dir, rel)
+            if not os.path.isfile(target):
+                raise SourceError(f"{rel} is listed in {fname} but is missing")
+            try:
+                actual = hash_file(target, algo)
+            except OSError as exc:
+                raise SourceError(f"cannot read {rel}: {exc}")
+            if actual != entries[rel]:
+                raise SourceError(
+                    f"checksum mismatch for {rel} in {fname}: expected "
+                    f"{entries[rel]}, got {actual}; the ISO is damaged or has a bad checksum"
+                )
+    if present and not listed_layer:
+        raise SourceError(
+            f"the ISO checksum file ({', '.join(present)}) does not list {LAYER}; "
+            "cannot verify the update source"
+        )
 
 
 def safe_rel(path):
@@ -445,7 +521,7 @@ def source_version(source_dir):
     layer_path = os.path.join(source_dir, LAYER)
     text = layer_os_release_text(layer_path)
     if not text:
-        die(f"{layer_path} has no os-release")
+        raise SourceError(f"{layer_path} has no os-release")
     data = parse_os_release(text)
     version = ""
     for key in ("VERSION", "PRETTY_NAME", "VERSION_ID"):
@@ -454,7 +530,7 @@ def source_version(source_dir):
             version = match.group(1)
             break
     if not version:
-        die(f"cannot read a Celestial version from {layer_path}")
+        raise SourceError(f"cannot read a Celestial version from {layer_path}")
     return {"version": version, "codename": data.get("VERSION_CODENAME", "")}
 
 
@@ -544,7 +620,13 @@ def find_source(explicit, installed_info, force=False):
             cleanup()
             tried.append(f"{label} {path}: no {LAYER}")
             continue
-        info = source_version(source_dir)
+        try:
+            verify_source_checksums(source_dir)
+            info = source_version(source_dir)
+        except SourceError as exc:
+            cleanup()
+            tried.append(f"{label} {path}: {exc}")
+            continue
         if not force:
             if not newer_than(info["version"], installed_info["version"]):
                 cleanup()
@@ -836,6 +918,102 @@ def ensure_parents(root, rel, dirs):
         os.chmod(path, dirs.get(current, 0o755))
 
 
+class UpdateInterrupted(BaseException):
+    """Raised by a signal handler so the apply can restore its backup."""
+
+
+def _fsync_dir(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_json_durable(path, data):
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=1)
+        fh.write("\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    _fsync_dir(os.path.dirname(path))
+
+
+def recover_interrupted_update(root):
+    """Undo an ISO update that was killed before it finished."""
+    journal_path = os.path.join(root, JOURNAL_REL)
+    if not os.path.exists(journal_path):
+        return
+    try:
+        with open(journal_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"cannot read interrupted-update journal {journal_path}: {exc}")
+    if not isinstance(data, dict) or not isinstance(data.get("changes"), list):
+        die(f"bad interrupted-update journal: {journal_path}")
+    snapshot = data.get("snapshot", "?")
+    prev_ver = data.get("previous_version", "?")
+    new_ver = data.get("version", "?")
+    hint = (
+        f"restore snapshot {snapshot} in Celestial Recovery -> Troubleshoot -> "
+        f"Restore to a snapshot, or from a snapshot boot: "
+        f"sudo celestial-snapshot-rollback {snapshot}"
+    )
+    state_parent = os.path.realpath(os.path.join(root, "var/lib/celestial"))
+    backup_dir = data.get("backup_dir", "")
+    real_backup = os.path.realpath(backup_dir) if backup_dir else ""
+    if not real_backup or not (
+        real_backup == state_parent or real_backup.startswith(state_parent + os.sep)
+    ):
+        die(
+            f"interrupted update {prev_ver} -> {new_ver} has an invalid backup path; "
+            f"{hint}"
+        )
+    if not os.path.isdir(real_backup):
+        die(
+            f"interrupted update {prev_ver} -> {new_ver}: backup directory is "
+            f"missing; {hint}"
+        )
+    changes = []
+    for change in data["changes"]:
+        if (
+            not isinstance(change, dict)
+            or not isinstance(change.get("path"), str)
+            or "index" not in change
+        ):
+            die(f"bad entry in interrupted-update journal {journal_path}; {hint}")
+        rel = safe_rel(change["path"])
+        existed = bool(change.get("existed"))
+        index = change["index"]
+        if existed and not (
+            os.path.isfile(os.path.join(real_backup, str(index)))
+            or os.path.isfile(os.path.join(real_backup, str(index) + ".link"))
+        ):
+            die(f"interrupted update {prev_ver} -> {new_ver}: backup for /{rel} "
+                f"is missing; {hint}")
+        changes.append((rel, index, existed))
+    for rel, index, existed in reversed(changes):
+        restore_backup(root, rel, real_backup, index, existed)
+    for tmp_rel in data.get("temps", []) or []:
+        rel = safe_rel(str(tmp_rel))
+        tmp_path = os.path.join(root, rel)
+        if os.path.isfile(tmp_path) or os.path.islink(tmp_path):
+            os.unlink(tmp_path)
+    os.unlink(journal_path)
+    _fsync_dir(os.path.dirname(journal_path))
+    shutil.rmtree(real_backup, ignore_errors=True)
+    print(
+        f"celestial-iso-update: recovered interrupted update {prev_ver} -> "
+        f"{new_ver}; restored {len(changes)} path(s) from backup "
+        f"(snapshot {snapshot} kept)"
+    )
+
+
 def state_payload(source, installed_info, snapshot, entries, plan):
     return {
         "format": 1,
@@ -875,6 +1053,7 @@ def rollback_hint(snapshot, file=None):
 
 
 def apply_plan(plan, stage, root, target, source, installed_info, force=False):
+    recover_interrupted_update(root)
     if not (plan["added"] or plan["replaced"] or plan["deleted"]):
         print("No Celestial file changes to apply.")
         return 0
@@ -887,10 +1066,29 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
     print(f"SNAPSHOT_TAKEN={snapshot}")
     print(f"celestial-iso-update: snapshot {snapshot} taken: {description}")
 
-    backup_dir = tempfile.mkdtemp(prefix="backup.", dir=stage)
+    state_dir = os.path.join(root, "var/lib/celestial")
+    os.makedirs(state_dir, exist_ok=True)
+    backup_dir = tempfile.mkdtemp(prefix=".iso-update-backup-", dir=state_dir)
+    journal_path = os.path.join(root, JOURNAL_REL)
     entries = plan["entries"]
     dirs = plan["dirs"]
     changes = []
+    temps = [
+        rel + f".celestial-iso-update.tmp.{os.getpid()}"
+        for rel in plan["added"] + plan["replaced"]
+    ]
+    temps += [rel + ".celestial-restore.tmp" for rel in plan["replaced"] + plan["deleted"]]
+    temps.append(STATE_REL + f".tmp.{os.getpid()}")
+    old_handlers = {}
+
+    def on_signal(signum, _frame):
+        raise UpdateInterrupted(f"interrupted by signal {signum}")
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            old_handlers[sig] = signal.signal(sig, on_signal)
+        except (OSError, ValueError):
+            pass
     try:
         index = 0
         for rel in plan["replaced"] + plan["deleted"]:
@@ -900,6 +1098,15 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
         # Additions have no old file, but record them so a failure removes them.
         for rel in plan["added"]:
             changes.append({"path": rel, "index": -1, "existed": False})
+        _write_json_durable(journal_path, {
+            "format": 1,
+            "previous_version": installed_info["version"],
+            "version": source["version"]["version"],
+            "snapshot": snapshot,
+            "backup_dir": backup_dir,
+            "changes": changes,
+            "temps": temps,
+        })
 
         for rel in plan["added"] + plan["replaced"]:
             entry = entries[rel]
@@ -934,7 +1141,13 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
         with open(tmp_state, "w", encoding="utf-8") as fh:
             json.dump(state, fh, indent=1, sort_keys=True)
             fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_state, state_path)
+        _fsync_dir(state_dir)
+        os.unlink(journal_path)
+        _fsync_dir(state_dir)
+        shutil.rmtree(backup_dir, ignore_errors=True)
     except BaseException as exc:
         restored = True
         try:
@@ -943,6 +1156,15 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
                                change["existed"])
         except Exception:
             restored = False
+        if restored:
+            for tmp_rel in temps:
+                tmp_path = os.path.join(root, tmp_rel)
+                if os.path.isfile(tmp_path) or os.path.islink(tmp_path):
+                    os.unlink(tmp_path)
+            if os.path.exists(journal_path):
+                os.unlink(journal_path)
+                _fsync_dir(state_dir)
+            shutil.rmtree(backup_dir, ignore_errors=True)
         print(
             f"celestial-iso-update: update failed: {exc}",
             file=sys.stderr,
@@ -951,8 +1173,8 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
             print("celestial-iso-update: changed files were restored from backup",
                   file=sys.stderr)
         else:
-            print("celestial-iso-update: WARNING: backup restore was incomplete",
-                  file=sys.stderr)
+            print("celestial-iso-update: WARNING: backup restore was incomplete; "
+                  f"journal kept at /{JOURNAL_REL}", file=sys.stderr)
         print(
             f"celestial-iso-update: snapshot {snapshot} is the full rollback point:",
             file=sys.stderr,
@@ -960,7 +1182,11 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
         rollback_hint(snapshot, file=sys.stderr)
         raise SystemExit(1)
     finally:
-        shutil.rmtree(backup_dir, ignore_errors=True)
+        for sig, handler in old_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except (OSError, ValueError):
+                pass
 
     print(
         f"celestial-iso-update: updated Celestial files from "
@@ -984,6 +1210,15 @@ def do_command(args):
             installed_info = read_os_release(target.root)
             if installed_info.get("id") != "celestial":
                 die(f"{target.display} is not a Celestial system")
+        if os.path.exists(os.path.join(target.root, JOURNAL_REL)):
+            if args.command == "apply" and args.yes:
+                recover_interrupted_update(target.root)
+            else:
+                die(
+                    "an earlier ISO update was interrupted (journal at "
+                    f"/{JOURNAL_REL}); run 'celestial-iso-update apply --yes' "
+                    "to recover it, or restore its snapshot in Celestial Recovery"
+                )
         source = find_source(args.source, installed_info, force=args.force)
         try:
             stage = extract_layer(source["dir"])
