@@ -24,6 +24,7 @@ drive such as /dev/sr0.
 """
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -868,10 +869,15 @@ def backup_path(root, rel, backup_dir, index):
     if not (os.path.exists(src) or os.path.islink(src)):
         return False
     if os.path.islink(src):
-        with open(os.path.join(backup_dir, str(index) + ".link"), "w") as fh:
+        link_dst = os.path.join(backup_dir, str(index) + ".link")
+        with open(link_dst, "w", encoding="utf-8") as fh:
             fh.write(os.readlink(src))
+            fh.flush()
+            os.fsync(fh.fileno())
     elif os.path.isfile(src):
-        shutil.copy2(src, os.path.join(backup_dir, str(index)))
+        dst = os.path.join(backup_dir, str(index))
+        shutil.copy2(src, dst)
+        _fsync_file(dst)
     return True
 
 
@@ -882,16 +888,21 @@ def restore_backup(root, rel, backup_dir, index, existed):
         if os.path.exists(link_file):
             if os.path.lexists(dst):
                 os.unlink(dst)
-            with open(link_file) as fh:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(link_file, encoding="utf-8") as fh:
                 os.symlink(fh.read(), dst)
+            _fsync_dir(os.path.dirname(dst))
         else:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + ".celestial-restore.tmp"
             shutil.copy2(os.path.join(backup_dir, str(index)), tmp)
+            _fsync_file(tmp)
             os.replace(tmp, dst)
+            _fsync_dir(os.path.dirname(dst))
     elif os.path.lexists(dst):
         if os.path.isfile(dst) or os.path.islink(dst):
             os.unlink(dst)
+            _fsync_dir(os.path.dirname(dst))
 
 
 def within_root(root, path):
@@ -922,6 +933,19 @@ class UpdateInterrupted(BaseException):
     """Raised by a signal handler so the apply can restore its backup."""
 
 
+def _fsync_file(path):
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def _fsync_dir(path):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
@@ -933,6 +957,40 @@ def _fsync_dir(path):
         pass
     finally:
         os.close(fd)
+
+
+UPDATE_LOCK = "/run/lock/celestial-updates.lock"
+DPKG_LOCK_REL = "var/lib/dpkg/lock-frontend"
+_lock_fds = []
+
+
+def _take_lock(path, label):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        die(f"cannot open update lock {path}: {exc}")
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        die(f"{label} is busy ({path}); wait for it to finish and try again")
+    _lock_fds.append(fd)
+
+
+def acquire_update_locks(root):
+    _take_lock(UPDATE_LOCK, "another Celestial update")
+    dpkg_lock = os.path.join(root, DPKG_LOCK_REL)
+    if os.path.exists(dpkg_lock):
+        fd = None
+        try:
+            fd = os.open(dpkg_lock, os.O_RDWR)
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if fd is not None:
+                os.close(fd)
+            die(f"another package update is running (busy lock {dpkg_lock}); wait for it to finish and try again")
+        _lock_fds.append(fd)
 
 
 def _write_json_durable(path, data):
@@ -1007,6 +1065,7 @@ def recover_interrupted_update(root):
     os.unlink(journal_path)
     _fsync_dir(os.path.dirname(journal_path))
     shutil.rmtree(real_backup, ignore_errors=True)
+    _fsync_dir(os.path.dirname(real_backup))
     print(
         f"celestial-iso-update: recovered interrupted update {prev_ver} -> "
         f"{new_ver}; restored {len(changes)} path(s) from backup "
@@ -1098,6 +1157,9 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
         # Additions have no old file, but record them so a failure removes them.
         for rel in plan["added"]:
             changes.append({"path": rel, "index": -1, "existed": False})
+        # Backups must be durable before the journal points at them.
+        _fsync_dir(backup_dir)
+        _fsync_dir(state_dir)
         _write_json_durable(journal_path, {
             "format": 1,
             "previous_version": installed_info["version"],
@@ -1108,6 +1170,7 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
             "temps": temps,
         })
 
+        dirty_dirs = set()
         for rel in plan["added"] + plan["replaced"]:
             entry = entries[rel]
             src = os.path.join(stage, rel)
@@ -1125,14 +1188,23 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
                 os.chmod(tmp, stat.S_IMODE(os.lstat(src).st_mode))
                 if os.geteuid() == 0:
                     os.chown(tmp, 0, 0)
+                _fsync_file(tmp)
             os.replace(tmp, dst)
             if entry["type"] == "f" and os.geteuid() == 0:
                 os.chown(dst, 0, 0)
+            dirty_dirs.add(os.path.dirname(dst))
 
         for rel in sorted(plan["deleted"], reverse=True):
             dst = os.path.join(root, rel)
             if os.path.lexists(dst) and (os.path.isfile(dst) or os.path.islink(dst)):
                 os.unlink(dst)
+                dirty_dirs.add(os.path.dirname(dst))
+
+        # All file data and directory entries must be durable before the
+        # journal is removed; otherwise a power loss after unlink would leave
+        # mixed old/new files with no crash record.
+        for d in sorted(dirty_dirs):
+            _fsync_dir(d)
 
         state = state_payload(source, installed_info, snapshot, entries, plan)
         state_path = os.path.join(root, STATE_REL)
@@ -1165,6 +1237,7 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
                 os.unlink(journal_path)
                 _fsync_dir(state_dir)
             shutil.rmtree(backup_dir, ignore_errors=True)
+            _fsync_dir(state_dir)
         print(
             f"celestial-iso-update: update failed: {exc}",
             file=sys.stderr,
@@ -1210,6 +1283,8 @@ def do_command(args):
             installed_info = read_os_release(target.root)
             if installed_info.get("id") != "celestial":
                 die(f"{target.display} is not a Celestial system")
+        if args.command == "apply" and args.yes:
+            acquire_update_locks(target.root)
         if os.path.exists(os.path.join(target.root, JOURNAL_REL)):
             if args.command == "apply" and args.yes:
                 recover_interrupted_update(target.root)

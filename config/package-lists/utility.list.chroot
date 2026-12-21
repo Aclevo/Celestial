@@ -95,6 +95,7 @@ ssh-askpass-gnome
 libpam-gnome-keyring
 gnupg
 gnupg2
+gpgv
 pwgen
 cryptsetup
 cryptsetup-initramfs

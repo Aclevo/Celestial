@@ -6,6 +6,7 @@ refused. A component may delete only paths recorded in the previous component
 manifest. A Btrfs snapshot is the full rollback point.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -102,12 +103,15 @@ def verify_signature(manifest_path, keyring, allow_unsigned):
         die(f"no signature at {sig} (use --allow-unsigned only for local tests)")
     if not os.path.exists(keyring):
         die(f"no trusted keyring at {keyring}")
-    res = subprocess.run(
-        ["gpgv", "--keyring", keyring, sig, manifest_path],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    try:
+        res = subprocess.run(
+            ["gpgv", "--keyring", keyring, sig, manifest_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except OSError as exc:
+        die(f"cannot verify signature: gpgv is not available ({exc})")
     if res.returncode != 0:
         die(f"signature verification failed: {res.stderr.strip()}")
     return "verified"
@@ -184,7 +188,8 @@ def check_compatibility(manifest, installed):
 
 def snapshot_root(name, version):
     res = subprocess.run(
-        ["snapper", "create", "--description", f"celestial component {name} {version}", "--print-number"],
+        ["snapper", "-c", "root", "create", "--description",
+         f"celestial component {name} {version}", "--print-number"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -247,15 +252,32 @@ def verify_extracted(stage_root, manifest):
         die(f"component is missing {sorted(missing)[0]}")
 
 
+def _fsync_file(path):
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def backup_path(root, rel, backup_dir, index):
     src = os.path.join(root, rel)
     if os.path.exists(src) or os.path.islink(src):
         dst = os.path.join(backup_dir, str(index))
         if os.path.islink(src):
-            with open(os.path.join(backup_dir, str(index) + ".link"), "w") as fh:
+            link_dst = os.path.join(backup_dir, str(index) + ".link")
+            with open(link_dst, "w", encoding="utf-8") as fh:
                 fh.write(os.readlink(src))
+                fh.flush()
+                os.fsync(fh.fileno())
         elif os.path.isfile(src):
             shutil.copy2(src, dst)
+            _fsync_file(dst)
         return True
     return False
 
@@ -268,16 +290,20 @@ def restore_backup(root, rel, backup_dir, index, existed):
             if os.path.lexists(dst):
                 os.unlink(dst)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(link_file) as fh:
+            with open(link_file, encoding="utf-8") as fh:
                 os.symlink(fh.read(), dst)
+            _fsync_dir(os.path.dirname(dst))
         else:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + ".celestial-restore.tmp"
             shutil.copy2(os.path.join(backup_dir, str(index)), tmp)
+            _fsync_file(tmp)
             os.replace(tmp, dst)
+            _fsync_dir(os.path.dirname(dst))
     elif os.path.lexists(dst):
         if os.path.isfile(dst) or os.path.islink(dst):
             os.unlink(dst)
+            _fsync_dir(os.path.dirname(dst))
 
 
 def _fsync_dir(path):
@@ -291,6 +317,40 @@ def _fsync_dir(path):
         pass
     finally:
         os.close(fd)
+
+
+UPDATE_LOCK = "/run/lock/celestial-updates.lock"
+DPKG_LOCK_REL = "var/lib/dpkg/lock-frontend"
+_lock_fds = []
+
+
+def _take_lock(path, label):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        die(f"cannot open update lock {path}: {exc}")
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        die(f"{label} is busy ({path}); wait for it to finish and try again")
+    _lock_fds.append(fd)
+
+
+def acquire_update_locks(root):
+    _take_lock(UPDATE_LOCK, "another Celestial update")
+    dpkg_lock = os.path.join(root, DPKG_LOCK_REL)
+    if os.path.exists(dpkg_lock):
+        fd = None
+        try:
+            fd = os.open(dpkg_lock, os.O_RDWR)
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if fd is not None:
+                os.close(fd)
+            die(f"another package update is running (busy lock {dpkg_lock}); wait for it to finish and try again")
+        _lock_fds.append(fd)
 
 
 def _check_parent_dirs(root, rel):
@@ -383,7 +443,9 @@ def recover_interrupted(root):
             if os.path.isfile(tmp_path) or os.path.islink(tmp_path):
                 os.unlink(tmp_path)
         os.unlink(journal_path)
+        _fsync_dir(state_dir)
         shutil.rmtree(real_backup, ignore_errors=True)
+        _fsync_dir(state_dir)
         print(
             f"celestial-component-apply: recovered interrupted update of {name} {version}; "
             f"restored {len(changes)} path(s) from backup (snapshot {snapshot} kept)"
@@ -466,6 +528,11 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
             index = delete_index + j
             existed = backup_path(root, rel, backup_dir, index)
             changes.append({"path": rel, "action": "delete", "index": index, "existed": existed})
+        # Make every backup durable before the journal names it. After a real
+        # power loss the copy in the page cache is gone; recovery must still
+        # find the old file contents and symlink targets on disk.
+        _fsync_dir(backup_dir)
+        _fsync_dir(state_dir)
 
         temps = []
         for entry in manifest["files"]:
@@ -489,6 +556,7 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
             os.fsync(fh.fileno())
         _fsync_dir(state_dir)
 
+        dirty_dirs = set()
         for entry in manifest["files"]:
             rel = rel_no_slash(entry["path"])
             src = os.path.join(stage_root, rel)
@@ -504,15 +572,24 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
                 shutil.copyfile(src, tmp)
                 os.chmod(tmp, stat.S_IMODE(st.st_mode))
                 set_root_owner(tmp)
+                _fsync_file(tmp)
             os.replace(tmp, dst)
             if not stat.S_ISLNK(st.st_mode):
                 set_root_owner(dst)
+            dirty_dirs.add(os.path.dirname(dst))
 
         for path in sorted(deletes, reverse=True):
             rel = rel_no_slash(path)
             dst = os.path.join(root, rel)
             if os.path.lexists(dst) and (os.path.isfile(dst) or os.path.islink(dst)):
                 os.unlink(dst)
+                dirty_dirs.add(os.path.dirname(dst))
+
+        # The journal is the crash marker. All new contents and directory
+        # entries must be on disk before it is removed, or a power loss right
+        # after removal would leave a half-written tree with no recovery info.
+        for d in sorted(dirty_dirs):
+            _fsync_dir(d)
 
         state = {
             "name": name,
@@ -533,6 +610,7 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
         os.unlink(journal_path)
         _fsync_dir(state_dir)
         shutil.rmtree(backup_dir, ignore_errors=True)
+        _fsync_dir(state_dir)
     except BaseException:
         # Restore every path changed by this run from the backup copies.
         restored = True
@@ -553,7 +631,9 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
         if restored:
             if os.path.exists(journal_path):
                 os.unlink(journal_path)
+                _fsync_dir(state_dir)
             shutil.rmtree(backup_dir, ignore_errors=True)
+            _fsync_dir(state_dir)
         else:
             print(
                 "celestial-component-apply: WARNING: restore was incomplete; "
@@ -629,6 +709,7 @@ def main():
         die(f"no root directory at {root}")
     if is_live_environment(root):
         die("refusing to update a live ISO session")
+    acquire_update_locks(root)
 
     recover_interrupted(root)
     manifest = load_manifest(args.manifest)
