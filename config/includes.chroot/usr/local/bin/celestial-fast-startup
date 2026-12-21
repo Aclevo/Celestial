@@ -939,6 +939,12 @@ guard_hibernate() {
 		warn "hibernation refused: swap file $SWAPFILE is smaller than the ${need} MiB image; run 'celestial-fast-startup setup'"
 		return 1
 	fi
+	sys_off=$(tr -d ' \n' </sys/power/resume_offset 2>/dev/null)
+	rec_off=$(recorded_offset)
+	if [ -n "$sys_off" ] && [ -n "$rec_off" ] && [ "$sys_off" != "$rec_off" ]; then
+		warn "hibernation refused: running kernel still uses resume_offset=$sys_off; reboot to apply offset $rec_off"
+		return 1
+	fi
 	return 0
 }
 
@@ -1075,20 +1081,26 @@ check() {
 		bad "no resume area has been provisioned yet; run 'celestial-fast-startup setup'"
 	fi
 
+	if [ -f "$SWAPFILE" ]; then
+		sig=$(dd if="$SWAPFILE" bs=4096 count=1 2>/dev/null | tail -c 10 || true)
+		case $sig in
+		S1SUSP* | S2SUSP*)
+			bad "swap file $SWAPFILE holds a stale hibernation image; the next boot discards it"
+			;;
+		esac
+	fi
+
 	noresume_boot=0
 	if grep -qw -- noresume /proc/cmdline 2>/dev/null; then
 		noresume_boot=1
 		ok "hibernation is off for this boot (noresume on the kernel command line)"
 	else
-		if [ -f "$SWAPFILE" ]; then
-			sig=$(dd if="$SWAPFILE" bs=4096 count=1 2>/dev/null | tail -c 10 || true)
-			case $sig in
-			S1SUSP* | S2SUSP*)
-				bad "swap file $SWAPFILE holds a stale hibernation image; the next boot discards it"
-				;;
-			esac
+		sys_off=$(tr -d ' \n' </sys/power/resume_offset 2>/dev/null)
+		rec_off=$(recorded_offset)
+		if resume_current && [ -n "$sys_off" ] && [ -n "$rec_off" ] &&
+			[ "$sys_off" != "$rec_off" ]; then
+			bad "running kernel still uses resume_offset=$sys_off; reboot to apply offset $rec_off"
 		fi
-
 		state=$(can_hibernate)
 		if [ "$state" = yes ]; then
 			ok "logind reports CanHibernate=yes"
