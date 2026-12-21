@@ -406,6 +406,14 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
         die("component squashfs hash does not match the manifest")
 
     previous = load_state(root, name)
+    if previous:
+        prev_version = previous.get("version")
+        try:
+            downgrade = bool(prev_version) and version_tuple(str(version)) < version_tuple(str(prev_version))
+        except ValueError:
+            downgrade = False
+        if downgrade:
+            die(f"component {name} {version} is older than installed {prev_version}; refusing a downgrade")
     previous_files = set()
     if previous:
         previous_files = {e["path"] for e in previous.get("files", [])}

@@ -158,6 +158,21 @@ state = json.load(open(os.path.join(root, "var/lib/celestial/components/demo.jso
 check(state["version"] == "2" and state["snapshot"] == "42",
       "apply records version and snapshot")
 
+# Applying an older component version must be refused without changing files.
+downgrade = json.loads(json.dumps(built))
+downgrade["version"] = "1"
+downgrade["files"] = []
+downgrade["deletes"] = []
+try:
+    mod.apply_component(downgrade, manifest_path, stage_root, sq, root, True)
+    check(False, "downgrade must be refused")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "downgrade gives a clean error")
+check(open(os.path.join(bin_dir, "celestial-demo")).read() == "v2\n",
+      "refused downgrade leaves files unchanged")
+state = json.load(open(os.path.join(root, "var/lib/celestial/components/demo.json")))
+check(state["version"] == "2", "refused downgrade keeps the installed version")
+
 # Failed apply restores the file it changed.
 with open(os.path.join(bin_dir, "celestial-demo"), "w") as fh:
     fh.write("old2\n")
