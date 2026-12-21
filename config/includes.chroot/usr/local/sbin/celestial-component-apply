@@ -6,6 +6,7 @@ refused. A component may delete only paths recorded in the previous component
 manifest. A Btrfs snapshot is the full rollback point.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -18,6 +19,8 @@ import tempfile
 
 FORMAT = 1
 STATE_REL = "var/lib/celestial/components"
+LOCK_PATH = "/run/lock/celestial-component.lock"
+LOCK_FH = None
 DENY_PREFIXES = (
     "boot",
     "usr/lib/modules",
@@ -36,6 +39,21 @@ DENY_PREFIXES = (
 def die(msg):
     print(f"celestial-component-apply: {msg}", file=sys.stderr)
     raise SystemExit(1)
+
+
+def acquire_lock():
+    """Serialize component applies so they cannot race on journal or state."""
+    global LOCK_FH
+    os.makedirs(os.path.dirname(LOCK_PATH), exist_ok=True)
+    LOCK_FH = open(LOCK_PATH, "w")
+    try:
+        fcntl.flock(LOCK_FH, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(
+            "celestial-component-apply: another component apply is running; waiting",
+            flush=True,
+        )
+        fcntl.flock(LOCK_FH, fcntl.LOCK_EX)
 
 
 def sha256_file(path):
@@ -363,7 +381,10 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
         with open(tmp_state, "w", encoding="utf-8") as fh:
             json.dump(state, fh, indent=1, sort_keys=True)
         os.replace(tmp_state, os.path.join(state_dir, name + ".json"))
-        os.unlink(journal_path)
+        try:
+            os.unlink(journal_path)
+        except FileNotFoundError:
+            pass
     except BaseException:
         # Restore every path changed by this run from the backup copies.
         try:
@@ -450,6 +471,7 @@ def main():
         die(f"no root directory at {root}")
     if is_live_environment(root):
         die("refusing to update a live ISO session")
+    acquire_lock()
 
     manifest = load_manifest(args.manifest)
     # These checks run before any change.
