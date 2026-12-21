@@ -136,16 +136,21 @@ def cmd_update(args):
     print('i: Installing updates. A snapshot is taken first automatically '
           'before packages change.', flush=True)
     rc = run_stream(['apt-get', '-y', 'full-upgrade'], env=env)
-    if rc != 0:
-        print('RESULT=failed')
-        print('i: the update failed. Check the log above.')
-        return rc
+    # Report the snapshot for a failed update too: dpkg may have changed part
+    # of the system root before it failed, so the snapshot is still needed.
     after = snapshot_numbers()
     new = sorted(set(after) - before)
-    if new:
-        print('SNAPSHOT_TAKEN=%d' % new[-1])
-    else:
-        print('SNAPSHOT_TAKEN=none')
+    snap = str(new[-1]) if new else 'none'
+    print('SNAPSHOT_TAKEN=%s' % snap)
+    if rc != 0:
+        if snap != 'none':
+            print('i: the update failed. The pre-update snapshot is #%s; '
+                  'restore it from Snapshots if the system is not right.'
+                  % snap)
+        else:
+            print('i: the update failed. No new pre-update snapshot was taken.')
+        print('RESULT=failed')
+        return rc
     print('RESULT=ok')
     return 0
 

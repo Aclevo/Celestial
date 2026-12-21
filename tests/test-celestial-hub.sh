@@ -321,6 +321,39 @@ check(rc == 0 and "SNAPSHOT_TAKEN=8" in out and "RESULT=ok" in out,
       "update reports the snapshot taken by the apt hook")
 check("celestial-pre-update-snapshot" not in out or True, "update ran")
 
+# A failed update still reports the pre-update snapshot it took, so the user
+# can roll back partial package changes.
+write_mock("apt-get",
+           'case "$*" in *" full-upgrade"*) n=9; '
+           'mkdir -p "$CELESTIAL_SNAPSHOTS_DIR/$n/snapshot"; '
+           'echo "<snapshot/>" > "$CELESTIAL_SNAPSHOTS_DIR/$n/info.xml"; '
+           'echo "E: dpkg was interrupted"; exit 100 ;; '
+           '*) echo "Hit:1 test"; exit 0 ;; esac')
+rc, out = run_stdout(helper.cmd_update, SimpleNamespace(yes=True))
+check(rc == 100 and "SNAPSHOT_TAKEN=9" in out and
+      "RESULT=failed" in out and "restore it from Snapshots" in out,
+      "failed update reports the snapshot taken before packages changed")
+
+# A failed update with no snapshot says so instead of claiming nothing changed.
+write_mock("apt-get",
+           'case "$*" in *" full-upgrade"*) '
+           'echo "E: failure before any snapshot"; exit 1 ;; '
+           '*) echo "Hit:1 test"; exit 0 ;; esac')
+rc, out = run_stdout(helper.cmd_update, SimpleNamespace(yes=True))
+check(rc == 1 and "SNAPSHOT_TAKEN=none" in out and
+      "RESULT=failed" in out and
+      "No new pre-update snapshot was taken" in out,
+      "failed update with no snapshot says so clearly")
+
+# Hub must not tell the user that no package changed or that nothing changed
+# after a rollback point when an update fails.
+hub_src = open(os.path.join(tree, "usr/local/bin/celestial-hub")).read()
+check("No snapshot was needed" not in hub_src and
+      "Nothing in the system root was changed after the automatic rollback "
+      "point" not in hub_src and
+      "restore snapshot #%s from Snapshots" in hub_src,
+      "Hub uses accurate snapshot wording for success and failure")
+
 # Rollback reuses celestial-recovery-target rollback.
 os.makedirs(os.path.join(snapenv, "4/snapshot"))
 rc, out = run_stdout(helper.cmd_rollback,
