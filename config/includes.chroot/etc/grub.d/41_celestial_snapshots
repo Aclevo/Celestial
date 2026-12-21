@@ -13,6 +13,24 @@ set -eu
 UUID=$(grub-probe -t fs_uuid / 2>/dev/null) || exit 0
 [ -n "$UUID" ] || exit 0
 
+# Keep configured kernel parameters such as console=, but drop those that
+# describe the normal root or a hibernation image: the snapshot entry sets its
+# own root, rootflags and read-only mode.
+GRUB_CMDLINE_LINUX=
+GRUB_CMDLINE_LINUX_DEFAULT=
+if [ -r /etc/default/grub ]; then
+	. /etc/default/grub
+fi
+for f in /etc/default/grub.d/*.cfg; do
+	if [ -r "$f" ]; then
+		. "$f"
+	fi
+done
+extra=$(printf '%s %s' "${GRUB_CMDLINE_LINUX_DEFAULT:-}" "${GRUB_CMDLINE_LINUX:-}" |
+	sed -E 's/(^|[[:space:]])(quiet|splash|root=[^[:space:]]*|rootflags=[^[:space:]]*|resume=[^[:space:]]*|resume_offset=[^[:space:]]*|crashkernel=[^[:space:]]*|oops=panic|panic=[^[:space:]]*|ro|rw)//g; s/[[:space:]]+/ /g; s/^ //; s/ $//')
+args="root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 ${extra:+$extra }rootflags=subvol=@snapshots/$n/snapshot noresume"
+args=$(printf '%s' "$args" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
+
 entries=0
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
@@ -38,7 +56,7 @@ for dir in /.snapshots/[0-9]*; do
 		echo "  insmod part_gpt"
 		echo "  insmod part_msdos"
 		echo "  search --no-floppy --fs-uuid --set=root $UUID"
-		echo "  linux /@snapshots/$n/snapshot/boot/vmlinuz-$ver root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 rootflags=subvol=@snapshots/$n/snapshot noresume"
+		echo "  linux /@snapshots/$n/snapshot/boot/vmlinuz-$ver $args"
 		echo "  initrd /@snapshots/$n/snapshot/boot/initrd.img-$ver"
 		echo "}"
 	} >>"$body"
