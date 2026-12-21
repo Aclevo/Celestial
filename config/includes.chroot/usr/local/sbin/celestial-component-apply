@@ -79,7 +79,10 @@ def base_version(root):
 
 
 def version_tuple(value):
-    return tuple(int(x) for x in value.split("."))
+    parts = tuple(int(x) for x in value.split("."))
+    while len(parts) > 1 and parts[-1] == 0:
+        parts = parts[:-1]
+    return parts
 
 
 def dpkg_owned(path):
