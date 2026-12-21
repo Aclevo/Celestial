@@ -109,6 +109,9 @@ grep -Fq 'has a damaged @snapshots subvolume; snapshots cannot be listed' "$HELP
 grep -Fq '@snapshots on $1 is damaged or unreadable; snapshot $2 cannot be restored' "$ROLLBACK" &&
 	ok "rollback reports damaged @snapshots, not a missing snapshot" ||
 	bad "rollback can call a damaged @snapshots snapshot missing"
+grep -Fq 'created missing subvolume $name' "$ROLLBACK" &&
+	ok "rollback recreates missing data subvolumes before it changes @" ||
+	bad "rollback can leave a restored system without a needed data subvolume"
 
 # 10. The explicit repair path warns, checks kernel readability, and the screen
 # requires a typed confirmation word.

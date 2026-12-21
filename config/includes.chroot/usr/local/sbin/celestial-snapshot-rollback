@@ -55,6 +55,22 @@ N=$1
 has_top_name() { # has_top_name TOP NAME
 	ls -1 "$1" 2>/dev/null | grep -qx "$2"
 }
+ensure_data_subvolumes() { # ensure_data_subvolumes TOP SNAP
+	fstab="$2/etc/fstab"
+	[ -f "$fstab" ] || return 0
+	for name in $(sed -n 's/.*subvol=\(@[^, \t]*\).*/\1/p' "$fstab" | sort -u); do
+		case "$name" in
+		@|@snapshots|*/*) continue ;;
+		esac
+		has_top_name "$1" "$name" && continue
+		if ! btrfs subvolume create "$1/$name" >/dev/null; then
+			echo "celestial-snapshot-rollback: cannot create missing subvolume $name" >&2
+			return 1
+		fi
+		echo "celestial-snapshot-rollback: created missing subvolume $name" >&2
+	done
+	return 0
+}
 rename_path() { # rename_path SRC DST (rename syscall does not read SRC tree)
 	if command -v python3 >/dev/null 2>&1; then
 		python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' \
@@ -135,6 +151,14 @@ done
 	echo "celestial-snapshot-rollback: snapshot $N has no kernel with a matching initrd" >&2
 	exit 1
 }
+
+# A missing data subvolume such as @log stops local-fs.target and leaves the
+# restored system at the crash screen. Create what the snapshot's fstab needs
+# before @ changes, so a failure here leaves the old root untouched.
+if ! ensure_data_subvolumes "$TOP" "$SNAP"; then
+	echo "celestial-snapshot-rollback: cannot create the data subvolumes that snapshot $N needs; nothing changed" >&2
+	exit 1
+fi
 
 STAMP=$(date +%Y%m%d-%H%M%S)
 SAFETY_MADE=0
