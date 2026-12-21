@@ -79,13 +79,34 @@ on_live_disk() { # on_live_disk DEVICE
 }
 
 is_celestial_root() { # is_celestial_root PATH-TO-ROOT-OF-@
-	[ -f "$1/etc/fstab" ] || return 1
-	[ -d "$1/etc/celestial" ] || return 1
-	grep -q '^ID=celestial' "$1/etc/os-release" 2>/dev/null || return 1
+	# A damaged root can have no /etc/fstab (it may be the fault this disk
+	# needs recovery for). The Celestial os-release ID plus one of the
+	# Celestial markers is enough to tell it from another system. The ID is
+	# read from /usr/lib/os-release too, because /etc/os-release is a symlink
+	# into it and /etc may be damaged.
+	grep -q '^ID=celestial' "$1/etc/os-release" 2>/dev/null ||
+		grep -q '^ID=celestial' "$1/usr/lib/os-release" 2>/dev/null ||
+		return 1
+	[ -f "$1/etc/fstab" ] || [ -d "$1/etc/celestial" ] || return 1
 	return 0
 }
 
-is_celestial_top() { is_celestial_root "$1/@"; }
+is_celestial_top() { # is_celestial_top PATH-TO-BTRFS-TOP-LEVEL
+	# A normal disk carries the Celestial marker on @.
+	is_celestial_root "$1/@" && return 0
+	# A damaged disk whose @ was removed, or whose /etc was destroyed, still
+	# keeps its snapshots or its installed @recovery copy. Either one proves
+	# this is a Celestial disk and lets recovery restore the root.
+	for _snap in "$1"/@snapshots/[0-9]*/snapshot; do
+		[ -d "$_snap" ] || continue
+		is_celestial_root "$_snap" && return 0
+	done
+	if [ -f "$1/@recovery/vmlinuz" ] && [ -f "$1/@recovery/initrd.img" ] &&
+		[ -d "$1/@recovery/live" ]; then
+		return 0
+	fi
+	return 1
+}
 
 mounted() { mountpoint -q "$1"; }
 
@@ -210,11 +231,16 @@ cmd_snapshots() {
 		desc=$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$dir/info.xml" | head -1)
 		type=$(sed -n 's:.*<type>\(.*\)</type>.*:\1:p' "$dir/info.xml" | head -1)
 		# A snapshot can only be restored when it holds a system: /etc and one
-		# kernel. A read-only check keeps "ro=true" honest.
+		# kernel with its matching initramfs. A read-only check keeps
+		# "ro=true" honest.
 		restorable=no
-		if [ -d "$snap/etc" ] && ls "$snap"/boot/vmlinuz-* >/dev/null 2>&1 &&
-			[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
-			restorable=yes
+		_kernel=$(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
+		if [ -d "$snap/etc" ] && [ -n "$_kernel" ]; then
+			_kver=${_kernel##*/vmlinuz-}
+			if [ -f "$snap/boot/initrd.img-$_kver" ] &&
+				[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
+				restorable=yes
+			fi
 		fi
 		printf 'NUM=%s\n' "$num"
 		printf 'DATE=%s\n' "${date:-unknown}"
