@@ -182,5 +182,103 @@ check(open(os.path.join(bin_dir, "celestial-demo")).read() == "old2\n",
       "failed apply restores the previous file content")
 os.chmod(blocked, 0o755)
 print("ok: apply rollback restores changed paths")
+
+
+# An interrupted apply leaves a journal and half-applied files. The next run
+# must restore the backup before applying anything.
+import tempfile as _tf
+r3 = os.path.join(tmp, "recover-root")
+os.makedirs(os.path.join(r3, "usr/local/bin"))
+os.makedirs(os.path.join(r3, "var/lib/celestial/components"))
+os.makedirs(os.path.join(r3, "usr/lib"))
+with open(os.path.join(r3, "usr/lib/os-release"), "w") as fh:
+    fh.write('VERSION="5.3.0 (Debian 13.8 trixie)"\n')
+for name, data in (("celestial-a", "a1\n"), ("celestial-b", "b1\n")):
+    with open(os.path.join(r3, "usr/local/bin", name), "w") as fh:
+        fh.write(data)
+state_dir3 = os.path.join(r3, "var/lib/celestial/components")
+backup = _tf.mkdtemp(prefix=".backup-demo-", dir=state_dir3)
+with open(os.path.join(backup, "0"), "w") as fh:
+    fh.write("a1\n")
+with open(os.path.join(backup, "1"), "w") as fh:
+    fh.write("b1\n")
+journal = os.path.join(state_dir3, "demo.journal.json")
+with open(journal, "w") as fh:
+    json.dump({"name": "demo", "version": "2", "snapshot": "40",
+               "backup_dir": backup,
+               "changes": [
+                   {"path": "usr/local/bin/celestial-a", "action": "write",
+                    "index": 0, "existed": True},
+                   {"path": "usr/local/bin/celestial-b", "action": "write",
+                    "index": 1, "existed": True},
+                   {"path": "usr/local/bin/celestial-added", "action": "write",
+                    "index": -1, "existed": False},
+               ],
+               "temps": ["usr/local/bin/celestial-a.celestial-component.tmp.999"]}, fh)
+with open(os.path.join(r3, "usr/local/bin/celestial-a"), "w") as fh:
+    fh.write("a2\n")
+with open(os.path.join(r3, "usr/local/bin/celestial-added"), "w") as fh:
+    fh.write("new\n")
+with open(os.path.join(r3, "usr/local/bin/celestial-a.celestial-component.tmp.999"), "w") as fh:
+    fh.write("stale\n")
+mod.recover_interrupted(r3)
+check(open(os.path.join(r3, "usr/local/bin/celestial-a")).read() == "a1\n"
+      and open(os.path.join(r3, "usr/local/bin/celestial-b")).read() == "b1\n"
+      and not os.path.exists(os.path.join(r3, "usr/local/bin/celestial-added"))
+      and not os.path.exists(os.path.join(r3, "usr/local/bin/celestial-a.celestial-component.tmp.999"))
+      and not os.path.exists(journal) and not os.path.exists(backup),
+      "recover_interrupted restores backup, removes added files and cleans up")
+
+# Missing backup for an interrupted apply is refused with the rollback hint.
+backup2 = _tf.mkdtemp(prefix=".backup-demo-", dir=state_dir3)
+with open(journal, "w") as fh:
+    json.dump({"name": "demo", "version": "2", "snapshot": "40",
+               "backup_dir": backup2,
+               "changes": [{"path": "usr/local/bin/celestial-a", "action": "write",
+                            "index": 0, "existed": True}]}, fh)
+try:
+    mod.recover_interrupted(r3)
+    check(False, "missing backup must be refused")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "missing backup refused with rollback hint")
+    os.unlink(journal)
+    shutil.rmtree(backup2)
+
+# Corrupt state, directory conflict and extra directory are clean errors.
+bad_state = os.path.join(state_dir3, "demo.json")
+with open(bad_state, "w") as fh:
+    fh.write("{broken")
+try:
+    mod.load_state(r3, "demo")
+    check(False, "corrupt state must fail")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "corrupt state gives a clean error")
+os.unlink(bad_state)
+
+# Extra directory in the extracted stage is rejected.
+extra_dir = os.path.join(tmp, "extra-dir-stage")
+os.makedirs(os.path.join(extra_dir, "usr/local/bin/unneeded"))
+with open(os.path.join(extra_dir, "usr/local/bin/celestial"), "wb") as fh:
+    fh.write(b"new\n")
+os.chmod(os.path.join(extra_dir, "usr/local/bin/celestial"), 0o755)
+try:
+    mod.verify_extracted(extra_dir, manifest)
+    check(False, "extra directory must be rejected")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "extra directory is rejected")
+
+# A directory where a component file goes is a clean error.
+r4 = os.path.join(tmp, "dir-conflict-root")
+os.makedirs(os.path.join(r4, "usr/lib"))
+os.makedirs(os.path.join(r4, "usr/local/bin/celestial/inner"))
+with open(os.path.join(r4, "usr/lib/os-release"), "w") as fh:
+    fh.write('VERSION="5.3.0 (Debian 13.8 trixie)"\n')
+os.makedirs(os.path.join(r4, "var/lib/celestial/components"))
+try:
+    mod.apply_component(manifest, manifest_path, stage_root, sq, r4, True)
+    check(False, "directory conflict must fail")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "directory conflict gives a clean error")
+print("ok: interrupted apply recovery and bad component trees handled")
 PY
 echo "test-component-update: all checks passed"

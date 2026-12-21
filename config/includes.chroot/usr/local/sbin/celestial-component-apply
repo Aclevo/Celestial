@@ -136,8 +136,17 @@ def load_manifest(path):
         seen.add(rel)
         if denied(rel):
             die(f"path is not allowed for component updates: /{rel}")
+        if entry.get("type") not in ("f", "l"):
+            die(f"unsupported file type in manifest for /{rel}: {entry.get('type')!r}")
+        if entry.get("type") == "f":
+            try:
+                int(str(entry.get("mode", "")), 8)
+            except ValueError:
+                die(f"bad mode in manifest for /{rel}: {entry.get('mode')!r}")
         if dpkg_owned("/" + rel):
             die(f"path is owned by a dpkg package: /{rel}")
+        if entry.get("type") == "l" and not isinstance(entry.get("sha256"), str):
+            die(f"symlink entry is missing its target hash for /{rel}")
     for path in data["deletes"]:
         rel = rel_no_slash(path)
         if denied(rel) or dpkg_owned("/" + rel):
@@ -149,8 +158,14 @@ def load_state(root, name):
     path = os.path.join(root, STATE_REL, name + ".json")
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"cannot read component state {path}: {exc}")
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        die(f"component state {path} has an unsupported format")
+    return data
 
 
 def check_compatibility(manifest, installed):
@@ -185,16 +200,24 @@ def snapshot_root(name, version):
 
 def verify_extracted(stage_root, manifest):
     expected = {}
+    required_dirs = set()
     for entry in manifest["files"]:
         rel = rel_no_slash(entry["path"])
+        if entry.get("type") not in ("f", "l"):
+            die(f"unsupported file type in manifest for /{rel}: {entry.get('type')!r}")
         expected[rel] = entry
+        parts = rel.split("/")[:-1]
+        for i in range(1, len(parts) + 1):
+            required_dirs.add("/".join(parts[:i]))
     seen = set()
     for current, dirs, files in os.walk(stage_root):
         for name in dirs + files:
             full = os.path.join(current, name)
-            if os.path.isdir(full) and not os.path.islink(full):
-                continue
             rel = os.path.relpath(full, stage_root).replace(os.sep, "/")
+            if os.path.isdir(full) and not os.path.islink(full):
+                if rel not in required_dirs:
+                    die(f"component contains an extra directory not in the manifest: /{rel}")
+                continue
             if rel not in expected:
                 die(f"component contains a file not in the manifest: /{rel}")
             seen.add(rel)
@@ -213,7 +236,11 @@ def verify_extracted(stage_root, manifest):
                 if sha256_file(full) != entry.get("sha256"):
                     die(f"hash mismatch for /{rel}")
                 # Compare numerically so 0644 and 644 match.
-                if stat.S_IMODE(st.st_mode) != int(str(entry.get("mode", "0")), 8):
+                try:
+                    want_mode = int(str(entry.get("mode", "0")), 8)
+                except ValueError:
+                    die(f"bad mode in manifest for /{rel}: {entry.get('mode')!r}")
+                if stat.S_IMODE(st.st_mode) != want_mode:
                     die(f"mode mismatch for /{rel}")
     missing = set(expected) - seen
     if missing:
@@ -253,7 +280,118 @@ def restore_backup(root, rel, backup_dir, index, existed):
             os.unlink(dst)
 
 
+def _fsync_dir(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _check_parent_dirs(root, rel):
+    parts = rel.split("/")[:-1]
+    current = ""
+    for part in parts:
+        current = f"{current}/{part}" if current else part
+        path = os.path.join(root, current)
+        if os.path.isdir(path):
+            continue
+        if os.path.lexists(path):
+            die(f"parent of /{rel} is not a directory: /{current}")
+        return
+
+
+def _check_target_path(root, rel):
+    _check_parent_dirs(root, rel)
+    dst = os.path.join(root, rel)
+    if os.path.isdir(dst) and not os.path.islink(dst):
+        die(f"cannot replace directory /{rel} with a component file")
+
+
+def recover_interrupted(root):
+    """Undo a component apply that was killed before it finished.
+
+    The journal and backup directory are written before any installed file
+    changes. A complete backup is restored in reverse order, then the journal
+    and backup are removed. A missing or invalid backup is refused with the
+    snapshot rollback command instead of guessing.
+    """
+    state_dir = os.path.join(root, STATE_REL)
+    if not os.path.isdir(state_dir):
+        return
+    try:
+        names = sorted(os.listdir(state_dir))
+    except OSError as exc:
+        die(f"cannot read component state directory {state_dir}: {exc}")
+    journals = [os.path.join(state_dir, n) for n in names if n.endswith(".journal.json")]
+    for journal_path in journals:
+        try:
+            with open(journal_path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, json.JSONDecodeError) as exc:
+            die(f"cannot read interrupted-update journal {journal_path}: {exc}")
+        if not isinstance(data, dict) or not isinstance(data.get("changes"), list):
+            die(f"bad interrupted-update journal: {journal_path}")
+        name = data.get("name", "?")
+        version = data.get("version", "?")
+        snapshot = data.get("snapshot", "?")
+        backup_dir = data.get("backup_dir", "")
+        real_state = os.path.realpath(state_dir)
+        real_backup = os.path.realpath(backup_dir) if backup_dir else ""
+        hint = f"restore snapshot {snapshot} with: celestial-snapshot-rollback {snapshot}"
+        if not real_backup or not (
+            real_backup == real_state or real_backup.startswith(real_state + os.sep)
+        ):
+            die(f"interrupted update of {name} {version} has an invalid backup path; {hint}")
+        if not os.path.isdir(real_backup):
+            die(f"interrupted update of {name} {version}: backup directory is missing; {hint}")
+        changes = []
+        for change in data["changes"]:
+            if (
+                not isinstance(change, dict)
+                or "path" not in change
+                or "index" not in change
+                or change.get("action") not in ("write", "delete")
+            ):
+                die(f"bad entry in interrupted-update journal {journal_path}")
+            rel = rel_no_slash("/" + str(change["path"]))
+            existed = bool(change.get("existed"))
+            index = change["index"]
+            if existed and not (
+                os.path.isfile(os.path.join(real_backup, str(index)))
+                or os.path.isfile(os.path.join(real_backup, str(index) + ".link"))
+            ):
+                die(f"interrupted update of {name} {version}: backup for /{rel} is missing; {hint}")
+            changes.append((rel, change.get("action"), index, existed))
+        for rel, action, index, existed in reversed(changes):
+            if action == "delete":
+                if existed:
+                    restore_backup(root, rel, real_backup, index, True)
+            else:
+                restore_backup(root, rel, real_backup, index, existed)
+        for tmp_rel in data.get("temps", []) or []:
+            try:
+                rel = rel_no_slash("/" + str(tmp_rel))
+            except SystemExit:
+                continue
+            tmp_path = os.path.join(root, rel)
+            if os.path.isfile(tmp_path) or os.path.islink(tmp_path):
+                os.unlink(tmp_path)
+        os.unlink(journal_path)
+        shutil.rmtree(real_backup, ignore_errors=True)
+        print(
+            f"celestial-component-apply: recovered interrupted update of {name} {version}; "
+            f"restored {len(changes)} path(s) from backup (snapshot {snapshot} kept)"
+        )
+
+
 def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_unsigned):
+    recover_interrupted(root)
     name = manifest["name"]
     version = manifest["version"]
     current_version = version_tuple(base_version(root))
@@ -287,12 +425,24 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
     verify_signature(manifest_path, KEYRING, allow_unsigned)
     verify_extracted(stage_root, manifest)
 
+    for entry in manifest["files"]:
+        rel = rel_no_slash(entry["path"])
+        _check_target_path(root, rel)
+    for path in sorted(deletes):
+        rel = rel_no_slash(path)
+        dst = os.path.join(root, rel)
+        if os.path.isdir(dst) and not os.path.islink(dst):
+            die(f"refusing to delete directory /{rel}: a component can only delete files")
+        _check_parent_dirs(root, rel)
+
     state_dir = os.path.join(root, STATE_REL)
     os.makedirs(state_dir, exist_ok=True)
     journal_path = os.path.join(state_dir, name + ".journal.json")
 
     snapshot_id = snapshot_root(name, version)
-    backup_dir = os.path.join(stage_root, ".backup")
+    # Keep the backup beside the journal on the installed root so a killed
+    # apply can still be recovered after a reboot.
+    backup_dir = tempfile.mkdtemp(prefix=f".backup-{name}-", dir=state_dir)
     os.makedirs(backup_dir, exist_ok=True)
 
     changes = []
@@ -309,6 +459,11 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
             existed = backup_path(root, rel, backup_dir, index)
             changes.append({"path": rel, "action": "delete", "index": index, "existed": existed})
 
+        temps = []
+        for entry in manifest["files"]:
+            rel = rel_no_slash(entry["path"])
+            temps.append(rel + f".celestial-component.tmp.{os.getpid()}")
+            temps.append(rel + ".celestial-restore.tmp")
         with open(journal_path, "w", encoding="utf-8") as fh:
             json.dump(
                 {
@@ -317,10 +472,14 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
                     "snapshot": snapshot_id,
                     "backup_dir": backup_dir,
                     "changes": changes,
+                    "temps": temps,
                 },
                 fh,
                 indent=1,
             )
+            fh.flush()
+            os.fsync(fh.fileno())
+        _fsync_dir(state_dir)
 
         for entry in manifest["files"]:
             rel = rel_no_slash(entry["path"])
@@ -359,10 +518,16 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
         tmp_state = os.path.join(state_dir, f".{name}.json.tmp.{os.getpid()}")
         with open(tmp_state, "w", encoding="utf-8") as fh:
             json.dump(state, fh, indent=1, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_state, os.path.join(state_dir, name + ".json"))
+        _fsync_dir(state_dir)
         os.unlink(journal_path)
+        _fsync_dir(state_dir)
+        shutil.rmtree(backup_dir, ignore_errors=True)
     except BaseException:
         # Restore every path changed by this run from the backup copies.
+        restored = True
         try:
             for change in reversed(changes):
                 if change["action"] == "delete":
@@ -375,9 +540,18 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
                     restore_backup(
                         root, change["path"], backup_dir, change["index"], change["existed"]
                     )
-        finally:
+        except BaseException:
+            restored = False
+        if restored:
             if os.path.exists(journal_path):
                 os.unlink(journal_path)
+            shutil.rmtree(backup_dir, ignore_errors=True)
+        else:
+            print(
+                "celestial-component-apply: WARNING: restore was incomplete; "
+                f"journal kept at {journal_path} (snapshot {snapshot_id})",
+                file=sys.stderr,
+            )
         raise
 
     reload_services(manifest)
@@ -448,6 +622,7 @@ def main():
     if is_live_environment(root):
         die("refusing to update a live ISO session")
 
+    recover_interrupted(root)
     manifest = load_manifest(args.manifest)
     # These checks run before any change.
     if not os.path.exists(args.squashfs):
