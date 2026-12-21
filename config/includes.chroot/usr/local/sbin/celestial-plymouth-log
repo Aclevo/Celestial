@@ -70,7 +70,11 @@ if [ "${1:-}" = "--halt-screen" ]; then
 		# Esc and comes back, the theme reloads with fresh state and needs
 		# @chalt again to show the safe-to-turn-off screen.  The theme ignores
 		# repeat @chalt once the screen is up, so the L log toggle is not reset.
+		# Closing the details view can put the VT back into KD_GRAPHICS
+		# (K_OFF), where the kernel drops Ctrl+Alt+Delete, so restore the
+		# keyboard mode here as well as once at startup.
 		while :; do
+			kbd_mode -f -u -C "/dev/$tty" >/dev/null 2>&1 || true
 			plymouth update --status="@chalt" >/dev/null 2>&1 || true
 			sleep 1
 		done
