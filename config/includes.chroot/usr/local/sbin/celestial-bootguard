@@ -409,7 +409,11 @@ cmd_record() {
 		exit 0
 	fi
 
-	# Normal @ boot.
+	# Normal @ boot. The initrd did not resume an image (cold boot, failed
+	# resume, kernel change, or a snapshot/safe boot without image cleanup), so
+	# a leftover S1SUSP/S2SUSP signature would keep swap inactive; rebuild it.
+	discard_hibernation_image
+
 	S_ATTEMPTS=$((S_ATTEMPTS + 1))
 	if [ "$was_armed" = 1 ] && [ "$S_ATTEMPTS" -gt "$MAX_FAILED" ]; then
 		# Back on @ after a fallback entry ran without this service (for

@@ -906,6 +906,42 @@ verify_resume() {
 	return 0
 }
 
+# Refuse hibernation when the configured resume target no longer matches the
+# swap area that would take the image, or when that swap area cannot hold it.
+# Called from a systemd-hibernate.service drop-in so a plain "systemctl
+# hibernate" fails cleanly instead of writing an image the next boot cannot find.
+guard_hibernate() {
+	is_live && return 0
+	if ! resume_current; then
+		warn "hibernation refused: resume configuration is stale; run 'celestial-fast-startup setup'"
+		return 1
+	fi
+	need=$(need_mb)
+	dev=$(biggest_disk_swap)
+	if [ -n "$dev" ] && [ "$dev" != "$SWAPFILE" ]; then
+		size=$(swap_size_kb "$dev")
+		if [ "${size:-0}" -lt $((need * 1024)) ]; then
+			warn "hibernation refused: swap area $dev is smaller than the ${need} MiB image"
+			return 1
+		fi
+		return 0
+	fi
+	if [ ! -f "$SWAPFILE" ]; then
+		warn "hibernation refused: swap file $SWAPFILE is missing; run 'celestial-fast-startup setup'"
+		return 1
+	fi
+	size=$(swap_size_kb "$SWAPFILE")
+	if [ -z "$size" ]; then
+		warn "hibernation refused: swap file $SWAPFILE is not active; run 'celestial-fast-startup setup'"
+		return 1
+	fi
+	if [ "$size" -lt $((need * 1024)) ]; then
+		warn "hibernation refused: swap file $SWAPFILE is smaller than the ${need} MiB image; run 'celestial-fast-startup setup'"
+		return 1
+	fi
+	return 0
+}
+
 # ---------------------------------------------------------------------- reports
 
 status() {
@@ -1044,6 +1080,15 @@ check() {
 		noresume_boot=1
 		ok "hibernation is off for this boot (noresume on the kernel command line)"
 	else
+		if [ -f "$SWAPFILE" ]; then
+			sig=$(dd if="$SWAPFILE" bs=4096 count=1 2>/dev/null | tail -c 10 || true)
+			case $sig in
+			S1SUSP* | S2SUSP*)
+				bad "swap file $SWAPFILE holds a stale hibernation image; the next boot discards it"
+				;;
+			esac
+		fi
+
 		state=$(can_hibernate)
 		if [ "$state" = yes ]; then
 			ok "logind reports CanHibernate=yes"
@@ -1088,6 +1133,7 @@ Usage: $PROG COMMAND
   status                     read-only report of every precondition
   check                      machine-readable self-test (exit 0 when ready)
   verify-resume              check that the resume configuration is current
+  guard-hibernate            refuse hibernation when the resume setup is stale
   enable | disable           turn the feature on or off for every caller
   help                       this text
 
@@ -1113,6 +1159,7 @@ setup) setup ;;
 status) status ;;
 check) check ;;
 verify-resume) verify_resume ;;
+guard-hibernate) guard_hibernate ;;
 enable) set_enabled yes enabled ;;
 disable) set_enabled no disabled ;;
 help | -h | --help) usage ;;
