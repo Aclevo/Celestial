@@ -9,11 +9,27 @@
 #
 # /usr/lib/systemd/system-sleep/ is root-owned: nothing here takes user input.
 
+PENDING=/etc/celestial/hibernate-image.pending
+
 case ${1:-} in
+pre)
+	[ "${2:-}" = hibernate ] || exit 0
+	[ -d /run/live ] && exit 0
+	mkdir -p /etc/celestial 2>/dev/null || exit 0
+	printf 'pending hibernation image for kernel %s\n' "$(uname -r)" \
+		>"$PENDING" 2>/dev/null || exit 0
+	sync
+	exit 0
+	;;
 post) ;;
 *) exit 0 ;;
 esac
 [ "${2:-}" = hibernate ] || exit 0
+
+# The image resumed (or the hibernate attempt failed and the system stayed
+# up); either way no offline change can hit this pending image any more.
+rm -f "$PENDING" 2>/dev/null || true
+sync
 
 helper=/usr/local/bin/celestial-fast-startup
 [ -x "$helper" ] || exit 0

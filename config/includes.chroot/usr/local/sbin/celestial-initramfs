@@ -20,6 +20,26 @@ command -v dracut >/dev/null 2>&1 || die "dracut is not installed"
 [ -f /etc/dracut.conf.d/99-celestial.conf ] ||
 	die "/etc/dracut.conf.d/99-celestial.conf is missing"
 
+# If a hibernation image is waiting in swap, changing the initramfs means the
+# root filesystem changed while that image held the old filesystem state.
+# Resuming it can corrupt Btrfs. Select the one-shot cold-boot GRUB entry with
+# noresume for the next boot: it never resumes the stale image, and the boot
+# guard discards the image, rebuilds the swap header and clears next_entry.
+MARKER=/etc/celestial/hibernate-image.pending
+GRUBENV=/boot/grub/grubenv
+GRUBCFG=/boot/grub/grub.cfg
+if [ -f "$MARKER" ]; then
+	[ -f "$GRUBCFG" ] || die "$GRUBCFG is missing; cannot schedule the cold boot"
+	grep -Eq "^[[:space:]]*menuentry.*--id([= ]+)[\"']?celestial-coldboot[\"']?([[:space:]]|$)" \
+		"$GRUBCFG" ||
+		die "the GRUB menu has no cold-boot entry; run update-grub first"
+	command -v grub-editenv >/dev/null 2>&1 || die "grub-editenv is not installed"
+	[ -f "$GRUBENV" ] || grub-editenv "$GRUBENV" create >/dev/null 2>&1 || true
+	grub-editenv "$GRUBENV" set next_entry=celestial-coldboot ||
+		die "cannot write $GRUBENV"
+	say "pending hibernation image found; the next boot will be cold and discard it"
+fi
+
 found=0
 for dir in /lib/modules/*; do
 	[ -d "$dir" ] || continue

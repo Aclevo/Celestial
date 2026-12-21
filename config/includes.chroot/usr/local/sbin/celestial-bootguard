@@ -312,6 +312,9 @@ choose_fallback() {
 # stays usable after such a boot. Only swap files are handled here; a swap
 # partition is left alone.
 discard_hibernation_image() {
+	# A pending image marker means the root changed while an image waited.
+	# It is cleared on every installed boot; the snapshot root may be read-only.
+	rm -f /etc/celestial/hibernate-image.pending 2>/dev/null || true
 	sf=
 	if [ -r /etc/celestial/fast-startup.conf ]; then
 		sf=$(sed -n 's/^SWAPFILE=//p' /etc/celestial/fast-startup.conf | head -1)
