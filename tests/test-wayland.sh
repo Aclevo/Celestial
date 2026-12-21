@@ -90,6 +90,21 @@ for unit in plasma-ksmserver plasma-kaccess plasma-xembedsniproxy \
 		bad "$unit has no no-X-display condition"
 	fi
 done
+# The splash screen picks the Wayland Qt platform when WAYLAND_DISPLAY is set.
+KSPLASH=$TREE/usr/local/bin/celestial-ksplash
+if [ -x "$KSPLASH" ] && grep -q 'QT_QPA_PLATFORM=wayland' "$KSPLASH" &&
+	grep -qx 'ExecStart=/usr/local/bin/celestial-ksplash' \
+		"$TREE/etc/systemd/user/plasma-ksplash.service.d/10-celestial-wayland.conf"; then
+	ok "Plasma splash screen uses Wayland on a Wayland session"
+else
+	bad "Plasma splash screen still forces the xcb platform"
+fi
+SPLASH=$TREE/usr/share/plasma/look-and-feel/org.kde.oxygen/contents/splash/Splash.qml
+if [ -f "$SPLASH" ] && ! grep -q 'bottomRect' "$SPLASH"; then
+	ok "Oxygen splash screen no longer references undefined bottomRect"
+else
+	bad "Oxygen splash screen still has the bottomRect ReferenceError"
+fi
 
 # ---- Celestial apps and helpers under Wayland ------------------------------
 HUB=$TREE/usr/local/bin/celestial-hub
@@ -212,6 +227,9 @@ paths = [
     "etc/systemd/user/plasma-kaccess.service.d/10-celestial-no-xwayland.conf",
     "etc/systemd/user/plasma-xembedsniproxy.service.d/10-celestial-no-xwayland.conf",
     "etc/systemd/user/plasma-gmenudbusmenuproxy.service.d/10-celestial-no-xwayland.conf",
+    "etc/systemd/user/plasma-ksplash.service.d/10-celestial-wayland.conf",
+    "usr/local/bin/celestial-ksplash",
+    "usr/share/plasma/look-and-feel/org.kde.oxygen/contents/splash/Splash.qml",
     "etc/xdg/kwinrc",
     "var/lib/sddm/state.conf",
     "usr/local/bin/celestial-hub",

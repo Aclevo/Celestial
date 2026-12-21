@@ -446,10 +446,13 @@ spec = importlib.util.spec_from_loader("iso_update", loader)
 iso = importlib.util.module_from_spec(spec)
 loader.exec_module(iso)
 for rel in ("usr/local/bin/celestial-hub",
+            "usr/local/bin/celestial-ksplash",
             "usr/local/sbin/celestial-hub-helper",
             "usr/share/applications/celestial-hub.desktop",
             "etc/skel/Desktop/celestial-hub.desktop",
-            "usr/share/icons/hicolor/scalable/apps/celestial-hub.svg"):
+            "usr/share/icons/hicolor/scalable/apps/celestial-hub.svg",
+            "etc/systemd/user/plasma-ksplash.service.d/10-celestial-wayland.conf",
+            "usr/share/plasma/look-and-feel/org.kde.oxygen/contents/splash/Splash.qml"):
     check(not iso.denied(rel), "ISO update delivers /%s" % rel)
 PY
 

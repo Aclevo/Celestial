@@ -1,0 +1,9 @@
+#!/bin/sh
+# Celestial: start the Plasma splash screen on the session's own platform.
+# On a Wayland session with XWayland off there is no DISPLAY; ksplashqml would
+# otherwise try the xcb platform plugin and crash. On X11 it keeps the default.
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+	QT_QPA_PLATFORM=wayland
+	export QT_QPA_PLATFORM
+fi
+exec /usr/bin/ksplashqml "$@"
