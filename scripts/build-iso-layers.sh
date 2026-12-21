@@ -150,6 +150,10 @@ splash_key() {
 		find config/includes.chroot/etc/plymouth/plymouthd.conf \
 			config/includes.chroot/usr/share/plymouth/plymouthd.defaults \
 			config/includes.chroot/usr/share/plymouth/themes/celestial \
+			config/includes.chroot/usr/local/sbin/celestial-plymouth-log \
+			config/includes.chroot/etc/initramfs-tools/hooks/celestial-plymouth-log \
+			config/includes.chroot/etc/initramfs-tools/scripts/init-premount/celestial-plymouth-log \
+			config/includes.chroot/etc/systemd/system/plymouth-start.service.d/20-celestial-plymouth-log.conf \
 			-type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) |
 		sha256sum | cut -d' ' -f1
 }
@@ -174,6 +178,14 @@ refresh_initrd_splash() {
 		"$tree/etc/plymouth/plymouthd.conf"
 	install -D -m 0644 config/includes.chroot/usr/share/plymouth/plymouthd.defaults \
 		"$tree/usr/share/plymouth/plymouthd.defaults"
+	install -D -m 0755 config/includes.chroot/usr/local/sbin/celestial-plymouth-log \
+		"$tree/usr/local/sbin/celestial-plymouth-log"
+	install -D -m 0755 config/includes.chroot/etc/initramfs-tools/hooks/celestial-plymouth-log \
+		"$tree/etc/initramfs-tools/hooks/celestial-plymouth-log"
+	install -D -m 0755 config/includes.chroot/etc/initramfs-tools/scripts/init-premount/celestial-plymouth-log \
+		"$tree/etc/initramfs-tools/scripts/init-premount/celestial-plymouth-log"
+	install -D -m 0644 config/includes.chroot/etc/systemd/system/plymouth-start.service.d/20-celestial-plymouth-log.conf \
+		"$tree/etc/systemd/system/plymouth-start.service.d/20-celestial-plymouth-log.conf"
 	prepare_initrd "$tree" "$BASEINITRD.new"
 	mv -f "$BASEINITRD.new" "$BASEINITRD"
 	rm -rf "$tree"

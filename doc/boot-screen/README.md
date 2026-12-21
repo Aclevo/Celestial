@@ -48,7 +48,12 @@ screen.
   `plymouthd` or fall back to hex boxes. The root filesystem also carries the
   `Plymouth.ttf` and `Plymouth-monospace.ttf` font links that the initrd
   Plymouth hook creates, so Pango can still open the fonts after the root
-  switch. A systemd service starts the helper early in boot; drop-ins on
+  switch. The helper also runs in the initramfs as soon as Plymouth starts
+  (systemd drop-in `plymouth-start.service.d/20-celestial-plymouth-log.conf`
+  for the installed dracut initrd and the initramfs-tools hook
+  `etc/initramfs-tools/hooks/celestial-plymouth-log` for the live initrd). It
+  feeds `dmesg` rows there, so pressing L early in boot shows real kernel
+  lines. A systemd service starts the root helper for the journal; drop-ins on
   `plymouth-halt`, `plymouth-reboot` and `plymouth-poweroff` start it again
   for the shutdown/reboot splash.
 

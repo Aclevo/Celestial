@@ -1,0 +1,15 @@
+#!/bin/sh
+# Start the Celestial Plymouth log feed after Plymouth starts in the live
+# initramfs.  The helper reads dmesg there and stops after the root switch.
+PREREQ="plymouth"
+prereqs()
+{
+	echo "$PREREQ"
+}
+case $1 in
+prereqs)
+	prereqs
+	exit 0
+	;;
+esac
+/usr/local/sbin/celestial-plymouth-log --initrd --detach
