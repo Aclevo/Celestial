@@ -202,12 +202,14 @@ root_action() {
 	# root_action ACTION [ARG...]
 	act=$1
 	shift
-	if [ "$(id -u)" = 0 ]; then
-		"$HELPER" "$act" "$@"
-		return $?
-	fi
+	# Check --dry-run first: a root caller (recovery screen, root terminal)
+	# must not restart or reboot when it only asked for the plan.
 	if [ "$DRY" = 1 ]; then
 		"$HELPER" "$act" --dry-run "$@"
+		return $?
+	fi
+	if [ "$(id -u)" = 0 ]; then
+		"$HELPER" "$act" "$@"
 		return $?
 	fi
 	if ! command -v pkexec >/dev/null 2>&1; then

@@ -137,6 +137,16 @@ if printf '%s' "$ui" | grep -q 'HOOK: Celestial Recovery'; then
 else
 	fail "the recovery hook is not marked"
 fi
+# --dry-run must be checked before the root shortcut, or a root caller runs
+# the real restart instead of printing the plan.
+root_fn=$(printf '%s\n' "$ui" | sed -n '/^root_action()/,/^}/p')
+dry_line=$(printf '%s\n' "$root_fn" | grep -n 'DRY" = 1' | head -1 | cut -d: -f1)
+id_line=$(printf '%s\n' "$root_fn" | grep -n 'id -u' | head -1 | cut -d: -f1)
+if [ -n "$dry_line" ] && [ -n "$id_line" ] && [ "$dry_line" -lt "$id_line" ]; then
+	pass "root_action checks --dry-run before the root shortcut"
+else
+	fail "root_action runs root actions without checking --dry-run"
+fi
 
 for needle in 'systemctl restart sddm' 'systemctl soft-reboot' \
 	'systemctl reboot' 'kexec_bin' ' -l "$kimage"' ' -e' 'BOOT_IMAGE=' \
