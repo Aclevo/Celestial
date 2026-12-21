@@ -120,6 +120,12 @@ def child_proc(argv, timeout=120):
         return 'i: %s failed: %s' % (argv[0], exc)
 
 
+def locked_child(argv, timeout=120):
+    """Run a helper that uses the shared mounts under the task lock."""
+    return child_proc(['/usr/bin/flock', '-w', '300', LOCK] + argv,
+                      timeout=timeout)
+
+
 class Recovery:
     def __init__(self):
         os.makedirs('/run/celestial-recovery', exist_ok=True)
@@ -829,7 +835,7 @@ class Recovery:
                          'Yes, restart now', self.reboot_to_firmware)
 
     def reboot_to_firmware(self):
-        child_proc([TARGET_HELPER, 'umount'], timeout=60)
+        locked_child([TARGET_HELPER, 'umount'], timeout=60)
         argv = ['/usr/bin/systemctl', '--no-block', 'reboot']
         if os.path.isdir('/sys/firmware/efi'):
             argv.append('--firmware-setup')
@@ -1079,8 +1085,8 @@ class Recovery:
         threading.Thread(target=self.load_snapshots, daemon=True).start()
 
     def load_snapshots(self):
-        out = child_proc([TARGET_HELPER, 'snapshots', self.target['TARGET']],
-                         timeout=300)
+        out = locked_child([TARGET_HELPER, 'snapshots', self.target['TARGET']],
+                           timeout=300)
         GLib.idle_add(self.snapshots_loaded, out)
 
     def snapshots_loaded(self, text):
@@ -1454,7 +1460,7 @@ class Recovery:
         if len(self.candidates) == 1:
             dev = self.candidates[0]['TARGET']
         if dev:
-            out = child_proc([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
+            out = locked_child([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
             top = None
             for line in out.splitlines():
                 if line.startswith('TOP='):
@@ -1487,7 +1493,7 @@ class Recovery:
                                  'It keeps one after its first boot.'))
             else:
                 rows.append(('Installed system', out))
-            child_proc([TARGET_HELPER, 'umount'], timeout=120)
+            locked_child([TARGET_HELPER, 'umount'], timeout=120)
         GLib.idle_add(self.logs_loaded, rows)
 
     def logs_loaded(self, rows):
@@ -1546,7 +1552,7 @@ class Recovery:
                     '/var/log/celestial-crash/ are not available.')
             GLib.idle_add(self.crashes_loaded, rows, note)
             return
-        out = child_proc([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
+        out = locked_child([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
         top = None
         for line in out.splitlines():
             if line.startswith('TOP='):
@@ -1614,7 +1620,7 @@ class Recovery:
                         '/var/log/celestial-crash/. Read from a read-only '
                         'mount.' % (len(reports),
                                     'a meta file' if meta else 'no meta file'))
-        child_proc([TARGET_HELPER, 'umount'], timeout=120)
+        locked_child([TARGET_HELPER, 'umount'], timeout=120)
         GLib.idle_add(self.crashes_loaded, rows, note)
 
     def crashes_loaded(self, rows, note):
@@ -1709,7 +1715,7 @@ class Recovery:
     def power(self, what):
         if self.busy:
             return
-        child_proc([TARGET_HELPER, 'umount'], timeout=60)
+        locked_child([TARGET_HELPER, 'umount'], timeout=60)
         # A normal reboot uses the Restart options root helper when it is
         # installed (this screen already runs as root); poweroff has no
         # helper action and stays on systemctl.
@@ -1727,7 +1733,7 @@ class Recovery:
         if self.busy:
             # Keep the window open until the running task finishes.
             return True
-        child_proc([TARGET_HELPER, 'umount'], timeout=60)
+        locked_child([TARGET_HELPER, 'umount'], timeout=60)
         return False
 
     def run(self):

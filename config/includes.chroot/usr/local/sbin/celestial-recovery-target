@@ -144,7 +144,13 @@ ensure_target() { # ensure_target DEVICE - refuse anything "find" would not offe
 }
 
 cmd_find() {
-	mkdir -p "$BASE"
+	mkdir -p "$BASE" /run/lock
+	# A second scan (another screen or a repeated "Check again") would remove
+	# the other scan's probe mounts and could report the disk as missing.
+	exec 9>/run/lock/celestial-recovery-find.lock
+	if command -v flock >/dev/null 2>&1; then
+		flock -w 300 9 || die "another disk scan is still running"
+	fi
 	clean_probes
 	live=$(live_device)
 	if [ -n "$live" ]; then
@@ -347,6 +353,10 @@ cmd_rollback() {
 		else
 			say "warning: cannot clear the one-shot boot entry"
 		fi
+		for v in recordfail celestial_recordfail_count celestial_prev_fail_count; do
+			grub-editenv "$TOP/@/boot/grub/grubenv" unset "$v" \
+				>/dev/null 2>&1 || true
+		done
 	fi
 	printf 'ROLLBACK=%s\n' "$num"
 }
