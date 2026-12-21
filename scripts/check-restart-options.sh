@@ -110,6 +110,7 @@ ui=$(cat_of /usr/bin/celestial-restart-options)
 helper=$(cat_of /usr/libexec/celestial-restart-helper)
 
 for needle in 'plasma-plasmashell.service' 'kquitapp6 plasmashell' 'kstart plasmashell' \
+	'old_pids=' 'pkill -9' 'The Plasma shell did not restart' \
 	'pkexec' '/usr/libexec/celestial-restart-helper' 'kdialog'; do
 	if printf '%s' "$ui" | grep -Fq -- "$needle"; then
 		pass "the menu handles '$needle'"

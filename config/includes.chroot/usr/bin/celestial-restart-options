@@ -167,19 +167,39 @@ Running apps stay open. The panel and widgets reload, and tray icons can take a 
 		fi
 	fi
 
-	# Fallback: the user service is missing or refused to restart.
+	# Fallback: the user service is missing or refused to restart. Remember the
+	# old PIDs: a slow exit under load can leave the old shell running, and the
+	# user must not be told it restarted unless a new shell really appeared.
+	old_pids=$(pgrep -u "$uid" -x plasmashell 2>/dev/null | tr '\n' ' ')
+	plasma_gone() {
+		p=$(pgrep -u "$uid" -x plasmashell 2>/dev/null | head -n 1)
+		if [ -n "$p" ]; then
+			case " $old_pids " in
+			*" $p "*) return 1 ;;
+			esac
+		fi
+		return 0
+	}
 	if command -v kquitapp6 >/dev/null 2>&1; then
 		kquitapp6 plasmashell >/dev/null 2>&1 || true
 	else
 		pkill -u "$uid" -x plasmashell >/dev/null 2>&1 || true
 	fi
 	i=0
-	while [ "$i" -lt 40 ] && pgrep -u "$uid" -x plasmashell >/dev/null 2>&1; do
+	while [ "$i" -lt 40 ] && ! plasma_gone; do
 		sleep 0.25
 		i=$((i + 1))
 	done
-	if pgrep -u "$uid" -x plasmashell >/dev/null 2>&1; then
+	if ! plasma_gone; then
 		pkill -u "$uid" -x plasmashell >/dev/null 2>&1 || true
+		i=0
+		while [ "$i" -lt 20 ] && ! plasma_gone; do
+			sleep 0.25
+			i=$((i + 1))
+		done
+	fi
+	if ! plasma_gone; then
+		pkill -9 -u "$uid" -x plasmashell >/dev/null 2>&1 || true
 		sleep 1
 	fi
 	if command -v kstart >/dev/null 2>&1; then
@@ -187,14 +207,18 @@ Running apps stay open. The panel and widgets reload, and tray icons can take a 
 	else
 		nohup plasmashell >/dev/null 2>&1 &
 	fi
-	sleep 2
-	if pgrep -u "$uid" -x plasmashell >/dev/null 2>&1; then
+	i=0
+	while [ "$i" -lt 120 ] && ! plasma_gone; do
+		sleep 0.25
+		i=$((i + 1))
+	done
+	if plasma_gone && pgrep -u "$uid" -x plasmashell >/dev/null 2>&1; then
 		notify "Plasma shell restarted with kquitapp6 and kstart.
 
 Running apps stay open. The panel and widgets reload, and tray icons can take a few seconds to come back."
 		return 0
 	fi
-	report_error "The Plasma shell did not come back. Open a terminal and run 'kstart plasmashell' or log out and back in."
+	report_error "The Plasma shell did not restart. Save your work, then log out and back in."
 	return 1
 }
 
