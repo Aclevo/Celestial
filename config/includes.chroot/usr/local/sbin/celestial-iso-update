@@ -47,6 +47,7 @@ LAYERS = (
     "60-state",
 )
 STATE_REL = "var/lib/celestial/iso-update.json"
+JOURNAL_REL = "var/lib/celestial/iso-update.journal.json"
 LIVE_MEDIUM = "/run/live/medium"
 TARGET_HELPER = "/usr/local/sbin/celestial-recovery-target"
 UPDATE_BASE = "/run/celestial-iso-update"
@@ -836,6 +837,62 @@ def ensure_parents(root, rel, dirs):
         os.chmod(path, dirs.get(current, 0o755))
 
 
+def read_journal(root):
+    path = os.path.join(root, JOURNAL_REL)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_journal(root, source, installed_info, snapshot, state_path):
+    path = os.path.join(root, JOURNAL_REL)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + f".tmp.{os.getpid()}"
+    payload = {
+        "format": 1,
+        "status": "in-progress",
+        "from_version": installed_info["version"],
+        "to_version": source["version"]["version"],
+        "source": source["display"],
+        "snapshot": str(snapshot),
+        "state_file": STATE_REL,
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    try:
+        dfd = os.open(os.path.dirname(path), os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def clear_journal(root):
+    path = os.path.join(root, JOURNAL_REL)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    try:
+        dfd = os.open(os.path.dirname(path), os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
 def state_payload(source, installed_info, snapshot, entries, plan):
     return {
         "format": 1,
@@ -886,6 +943,11 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
     snapshot = target.snapshot_fn(description)
     print(f"SNAPSHOT_TAKEN={snapshot}")
     print(f"celestial-iso-update: snapshot {snapshot} taken: {description}")
+    state_path = os.path.join(root, STATE_REL)
+    # Write the journal before the first file changes. If the machine loses
+    # power during the update, the next boot finds it and reports the
+    # snapshot that holds the full rollback point.
+    write_journal(root, source, installed_info, snapshot, state_path)
 
     backup_dir = tempfile.mkdtemp(prefix="backup.", dir=stage)
     entries = plan["entries"]
@@ -928,13 +990,13 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
                 os.unlink(dst)
 
         state = state_payload(source, installed_info, snapshot, entries, plan)
-        state_path = os.path.join(root, STATE_REL)
         os.makedirs(os.path.dirname(state_path), exist_ok=True)
         tmp_state = state_path + f".tmp.{os.getpid()}"
         with open(tmp_state, "w", encoding="utf-8") as fh:
             json.dump(state, fh, indent=1, sort_keys=True)
             fh.write("\n")
         os.replace(tmp_state, state_path)
+        clear_journal(root)
     except BaseException as exc:
         restored = True
         try:
@@ -948,10 +1010,12 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
             file=sys.stderr,
         )
         if restored:
+            clear_journal(root)
             print("celestial-iso-update: changed files were restored from backup",
                   file=sys.stderr)
         else:
-            print("celestial-iso-update: WARNING: backup restore was incomplete",
+            print("celestial-iso-update: WARNING: backup restore was incomplete; "
+                  "the journal is kept for the next boot",
                   file=sys.stderr)
         print(
             f"celestial-iso-update: snapshot {snapshot} is the full rollback point:",

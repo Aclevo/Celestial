@@ -175,6 +175,18 @@ check(state["version"] == "5.2.2" and state["snapshot"] == "42"
 check("SNAPSHOT_TAKEN=42" in out.getvalue()
       and "celestial-snapshot-rollback 42" in out.getvalue(),
       "apply prints the snapshot number and rollback command")
+check(not os.path.exists(os.path.join(root, mod.JOURNAL_REL)),
+      "apply removes the update journal when it succeeds")
+
+# A journal left by a power cut is readable and names the snapshot.
+mod.write_journal(root, source, installed, "99", os.path.join(root, mod.STATE_REL))
+journal = mod.read_journal(root)
+check(journal and journal["snapshot"] == "99" and journal["status"] == "in-progress"
+      and journal["from_version"] == "5.2.1" and journal["to_version"] == "5.2.2",
+      "the update journal records the snapshot and versions")
+mod.clear_journal(root)
+check(not os.path.exists(os.path.join(root, mod.JOURNAL_REL)),
+      "clear_journal removes the update journal")
 
 # Failed apply restores the files it wrote.
 stage3 = os.path.join(tmp, "layer-5.2.3")
@@ -210,6 +222,29 @@ check(open(os.path.join(root, "usr/local/bin/celestial-demo")).read() == "new\n"
 check("SNAPSHOT_TAKEN" not in err.getvalue() and "snapshot 43" in err.getvalue()
       and "celestial-snapshot-rollback 43" in err.getvalue(),
       "failure prints the snapshot number and rollback command")
+check(not os.path.exists(os.path.join(root, mod.JOURNAL_REL)),
+      "a clean failure and restore removes the update journal")
+
+# A failed restore keeps the journal so the next boot can report it.
+os.makedirs(blocked, exist_ok=True)
+saved_restore = mod.restore_backup
+def broken_restore(*args, **kwargs):
+    raise OSError("simulated restore failure")
+mod.restore_backup = broken_restore
+try:
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        try:
+            mod.apply_plan(plan3, stage3, root, Target3(),
+                           {"version": {"version": "5.2.3", "codename": "trixie"},
+                            "display": "test ISO"}, installed)
+        except SystemExit:
+            pass
+finally:
+    mod.restore_backup = saved_restore
+journal = mod.read_journal(root)
+check(journal and journal["snapshot"] == "43",
+      "an interrupted restore keeps the update journal for the next boot")
+mod.clear_journal(root)
 os.chmod(blocked, 0o755)
 
 # Source discovery and layer extraction with a real squashfs.

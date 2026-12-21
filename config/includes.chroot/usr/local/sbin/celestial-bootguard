@@ -26,6 +26,7 @@ STATE_DIR=/var/log/celestial-bootguard
 STATE=$STATE_DIR/state
 GRUBENV=/boot/grub/grubenv
 GRUBCFG=/boot/grub/grub.cfg
+ISO_JOURNAL=/var/lib/celestial/iso-update.journal.json
 SNAPSHOTS=/.snapshots
 RECOVERY_ID=celestial-recovery
 MAX_FAILED=2
@@ -320,6 +321,16 @@ write_notice() {
 
 # ---------------------------------------------------------------- commands
 
+check_iso_journal() {
+	[ -r "$ISO_JOURNAL" ] || return 0
+	_snap=$(sed -n 's/.*"snapshot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ISO_JOURNAL" | head -1)
+	_from=$(sed -n 's/.*"from_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ISO_JOURNAL" | head -1)
+	_to=$(sed -n 's/.*"to_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ISO_JOURNAL" | head -1)
+	_msg="Incomplete ISO update${_from:+ $_from}${_to:+ to $_to} was interrupted. Snapshot ${_snap:-unknown} is the rollback point. Restore it from Celestial Recovery, or run celestial-iso-update again."
+	log "$_msg"
+	write_notice "$_msg"
+}
+
 cmd_record() {
 	ROOT_SUBVOL=$(root_subvol)
 	ROOT_SNAP=$(snapshot_number_of_root "$ROOT_SUBVOL")
@@ -328,6 +339,7 @@ cmd_record() {
 	if is_live || is_recovery; then
 		exit 0
 	fi
+	check_iso_journal
 	if [ "$ROOT_SUBVOL" != "@" ] && [ -z "$ROOT_SNAP" ]; then
 		log "root is '${ROOT_SUBVOL:-unknown}', not @ or a snapshot; skipping"
 		exit 0
@@ -563,6 +575,12 @@ cmd_status() {
 	printf 'newest_good_snapshot=%s\n' "$(newest_good_snapshot || echo none)"
 	printf 'fallback_entry=%s\n' "$(choose_fallback 2>/dev/null || echo none)"
 	printf 'state_file=%s\n' "$STATE"
+	if [ -r "$ISO_JOURNAL" ]; then
+		printf 'iso_update_pending=yes\n'
+		printf 'iso_update_snapshot=%s\n' "$(sed -n 's/.*"snapshot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ISO_JOURNAL" | head -1)"
+	else
+		printf 'iso_update_pending=no\n'
+	fi
 }
 
 case ${1:-} in
