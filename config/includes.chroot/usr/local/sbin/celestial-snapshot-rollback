@@ -84,6 +84,36 @@ else
 	}
 fi
 
+JOURNAL="$TOP/@.rollback-journal"
+# Recover from a power loss right around the two renames. The journal lives on
+# the top level, outside @. If @ is missing and the prepared root is still
+# there, complete the swap; if @ is present and a prepared root is left over,
+# the swap did not happen, so delete the leftover copy.
+if [ -f "$JOURNAL" ]; then
+	new_name=$(sed -n 's/^new=//p' "$JOURNAL" | head -1)
+	case $new_name in '' | */* | *..*) new_name= ;; esac
+	case $new_name in @.rollback-new-*) ;;
+	*) new_name= ;; esac
+	if [ ! -d "$TOP/@" ] && [ -n "$new_name" ] && [ -d "$TOP/$new_name" ]; then
+		if mv "$TOP/$new_name" "$TOP/@"; then
+			sync
+			rm -f "$JOURNAL"
+			sync
+			echo "celestial-snapshot-rollback: completed interrupted rollback from $new_name"
+		else
+			echo "celestial-snapshot-rollback: cannot complete interrupted rollback from $new_name" >&2
+			exit 1
+		fi
+	elif [ -d "$TOP/@" ] && [ -n "$new_name" ] && [ -d "$TOP/$new_name" ]; then
+		btrfs subvolume delete "$TOP/$new_name" >/dev/null 2>&1 || true
+		rm -f "$JOURNAL"
+		sync
+	elif [ -d "$TOP/@" ]; then
+		rm -f "$JOURNAL"
+		sync
+	fi
+fi
+
 [ -d "$TOP/@" ] || {
 	echo "celestial-snapshot-rollback: $TOP has no @ subvolume" >&2
 	exit 1
@@ -110,14 +140,30 @@ has_boot_pair() { # has_boot_pair SNAPSHOT_DIR
 }
 
 clear_next_entry() { # clear_next_entry GRUBENV_FILE
-	[ -f "$1" ] || return 0
+	_f=$1
+	[ -d "${_f%/*}" ] || return 0
 	if ! command -v grub-editenv >/dev/null 2>&1; then
-		echo "celestial-snapshot-rollback: warning: grub-editenv not found; cannot clear next_entry in $1" >&2
+		echo "celestial-snapshot-rollback: warning: grub-editenv not found; cannot clear next_entry in $_f" >&2
 		return 0
 	fi
-	grub-editenv "$1" list 2>/dev/null | grep -q '^next_entry=' || return 0
-	grub-editenv "$1" unset next_entry >/dev/null 2>&1 ||
-		echo "celestial-snapshot-rollback: warning: cannot clear next_entry in $1" >&2
+	# A symlink or corrupt/truncated GRUB environment cannot be trusted: do
+	# not write through it and do not leave it in the restored root. Recreate
+	# a valid empty block, which has no next_entry, then unset any real value.
+	if [ -L "$_f" ]; then
+		rm -f "$_f"
+	elif [ -f "$_f" ] && { [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -ne 1024 ] ||
+		! grub-editenv "$_f" list >/dev/null 2>&1; }; then
+		rm -f "$_f"
+	fi
+	if [ ! -e "$_f" ]; then
+		grub-editenv "$_f" create >/dev/null 2>&1 || {
+			echo "celestial-snapshot-rollback: warning: cannot create a valid GRUB environment at $_f" >&2
+			return 0
+		}
+	fi
+	grub-editenv "$_f" list 2>/dev/null | grep -q '^next_entry=' || return 0
+	grub-editenv "$_f" unset next_entry >/dev/null 2>&1 ||
+		echo "celestial-snapshot-rollback: warning: cannot clear next_entry in $_f" >&2
 }
 
 mark_rollback_good() { # mark_rollback_good TOP SNAPSHOT_NUMBER
@@ -130,24 +176,71 @@ mark_rollback_good() { # mark_rollback_good TOP SNAPSHOT_NUMBER
 		fi
 	done
 	[ -n "$_state" ] || return 0
-	command -v celestial-bootguard >/dev/null 2>&1 || return 0
+	# sudo's secure_path does not include /usr/local/sbin, so look for the
+	# helper there explicitly instead of relying on PATH.
+	if [ -x /usr/local/sbin/celestial-bootguard ]; then
+		_bg=/usr/local/sbin/celestial-bootguard
+	elif command -v celestial-bootguard >/dev/null 2>&1; then
+		_bg=$(command -v celestial-bootguard)
+	else
+		return 0
+	fi
 	CELESTIAL_BOOTGUARD_STATE="$_state" \
 		CELESTIAL_SNAPSHOTS_DIR="$1/@snapshots" \
-		celestial-bootguard rollback-good "$2" >/dev/null 2>&1 || true
+		"$_bg" rollback-good "$2" >/dev/null 2>&1 || true
 }
 
-STAMP=$(date +%Y%m%d-%H%M%S)
+STAMP=$(date +%Y%m%d-%H%M%S)-$$
+SAFETY="$TOP/@.before-rollback-$STAMP"
+OLD="$TOP/@.rolledback-$STAMP"
+NEW_NAME="@.rollback-new-$STAMP"
+NEW="$TOP/$NEW_NAME"
 # Keep the current root and a read-only copy before changing anything.
-btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP"
-mv "$TOP/@" "$TOP/@.rolledback-$STAMP"
-btrfs subvolume snapshot "$TOP/@snapshots/$N/snapshot" "$TOP/@"
+btrfs subvolume snapshot -r "$TOP/@" "$SAFETY" || {
+	echo "celestial-snapshot-rollback: cannot create the safety copy $SAFETY" >&2
+	exit 1
+}
+# Build the restored root under a temporary name while @ is still complete.
+# The two renames below then happen back to back in one Btrfs transaction, so
+# a power loss leaves either the old @ or the restored @ bootable instead of
+# spending the whole snapshot time with no @ at all.
+btrfs subvolume snapshot "$TOP/@snapshots/$N/snapshot" "$NEW" || {
+	echo "celestial-snapshot-rollback: cannot create the restored root" >&2
+	exit 1
+}
+if [ ! -d "$NEW/etc" ]; then
+	echo "celestial-snapshot-rollback: prepared root $NEW is incomplete" >&2
+	exit 1
+fi
 # The restored root brings the snapshot's /boot/grub/grubenv. A one-shot
 # next_entry saved in it (for example a fallback entry armed by the boot
 # guard) must not fire on the first boot of the restored root.
-clear_next_entry "$TOP/@/boot/grub/grubenv"
-# The boot guard recorded a snapshot boot as pending; now that the snapshot is
-# @ and its rollback succeeded, mark it good and reset the failed-boot state.
+clear_next_entry "$NEW/boot/grub/grubenv"
+# The boot guard recorded a snapshot boot as pending; mark the snapshot good
+# and reset the failed-boot state before the swap so the first boot of the
+# restored root cannot count as another failed boot.
 mark_rollback_good "$TOP" "$N"
+sync
+printf 'snapshot=%s\nnew=%s\nold=%s\n' "$N" "$NEW_NAME" "${OLD##*/}" > "$JOURNAL" || {
+	echo "celestial-snapshot-rollback: cannot write $JOURNAL" >&2
+	exit 1
+}
+sync
+if ! mv "$TOP/@" "$OLD"; then
+	rm -f "$JOURNAL"
+	sync
+	echo "celestial-snapshot-rollback: cannot move the old @ aside" >&2
+	exit 1
+fi
+if ! mv "$NEW" "$TOP/@"; then
+	mv "$TOP/$OLD" "$TOP/@" 2>/dev/null || true
+	rm -f "$JOURNAL"
+	sync
+	echo "celestial-snapshot-rollback: cannot activate the restored root; old @ kept" >&2
+	exit 1
+fi
+sync
+rm -f "$JOURNAL"
 sync
 
 cat <<EOF

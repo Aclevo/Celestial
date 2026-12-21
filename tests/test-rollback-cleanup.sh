@@ -80,6 +80,9 @@ cat >"$top/@snapshots/7/snapshot/boot/grub/grubenv" <<'EOF'
 next_entry=celestial-recovery
 saved_entry=0
 EOF
+# A real GRUB environment block is 1024 bytes; pad the fake block to match.
+_g=$(wc -c <"$top/@snapshots/7/snapshot/boot/grub/grubenv")
+head -c $((1024 - _g)) /dev/zero | tr '\0' '\n' >>"$top/@snapshots/7/snapshot/boot/grub/grubenv"
 cat >"$top/@log/celestial-bootguard/state" <<'EOF'
 attempts=2
 pending=1
