@@ -50,14 +50,34 @@ N=$1
 	exit 1
 }
 
+# The @ name can be listed from the top-level tree even when the @ tree is
+# damaged and stat/lookup of the path fails with an I/O error.
+has_top_name() { # has_top_name TOP NAME
+	ls -1 "$1" 2>/dev/null | grep -qx "$2"
+}
+rename_path() { # rename_path SRC DST (rename syscall does not read SRC tree)
+	if command -v python3 >/dev/null 2>&1; then
+		python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' \
+			"$1" "$2"
+	else
+		mv "$1" "$2"
+	fi
+}
+missing_snapshot() { # missing_snapshot TOP NAME
+	if [ -d "$1/@snapshots" ] && has_top_name "$1/@snapshots" "$2"; then
+		echo "celestial-snapshot-rollback: snapshot $2 is damaged or unreadable" >&2
+	else
+		echo "celestial-snapshot-rollback: $1 has no snapshot $2" >&2
+	fi
+	exit 1
+}
+
 if [ -n "$TOP_OPT" ]; then
 	# The recovery screen mounted the top level already. Check that it is a
 	# Celestial top level before anything is renamed.
 	TOP=$TOP_OPT
-	[ -d "$TOP/@snapshots" ] && [ -d "$TOP/@snapshots/$N/snapshot" ] || {
-		echo "celestial-snapshot-rollback: $TOP has no snapshot $N" >&2
-		exit 1
-	}
+	[ -d "$TOP/@snapshots" ] && [ -d "$TOP/@snapshots/$N/snapshot" ] ||
+		missing_snapshot "$TOP" "$N"
 else
 	root_src=$(findmnt -no SOURCE / | sed 's/\[.*//')
 	root_sub=$(findmnt -no OPTIONS / | sed -n 's/.*subvol=\([^,]*\).*/\1/p')
@@ -83,20 +103,6 @@ else
 		exit 1
 	}
 fi
-
-# The @ name can be listed from the top-level tree even when the @ tree is
-# damaged and stat/lookup of the path fails with an I/O error.
-has_top_name() { # has_top_name TOP NAME
-	ls -1 "$1" 2>/dev/null | grep -qx "$2"
-}
-rename_path() { # rename_path SRC DST (rename syscall does not read SRC tree)
-	if command -v python3 >/dev/null 2>&1; then
-		python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' \
-			"$1" "$2"
-	else
-		mv "$1" "$2"
-	fi
-}
 
 HAD_OLD=0
 if has_top_name "$TOP" '@'; then

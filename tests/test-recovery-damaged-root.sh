@@ -94,6 +94,11 @@ grep -Fq 'damaged or incomplete; restore a snapshot' "$HELPER" &&
 	ok "recovery target warns about a damaged @" ||
 	bad "recovery target does not warn about a damaged @"
 
+# 9. A damaged snapshot is reported as damaged, not as missing.
+grep -Fq 'snapshot $2 is damaged or unreadable' "$ROLLBACK" &&
+	ok "rollback reports a damaged snapshot separately from a missing one" ||
+	bad "rollback calls a damaged snapshot missing"
+
 echo
 if [ "$fails" = 0 ]; then
 	echo "test-recovery-damaged-root: all checks passed"
