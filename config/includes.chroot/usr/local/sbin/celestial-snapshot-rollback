@@ -96,12 +96,12 @@ btrfs property get -t s "$SNAP" ro 2>/dev/null |
 	exit 1
 }
 KERNEL=$(ls -1 "$SNAP"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
-[ -n "$KERNEL" ] || {
+[ -n "$KERNEL" ] && [ -s "$KERNEL" ] || {
 	echo "celestial-snapshot-rollback: snapshot $N has no kernel" >&2
 	exit 1
 }
 KVER=${KERNEL##*/vmlinuz-}
-[ -f "$SNAP/boot/initrd.img-$KVER" ] || {
+[ -s "$SNAP/boot/initrd.img-$KVER" ] || {
 	echo "celestial-snapshot-rollback: snapshot $N has no initramfs for $KVER" >&2
 	exit 1
 }

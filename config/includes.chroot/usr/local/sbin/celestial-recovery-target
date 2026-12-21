@@ -235,9 +235,9 @@ cmd_snapshots() {
 		# "ro=true" honest.
 		restorable=no
 		_kernel=$(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
-		if [ -d "$snap/etc" ] && [ -n "$_kernel" ]; then
+		if [ -d "$snap/etc" ] && [ -s "$_kernel" ]; then
 			_kver=${_kernel##*/vmlinuz-}
-			if [ -f "$snap/boot/initrd.img-$_kver" ] &&
+			if [ -s "$snap/boot/initrd.img-$_kver" ] &&
 				[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
 				restorable=yes
 			fi

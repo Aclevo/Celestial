@@ -71,8 +71,8 @@ kernel_with_initrd() { # kernel_with_initrd SNAP
 	_snap=$1
 	for _k in $(ls -1 "$_snap"/boot/vmlinuz-* 2>/dev/null |
 		sed 's|.*/vmlinuz-||' | sort -V -r); do
-		[ -f "$_snap/boot/vmlinuz-$_k" ] || continue
-		[ -f "$_snap/boot/initrd.img-$_k" ] || continue
+		[ -s "$_snap/boot/vmlinuz-$_k" ] || continue
+		[ -s "$_snap/boot/initrd.img-$_k" ] || continue
 		printf '%s\n' "$_k"
 		return 0
 	done

@@ -146,6 +146,21 @@ out=$(run_rollback); rc=$?
 [ "$(cat "$TOP/@/marker" 2>/dev/null)" = old ] && pass "plain directory @ is untouched" || fail "plain directory @ was changed"
 check "$out" "not a btrfs subvolume" "non-subvolume message"
 
+# 8. A zero-byte initramfs is refused like a missing one.
+setup emptyinitrd
+truncate -s 0 "$TOP/@snapshots/1/snapshot/boot/initrd.img-6.1"
+out=$(run_rollback); rc=$?
+[ "$rc" != 0 ] && pass "empty initramfs snapshot is refused" || fail "empty initramfs snapshot was accepted"
+[ "$(cat "$TOP/@/marker" 2>/dev/null)" = old ] && pass "empty initramfs leaves @ intact" || fail "empty initramfs changed @"
+check "$out" "no initramfs" "empty initramfs message"
+
+# 9. A zero-byte kernel is refused.
+setup emptykernel
+truncate -s 0 "$TOP/@snapshots/1/snapshot/boot/vmlinuz-6.1"
+out=$(run_rollback); rc=$?
+[ "$rc" != 0 ] && pass "empty kernel snapshot is refused" || fail "empty kernel snapshot was accepted"
+check "$out" "no kernel" "empty kernel message"
+
 echo
 if [ "$FAIL" -eq 0 ]; then
 	echo "test-recovery-tools: OK ($PASS checks)"
