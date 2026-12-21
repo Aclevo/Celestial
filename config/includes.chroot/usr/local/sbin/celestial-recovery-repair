@@ -3,6 +3,7 @@
 #
 # usage: celestial-recovery-repair bootloader DEVICE
 #        celestial-recovery-repair filesystem DEVICE
+#        celestial-recovery-repair repair-filesystem DEVICE
 #        celestial-recovery-repair initramfs DEVICE
 #
 # The screen shows the device that celestial-recovery-target found and asks for
@@ -135,6 +136,33 @@ cmd_filesystem() {
 	fi
 }
 
+cmd_repair_filesystem() {
+	dev=$1
+	ensure_target "$dev"
+	"$TARGET" umount >/dev/null 2>&1 || true
+	say "target: installed system on $dev"
+	say "warning: btrfs check --repair can move files into lost+found"
+	say "running btrfs check --repair $dev (may take minutes; do not power off)"
+	if ! run btrfs check --repair "$dev"; then
+		die "btrfs check --repair failed; @ may still be unreadable"
+	fi
+	# btrfs check can exit 0 while the kernel still returns EIO for @ when it
+	# could not fix a damaged tree block. Check readability through the kernel
+	# before reporting success.
+	say "checking that the kernel can read @"
+	out=$("$TARGET" top "$dev" ro) ||
+		die "btrfs check --repair ran, but the disk cannot be mounted; no repair confirmed"
+	TOP=$(printf '%s\n' "$out" | sed -n 's/^TOP=//p' | head -1)
+	if [ -z "$TOP" ] || ! ls -1 "$TOP/@/etc" >/dev/null 2>&1 ||
+		! ls -1 "$TOP/@/boot" >/dev/null 2>&1; then
+		"$TARGET" umount >/dev/null 2>&1 || true
+		die "btrfs check --repair returned 0, but the kernel still cannot read @ (I/O error); no repair confirmed"
+	fi
+	"$TARGET" umount >/dev/null 2>&1 || true
+	say "btrfs check --repair finished and the kernel can read @"
+	say "check /lost+found for files that moved there"
+}
+
 cmd_initramfs() {
 	dev=$1
 	mount_root "$dev"
@@ -170,6 +198,7 @@ cmd_initramfs() {
 case ${1:-} in
 bootloader) shift; cmd_bootloader "${1:?usage: repair bootloader DEVICE}" ;;
 filesystem) shift; cmd_filesystem "${1:?usage: repair filesystem DEVICE}" ;;
+repair-filesystem) shift; cmd_repair_filesystem "${1:?usage: repair repair-filesystem DEVICE}" ;;
 initramfs) shift; cmd_initramfs "${1:?usage: repair initramfs DEVICE}" ;;
-*) die "usage: $0 bootloader|filesystem|initramfs DEVICE" ;;
+*) die "usage: $0 bootloader|filesystem|repair-filesystem|initramfs DEVICE" ;;
 esac

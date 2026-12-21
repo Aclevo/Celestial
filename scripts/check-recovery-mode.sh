@@ -647,11 +647,20 @@ for needle in 'grub-install' 'update-grub' 'dracut' 'celestial-initramfs' \
 		pass "the repair helper handles '$needle'" ||
 		fail "the repair helper does not handle '$needle'"
 done
-# The words "btrfs check --repair" appear in a comment on purpose; what must
-# not exist is a line that runs it.
-printf '%s' "$repair" | grep -qE '^[[:space:]]*(run )?btrfs check --repair' &&
-	fail "the repair helper runs btrfs check --repair" ||
-	pass "the repair helper runs no destructive btrfs check --repair"
+# btrfs check --repair is only in the explicit repair-filesystem command, has
+# a strong lost+found warning, and must confirm that the kernel can read @.
+printf '%s' "$repair" | grep -Fq -- 'repair-filesystem)' &&
+	pass "the repair helper has an explicit repair-filesystem command" ||
+	fail "the repair helper has no explicit repair-filesystem command"
+printf '%s' "$repair" | grep -Fq -- 'can move files into lost+found' &&
+	pass "the repair helper warns that files can move to lost+found" ||
+	fail "the repair helper has no lost+found warning"
+printf '%s' "$repair" | grep -Fq -- 'kernel still cannot read @' &&
+	pass "the repair helper refuses to claim success on kernel EIO" ||
+	fail "the repair helper can claim success when the kernel still returns EIO"
+printf '%s' "$ui" | grep -Fq -- "== 'REPAIR'" &&
+	pass "the recovery screen requires the typed word REPAIR" ||
+	fail "the recovery screen does not require a typed confirmation word"
 
 rollback=$(cat_of /usr/local/sbin/celestial-snapshot-rollback)
 printf '%s' "$rollback" | grep -q -- '--top' &&

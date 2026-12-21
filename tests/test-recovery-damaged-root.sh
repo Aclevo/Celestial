@@ -99,6 +99,25 @@ grep -Fq 'snapshot $2 is damaged or unreadable' "$ROLLBACK" &&
 	ok "rollback reports a damaged snapshot separately from a missing one" ||
 	bad "rollback calls a damaged snapshot missing"
 
+# 10. The explicit repair path warns, checks kernel readability, and the screen
+# requires a typed confirmation word.
+REPAIR=$TREE/usr/local/sbin/celestial-recovery-repair
+UI=$TREE/usr/local/bin/celestial-recovery
+sh -n "$REPAIR" && ok "repair helper parses" || bad "repair helper has a syntax error"
+for needle in 'repair-filesystem' 'btrfs check --repair' 'lost+found' \
+	'kernel still cannot read @'; do
+	grep -Fq -- "$needle" "$REPAIR" &&
+		ok "repair helper has: $needle" || bad "repair helper is missing: $needle"
+done
+python3 -c 'import py_compile,sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2])' \
+	"$UI" "$T/tmp.pyc" 2>/dev/null &&
+	ok "recovery screen compiles" || bad "recovery screen does not compile"
+for needle in "== 'REPAIR'" 'repair-filesystem' 'Type REPAIR to enable the button' \
+	'Files can move to /lost+found'; do
+	grep -Fq -- "$needle" "$UI" &&
+		ok "recovery screen has: $needle" || bad "recovery screen is missing: $needle"
+done
+
 echo
 if [ "$fails" = 0 ]; then
 	echo "test-recovery-damaged-root: all checks passed"

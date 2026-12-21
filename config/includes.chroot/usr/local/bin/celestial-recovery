@@ -159,6 +159,7 @@ class Recovery:
         self.build_dialog()
         self.build_progress()
         self.build_repair()
+        self.build_repairfs()
         self.build_logs()
         self.build_crashes()
         self.build_terminal()
@@ -407,10 +408,12 @@ class Recovery:
              'Run grub-install and update-grub on the installed disk.'),
             ('filesystem', 'Check the file system',
              'Scrub the btrfs file system, then check it read-only.'),
+            ('repairfs', 'Repair file-system metadata (advanced)',
+             'Run btrfs check --repair. Files can move to lost+found.'),
             ('initramfs', 'Rebuild the initramfs',
              'Run dracut for every installed kernel.'),
         ]
-        y = 176
+        y = 160
         for key, title, sub in items:
             btn = Gtk.Button()
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -426,12 +429,40 @@ class Recovery:
             btn.add(box)
             btn.get_style_context().add_class('tile')
             btn.connect('clicked', self.on_repair, key)
-            put(f, btn, 80, y, 1120, 120)
-            y += 150
+            put(f, btn, 80, y, 1120, 110)
+            y += 125
         back = button('Back')
         back.connect('clicked', lambda *_: self.show('trouble'))
         put(f, back, 80, 690, 160, 52)
         self.stack.add_named(f, 'repair')
+
+    def build_repairfs(self):
+        f = page()
+        put(f, text_label('Repair file-system metadata', 'page-title'), 80, 36)
+        self.repairfs_target = text_label('', 'sub', 1120)
+        put(f, self.repairfs_target, 80, 86)
+        warning = (
+            'Strong warning: this runs btrfs check --repair on the installed '
+            'file system.\n\n'
+            'Files can move to /lost+found and file names can be lost. '
+            'A damaged file can be removed. This is the accepted last step '
+            'when read-only checks find errors or @ cannot be read.\n\n'
+            'Use Restore to a snapshot first when a good snapshot exists. '
+            'Do not power off the computer while the repair runs.\n\n'
+            'Type REPAIR to enable the button.')
+        put(f, text_label(warning, 'warn', 1120), 80, 140)
+        self.repairfs_entry = Gtk.Entry()
+        self.repairfs_entry.set_width_chars(24)
+        self.repairfs_entry.connect('changed', self.on_repairfs_changed)
+        put(f, self.repairfs_entry, 80, 500, 360, 52)
+        self.repairfs_btn = button('Yes, repair file-system metadata', 'yes')
+        self.repairfs_btn.set_sensitive(False)
+        self.repairfs_btn.connect('clicked', self.do_repair_filesystem)
+        put(f, self.repairfs_btn, 720, 690, 480, 52)
+        back = button('Back')
+        back.connect('clicked', lambda *_: self.show('repair'))
+        put(f, back, 80, 690, 160, 52)
+        self.stack.add_named(f, 'repairfs')
 
     def build_logs(self):
         f = page()
@@ -674,7 +705,7 @@ class Recovery:
             if name in ('device', 'trouble'):
                 self.show('home')
                 return True
-            if name in ('snapshots', 'repair', 'logs', 'crashes',
+            if name in ('snapshots', 'repair', 'repairfs', 'logs', 'crashes',
                         'terminal', 'health'):
                 self.show('trouble')
                 return True
@@ -1169,6 +1200,13 @@ class Recovery:
             self.show_dialog('Check the file system?', body,
                              'Yes, check the file system',
                              lambda: self.run_repair('filesystem'))
+        elif key == 'repairfs':
+            self.repairfs_target.set_text(
+                'Target: %s on %s  ·  kernel %s' %
+                (t, disk, self.target['KERNEL']))
+            self.repairfs_entry.set_text('')
+            self.repairfs_btn.set_sensitive(False)
+            self.show('repairfs')
         else:
             body = ('Target: %s on %s.\n\n'
                     'This rebuilds the initramfs for every installed kernel '
@@ -1178,9 +1216,25 @@ class Recovery:
                              'Yes, rebuild the initramfs',
                              lambda: self.run_repair('initramfs'))
 
+    def on_repairfs_changed(self, entry):
+        self.repairfs_btn.set_sensitive(entry.get_text() == 'REPAIR')
+
+    def do_repair_filesystem(self, *_):
+        if self.busy or not self.target:
+            return
+        if self.repairfs_entry.get_text() != 'REPAIR':
+            return
+        self.run_task('Repairing file-system metadata',
+                      [REPAIR_HELPER, 'repair-filesystem',
+                       self.target['TARGET']],
+                      'btrfs check --repair finished, and the kernel can read '
+                      '@. Read the text above, then reboot.',
+                      reboot=False, back_page='repair')
+
     def run_repair(self, key):
         titles = {'bootloader': 'Repairing the boot loader',
                   'filesystem': 'Checking the file system',
+                  'repairfs': 'Repairing file-system metadata',
                   'initramfs': 'Rebuilding the initramfs'}
         self.run_task(titles[key],
                       [REPAIR_HELPER, key, self.target['TARGET']],
