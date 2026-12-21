@@ -156,6 +156,26 @@ check(parsed["sections"][1]["details"] ==
 empty = app.parse_health("")
 check(empty["sections"] == [] and empty["summary"], "empty report is safe")
 
+# ---- Hub page colours, auth message and close guard -----------------------
+hub_src = open(os.path.join(tree, "usr/local/bin/celestial-hub")).read()
+for needle in ("notebook > stack", "scrolledwindow, viewport",
+               "workarea"):
+    check(needle in hub_src, "Hub styles and sizes itself (%r)" % needle)
+auth = app.auth_failure_text()
+check("cancelled" in auth and "No changes were made" in auth,
+      "cancelled admin prompt has a clear message")
+check("automatic rollback point" not in hub_src,
+      "update failure text does not promise a rollback point that does not exist")
+
+fake_win = SimpleNamespace(set_title=lambda title: None)
+guard_hub = app.Hub.__new__(app.Hub)
+guard_hub.win = fake_win
+guard_hub.busy = True
+guard_hub._task_running = False
+check(guard_hub._on_delete() is True, "closing the Hub window is blocked while busy")
+guard_hub.busy = False
+check(guard_hub._on_delete() is False, "the Hub window closes when idle")
+
 # ---- pending update parsing ------------------------------------------------
 apt_out = (
     "Listing...\n"
