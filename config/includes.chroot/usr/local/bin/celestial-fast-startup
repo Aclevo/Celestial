@@ -54,6 +54,10 @@ INHIBIT_WAIT_S=120
 # Logging the user out during an install makes dpkg stop halfway and leaves
 # packages half configured, so fast startup waits instead of interrupting it.
 UPDATE_WAIT_S=300
+# Seconds fast-shutdown waits for a running component apply to finish.
+# Logging out or hibernating halfway through an apply can leave the component
+# half written, so fast startup waits for it to finish first.
+COMPONENT_WAIT_S=300
 
 # Exit codes of fast-shutdown and greeter-shutdown: 0 means the kernel was
 # hibernated (or, with --dry-run, would be); 2 means fast startup refused and a
@@ -592,6 +596,11 @@ package_update_running() {
 		>/dev/null 2>&1
 }
 
+component_update_running() {
+	pgrep -f '[c]elestial-component-apply' \
+		>/dev/null 2>&1
+}
+
 user_sessions() {
 	# Only real login accounts (uid 1000 and up). System sessions such as
 	# SDDM's greeter (user sddm) must stay alive: killing the greeter leaves
@@ -740,6 +749,28 @@ fast_shutdown() {
 			return 1
 		fi
 		say "dpkg finished the package update; continuing fast startup"
+	fi
+
+	if component_update_running; then
+		if [ "$dry" = 1 ]; then
+			warn "fast startup refused: a component apply is running"
+			say "would wait for the component apply to finish before hibernating"
+			return 1
+		fi
+		say "a component apply is running; waiting for it to finish before fast startup"
+		i=0
+		while component_update_running && [ "$i" -lt "$COMPONENT_WAIT_S" ]; do
+			if [ "$i" = 0 ] || [ $((i % 15)) = 0 ]; then
+				say "waiting for the component apply to finish (${i}s of ${COMPONENT_WAIT_S}s)"
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+		if component_update_running; then
+			warn "fast startup refused: the component apply is still running after ${COMPONENT_WAIT_S}s"
+			return 1
+		fi
+		say "component apply finished; continuing fast startup"
 	fi
 
 	state=$(can_hibernate)
