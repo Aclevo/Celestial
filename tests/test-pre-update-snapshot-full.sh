@@ -63,7 +63,7 @@ if [ "\$act" = create ]; then
 	mkdir -p "$T/.snapshots/\$num/snapshot/etc" "$T/.snapshots/\$num/snapshot/boot"
 	: >"$T/.snapshots/\$num/snapshot/boot/vmlinuz-6.1"
 	: >"$T/.snapshots/\$num/snapshot/boot/initrd.img-6.1"
-	printf '<snapshot>\n  <date>2026-01-01 00:00:00</date>\n  <description>%s</description>\n</snapshot>\n' "\$desc" >"$T/.snapshots/\$num/info.xml"
+			printf '<snapshot>\n  <date>%s</date>\n  <description>%s</description>\n</snapshot>\n' "\$(date -u '+%Y-%m-%d %H:%M:%S')" "\$desc" >"$T/.snapshots/\$num/info.xml"
 	echo "\$num"
 	exit 0
 fi
@@ -88,11 +88,14 @@ sed -e "s|^CONF=.*|CONF=$T/conf|" \
 	-e "s|^BOOTGUARD_STATE=.*|BOOTGUARD_STATE=$T/bgstate|" \
 	"$HELPER" >"$T/helper"
 
-mk_snap() { # mk_snap NUM DESC
+mk_snap_at() { # mk_snap_at NUM DESC DATE
 	mkdir -p "$T/.snapshots/$1/snapshot/etc" "$T/.snapshots/$1/snapshot/boot"
 	: >"$T/.snapshots/$1/snapshot/boot/vmlinuz-6.1"
 	: >"$T/.snapshots/$1/snapshot/boot/initrd.img-6.1"
-	printf '<snapshot>\n  <date>2026-01-01 00:00:00</date>\n  <description>%s</description>\n</snapshot>\n' "$2" >"$T/.snapshots/$1/info.xml"
+	printf '<snapshot>\n  <date>%s</date>\n  <description>%s</description>\n</snapshot>\n' "$3" "$2" >"$T/.snapshots/$1/info.xml"
+}
+mk_snap() { # mk_snap NUM DESC
+	mk_snap_at "$1" "$2" '2026-01-01 00:00:00'
 }
 reset_state() {
 	rm -rf "$T/.snapshots" "$T/calls" "$T/mode-space" "$T/mode-broken" "$T/mode-delfail" "$T/pre-update.log" "$T/bgstate"
@@ -206,6 +209,34 @@ rc=$(run_helper)
 check "missing snapper config exits 0" test "$rc" = 0
 check "missing snapper config logs warning" grep -Fq "is missing; no pre-update snapshot was taken" "$T/pre-update.log"
 check "missing snapper config makes no snapper call" test ! -e "$T/calls"
+
+# 8. Retention after snapshot numbers wrap: the highest number is not newest.
+reset_state
+mk_snap_at 9998 pre-update-packed9998 '2026-12-19 00:00:00'
+mk_snap_at 9999 pre-update-packed9999 '2026-12-20 00:00:00'
+mk_snap_at 1 pre-update-wrapped1 '2026-12-21 01:00:00'
+mk_snap_at 2 pre-update-wrapped2 '2026-12-21 02:00:00'
+echo 3 >"$T/next"
+rc=$(run_helper)
+check "wrap retention exits 0" test "$rc" = 0
+check "wrap new snapshot 3 kept" test -d "$T/.snapshots/3/snapshot/etc"
+check "wrap newest previous snapshot 2 kept" test -f "$T/.snapshots/2/info.xml"
+check "wrap older snapshot 1 deleted for budget" test ! -e "$T/.snapshots/1"
+check "wrap pre-wrap 9999 deleted by date" test ! -e "$T/.snapshots/9999"
+check "wrap pre-wrap 9998 deleted by date" test ! -e "$T/.snapshots/9998"
+
+# 9. Full-disk prune after wrap must delete the oldest by date, not number 1.
+reset_state
+mk_snap_at 9999 pre-update-packed9999 '2026-12-20 00:00:00'
+mk_snap_at 1 pre-update-wrapped1 '2026-12-21 01:00:00'
+echo 2 >"$T/next"
+echo 1 >"$T/space-deletes"
+touch "$T/mode-space"
+rc=$(run_helper)
+check "wrap prune exits 0" test "$rc" = 0
+check "wrap prune deleted oldest by date 9999" grep -Fq "disk full: deleted old snapshot 9999 (pre-update-packed9999)" "$T/pre-update.log"
+check "wrap prune kept newer snapshot 1" test -f "$T/.snapshots/1/info.xml"
+check "wrap prune created snapshot 2" test -d "$T/.snapshots/2/snapshot/etc"
 
 if [ "$fails" -ne 0 ]; then
 echo "test-pre-update-snapshot-full: $fails check(s) failed"

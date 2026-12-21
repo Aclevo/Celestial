@@ -140,15 +140,39 @@ if [ -n "$recent" ]; then
 	exit 0
 fi
 
-# Automatic snapshots, oldest first (numbers only).
-automatic_numbers() {
+# Automatic snapshots, sorted by snapshot date. Snapper snapshot numbers can
+# wrap (9999 -> 1); numeric order would then treat a newer snapshot as oldest.
+snapshot_epoch() { # snapshot_epoch NUMBER
+	_when=$(field date "$SNAPSHOT_DIR/$1/info.xml")
+	_epoch=
+	if [ -n "$_when" ]; then
+		_epoch=$(date -u -d "$_when" +%s 2>/dev/null || true)
+		case $_epoch in '' | *[!0-9]*)
+			_epoch=$(date -d "$_when" +%s 2>/dev/null || true)
+			;;
+		esac
+	fi
+	case $_epoch in '' | *[!0-9]*) _epoch=0 ;; esac
+	printf '%s\n' "$_epoch"
+}
+
+automatic_pairs() {
 	for d in "$SNAPSHOT_DIR"/[0-9]*; do
 		[ -d "$d" ] || continue
 		[ -f "$d/info.xml" ] || continue
 		desc=$(field description "$d/info.xml")
 		is_automatic "$desc" || continue
-		printf '%s\n' "${d##*/}"
-	done | sort -n
+		printf '%s %s\n' "$(snapshot_epoch "${d##*/}")" "${d##*/}"
+	done
+}
+
+# Oldest first, newest last.
+automatic_numbers() {
+	automatic_pairs | sort -k1,1n -k2,2n | awk '{print $2}'
+}
+
+automatic_numbers_newest() {
+	automatic_pairs | sort -k1,1nr -k2,2nr | awk '{print $2}'
 }
 
 # True when a snapper create failure looks like a full filesystem. Other
@@ -214,15 +238,15 @@ for d in "$SNAPSHOT_DIR"/[0-9]*; do
 done
 keep=" $num "
 slots=$((KEEP_SNAPSHOTS - 1))
-for n in $(printf '%s\n' $numbers | sort -n -r); do
-	[ "$n" = "$num" ] && continue
-	[ "$slots" -gt 0 ] || break
-	if snapshot_usable "$n" && ! known_bad "$n"; then
-		keep="$keep$n "
-		slots=$((slots - 1))
-	fi
-done
-for n in $(printf '%s\n' $numbers | sort -n -r); do
+	for n in $(automatic_numbers_newest); do
+		[ "$n" = "$num" ] && continue
+		[ "$slots" -gt 0 ] || break
+		if snapshot_usable "$n" && ! known_bad "$n"; then
+			keep="$keep$n "
+			slots=$((slots - 1))
+		fi
+	done
+	for n in $(automatic_numbers_newest); do
 	case $keep in
 	*" $n "*) continue ;;
 	esac
