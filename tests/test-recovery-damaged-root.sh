@@ -80,6 +80,20 @@ grep -Fq 'HAD_OLD=0' "$ROLLBACK" &&
 	ok "rollback tracks whether there is an old @" ||
 	bad "rollback does not track whether there is an old @"
 
+# 8. A corrupted @ tree must still be seen as an old root and can be renamed.
+grep -Fq "has_top_name \"\$TOP\" '@'" "$ROLLBACK" &&
+	ok "rollback finds @ from the top-level entry even when @ is unreadable" ||
+	bad "rollback uses stat on @ and can misread a corrupt @ as missing"
+grep -Fq 'rename_path' "$ROLLBACK" &&
+	ok "rollback renames a damaged @ without reading its tree" ||
+	bad "rollback has no safe rename path for a damaged @"
+grep -Fq "the old @ is damaged or incomplete; no read-only safety copy" "$ROLLBACK" &&
+	ok "rollback warns that a damaged old root has no safety copy" ||
+	bad "rollback does not warn about a damaged old root"
+grep -Fq 'damaged or incomplete; restore a snapshot' "$HELPER" &&
+	ok "recovery target warns about a damaged @" ||
+	bad "recovery target does not warn about a damaged @"
+
 echo
 if [ "$fails" = 0 ]; then
 	echo "test-recovery-damaged-root: all checks passed"

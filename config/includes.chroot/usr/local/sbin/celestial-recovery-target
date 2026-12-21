@@ -188,6 +188,12 @@ cmd_find() {
 			fi
 			continue
 		fi
+		if ls -1 "$tmp" 2>/dev/null | grep -qx '@' &&
+			! is_celestial_root "$tmp/@"; then
+			say "warning: @ on $dev is damaged or incomplete; restore a snapshot to fix it"
+		elif [ -d "$tmp/@/boot" ] && ! ls -1 "$tmp/@/boot" >/dev/null 2>&1; then
+			say "warning: @ on $dev has damaged metadata; restore a snapshot if needed"
+		fi
 		kernel=$(ls -1 "$tmp"/@/boot/vmlinuz-* 2>/dev/null |
 			sed 's|.*/vmlinuz-||' | sort -V | tail -1 || true)
 		snaps=0
@@ -223,6 +229,12 @@ cmd_snapshots() {
 	trap 'umount "$tmp" 2>/dev/null || umount -l "$tmp" 2>/dev/null || true; rmdir "$tmp" 2>/dev/null || true' EXIT
 	mount -o ro,subvolid=5 "$dev" "$tmp" || die "cannot mount $dev read-only"
 	is_celestial_top "$tmp" || die "$dev does not hold a Celestial system"
+	if ls -1 "$tmp" 2>/dev/null | grep -qx '@' &&
+		! is_celestial_root "$tmp/@"; then
+		say "warning: @ on $dev is damaged or incomplete; restore a snapshot to fix it"
+	elif [ -d "$tmp/@/boot" ] && ! ls -1 "$tmp/@/boot" >/dev/null 2>&1; then
+		say "warning: @ on $dev has damaged metadata; restore a snapshot if needed"
+	fi
 	[ -d "$tmp/@snapshots" ] || die "$dev has no @snapshots subvolume"
 	for num in $(ls -1 "$tmp/@snapshots" 2>/dev/null | grep -E '^[0-9]+$' | sort -n); do
 		dir=$tmp/@snapshots/$num

@@ -84,8 +84,22 @@ else
 	}
 fi
 
+# The @ name can be listed from the top-level tree even when the @ tree is
+# damaged and stat/lookup of the path fails with an I/O error.
+has_top_name() { # has_top_name TOP NAME
+	ls -1 "$1" 2>/dev/null | grep -qx "$2"
+}
+rename_path() { # rename_path SRC DST (rename syscall does not read SRC tree)
+	if command -v python3 >/dev/null 2>&1; then
+		python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' \
+			"$1" "$2"
+	else
+		mv "$1" "$2"
+	fi
+}
+
 HAD_OLD=0
-if [ -d "$TOP/@" ]; then
+if has_top_name "$TOP" '@'; then
 	HAD_OLD=1
 fi
 btrfs property get -t s "$TOP/@snapshots/$N/snapshot" ro 2>/dev/null |
@@ -115,13 +129,79 @@ done
 }
 
 STAMP=$(date +%Y%m%d-%H%M%S)
+SAFETY_MADE=0
+OLD_DAMAGED=0
+if [ "$HAD_OLD" = 1 ]; then
+	if [ ! -f "$TOP/@/etc/fstab" ] ||
+		! ls -1 "$TOP/@/boot" >/dev/null 2>&1; then
+		OLD_DAMAGED=1
+	fi
+fi
+if [ "$OLD_DAMAGED" = 1 ]; then
+	# The old @ is unreadable at least in part: do not make a safety copy that
+	# would also be damaged. Rename it aside first when the top-level lookup
+	# works (only a lower tree block is corrupt). If the @ root itself is
+	# unreadable, build the replacement, then remove the damaged subvolume by
+	# id and put the new @ in place.
+	echo "celestial-snapshot-rollback: warning: the old @ is damaged or incomplete; no read-only safety copy" >&2
+	if rename_path "$TOP/@" "$TOP/@.rolledback-$STAMP"; then
+		if btrfs subvolume snapshot "$SNAP" "$TOP/@"; then
+			sync
+			cat <<EOF
+Rolled back to snapshot $N.
+  new root:               @
+  old root kept as:       @.rolledback-$STAMP
+  safety copy:            none (the old @ is damaged or incomplete)
+The old root is kept as a subvolume; remove it from a live medium when its files
+are no longer needed. Reboot now.
+EOF
+			exit 0
+		fi
+		rename_path "$TOP/@.rolledback-$STAMP" "$TOP/@" || true
+		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N; the old root is back in place" >&2
+		exit 1
+	fi
+	TMP_NEW=$TOP/@.celestial-restore-$STAMP
+	echo "celestial-snapshot-rollback: cannot rename the damaged @; creating the new root first" >&2
+	if ! btrfs subvolume snapshot "$SNAP" "$TMP_NEW"; then
+		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N; nothing changed" >&2
+		exit 1
+	fi
+	oldid=$(btrfs subvolume list "$TOP" 2>/dev/null |
+		awk '$NF == "@" { print $2; exit }')
+	if [ -z "$oldid" ] ||
+		! btrfs subvolume delete -i "$oldid" "$TOP" >/dev/null 2>&1; then
+		btrfs subvolume delete "$TMP_NEW" >/dev/null 2>&1 || true
+		echo "celestial-snapshot-rollback: cannot remove the damaged @ subvolume (its tree block errors in the kernel); nothing changed" >&2
+		echo "celestial-snapshot-rollback: a file-system check from Celestial Recovery, or btrfs check --repair from a live medium, may clear it; then try the rollback again" >&2
+		exit 1
+	fi
+	if ! rename_path "$TMP_NEW" "$TOP/@"; then
+		echo "celestial-snapshot-rollback: the new root is at @.celestial-restore-$STAMP but could not be renamed to @" >&2
+		exit 1
+	fi
+	sync
+	cat <<EOF
+Rolled back to snapshot $N.
+  new root:               @
+  old root:               removed (it was damaged; no safety copy could be made)
+  note:                   the damaged old root could not be read or kept
+Reboot now.
+EOF
+	exit 0
+fi
 if [ "$HAD_OLD" = 1 ]; then
 	# Keep the current root and a read-only copy before changing anything.
-	btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP" || {
-		echo "celestial-snapshot-rollback: cannot make the safety copy; nothing changed" >&2
-		exit 1
-	}
-	if ! mv "$TOP/@" "$TOP/@.rolledback-$STAMP"; then
+	# A damaged @ can fail the read-only snapshot; the old subvolume is
+	# still kept (moved aside) and the chosen snapshot can replace it.
+	if btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP"; then
+		SAFETY_MADE=1
+	else
+		echo "celestial-snapshot-rollback: warning: cannot snapshot the old root (it may be damaged); no read-only safety copy" >&2
+	fi
+	if ! rename_path "$TOP/@" "$TOP/@.rolledback-$STAMP"; then
+		[ "$SAFETY_MADE" = 1 ] &&
+			btrfs subvolume delete "$TOP/@.before-rollback-$STAMP" >/dev/null 2>&1 || true
 		echo "celestial-snapshot-rollback: cannot move @ aside; nothing changed" >&2
 		exit 1
 	fi
@@ -130,7 +210,7 @@ else
 fi
 if ! btrfs subvolume snapshot "$SNAP" "$TOP/@"; then
 	# Put the old root back instead of leaving the disk without @.
-	if [ "$HAD_OLD" = 1 ] && mv "$TOP/@.rolledback-$STAMP" "$TOP/@"; then
+	if [ "$HAD_OLD" = 1 ] && rename_path "$TOP/@.rolledback-$STAMP" "$TOP/@"; then
 		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N; the old root is back in place" >&2
 	elif [ "$HAD_OLD" = 1 ]; then
 		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N and could not move @ back from @.rolledback-$STAMP" >&2
@@ -141,13 +221,22 @@ if ! btrfs subvolume snapshot "$SNAP" "$TOP/@"; then
 fi
 sync
 
-if [ "$HAD_OLD" = 1 ]; then
+if [ "$HAD_OLD" = 1 ] && [ "$SAFETY_MADE" = 1 ]; then
 	cat <<EOF
 Rolled back to snapshot $N.
   new root:               @
   old root kept as:       @.rolledback-$STAMP
   safety copy:            @.before-rollback-$STAMP
 The old root is not snapshotted; remove it from a live medium when its files
+are no longer needed. Reboot now.
+EOF
+elif [ "$HAD_OLD" = 1 ]; then
+	cat <<EOF
+Rolled back to snapshot $N.
+  new root:               @
+  old root kept as:       @.rolledback-$STAMP
+  safety copy:            none (the old root could not be snapshotted; it may be damaged)
+The old root is kept as a subvolume; remove it from a live medium when its files
 are no longer needed. Reboot now.
 EOF
 else
