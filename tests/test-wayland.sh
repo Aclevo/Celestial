@@ -80,6 +80,16 @@ else
 fi
 have "$TREE/etc/xdg/kwinrc" 'ButtonsOnRight=IAX' \
 	"KWin titlebar still has minimize, maximize and close buttons"
+# X11-only Plasma helpers are skipped cleanly when there is no DISPLAY.
+for unit in plasma-ksmserver plasma-kaccess plasma-xembedsniproxy \
+	plasma-gmenudbusmenuproxy; do
+	DROPIN=$TREE/etc/systemd/user/$unit.service.d/10-celestial-no-xwayland.conf
+	if [ -f "$DROPIN" ] && grep -qx 'ConditionEnvironment=DISPLAY' "$DROPIN"; then
+		ok "$unit is skipped without an X display"
+	else
+		bad "$unit has no no-X-display condition"
+	fi
+done
 
 # ---- Celestial apps and helpers under Wayland ------------------------------
 HUB=$TREE/usr/local/bin/celestial-hub
@@ -198,6 +208,10 @@ loader.exec_module(mod)
 paths = [
     "etc/sddm.conf.d/10-celestial.conf",
     "etc/systemd/user/plasma-kwin_wayland.service.d/10-celestial-no-xwayland.conf",
+    "etc/systemd/user/plasma-ksmserver.service.d/10-celestial-no-xwayland.conf",
+    "etc/systemd/user/plasma-kaccess.service.d/10-celestial-no-xwayland.conf",
+    "etc/systemd/user/plasma-xembedsniproxy.service.d/10-celestial-no-xwayland.conf",
+    "etc/systemd/user/plasma-gmenudbusmenuproxy.service.d/10-celestial-no-xwayland.conf",
     "etc/xdg/kwinrc",
     "var/lib/sddm/state.conf",
     "usr/local/bin/celestial-hub",
