@@ -556,6 +556,9 @@ def main():
     if is_live_environment(root):
         die("refusing to update a live ISO session")
 
+    # Recover a cut-off update before reading the new manifest. The next
+    # invocation must repair the old files even if its own manifest is bad.
+    recover_pending(root, dry_run=args.dry_run)
     manifest = load_manifest(args.manifest)
     # These checks run before any change.
     if not os.path.exists(args.squashfs):
@@ -564,10 +567,6 @@ def main():
         die("component squashfs hash does not match the manifest")
     if current_fs_type(root) != "btrfs":
         die("component updates need a Btrfs root filesystem")
-    # Finish or roll back an update that a crash or power loss cut off before
-    # checking the previous manifest; the state may already belong to the new
-    # version while the files still have to be restored.
-    recover_pending(root, dry_run=args.dry_run)
     current = version_tuple(base_version(root))
     if manifest.get("min_base") and current < version_tuple(manifest["min_base"]):
         die(f"component needs base {manifest['min_base']} or newer; this is {base_version(root)}")
