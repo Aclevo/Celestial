@@ -169,6 +169,17 @@ check_contains "$out" "BTRFS error (device sda2)" "btrfs kernel line is shown"
 check_not_contains "$out" "Memory and hardware errors (kernel log) [PROBLEM]" "btrfs line is not a memory error"
 rm -rf "$m"
 
+# 7. A full-looking read-only live ISO mount is not low disk space.
+m=$(healthy_mock)
+write_mock "$m" df 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/sr0 2000000 320000 6 16% /run/live/medium"
+echo "/dev/sda2 1000000 400000 600000 40% /"'
+out=$(CELESTIAL_HEALTH_PATH=$m:/usr/bin:/bin "$SCRIPT")
+check_contains "$out" "Summary: No problems found" "live ISO mount is not a disk problem"
+check_contains "$out" "Low disk space [OK]" "live ISO mount keeps low space OK"
+check_not_contains "$out" "/run/live/medium" "live ISO mount is not listed"
+rm -rf "$m"
+
 echo
 if [ "$FAIL" = 0 ]; then
 	echo "test-health-report: OK ($PASS PASS)"
