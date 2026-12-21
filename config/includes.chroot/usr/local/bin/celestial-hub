@@ -394,7 +394,22 @@ class Hub:
     # -- window chrome ------------------------------------------------------
     def _build_window(self):
         self.win = Gtk.Window(title=APP_NAME)
-        self.win.set_default_size(1120, 800)
+        width, height = 1120, 800
+        try:
+            display = Gdk.Display.get_default()
+            monitor = None
+            if display is not None:
+                monitor = (display.get_primary_monitor() or
+                           display.get_monitor(0))
+            if monitor is not None:
+                work = monitor.get_workarea()
+                # Fit inside the screen work area (minus the KWin titlebar) so
+                # the bottom action buttons are never hidden behind the panel.
+                width = min(1120, max(720, work.width - 40))
+                height = min(800, max(520, work.height - 40))
+        except Exception:
+            pass
+        self.win.set_default_size(width, height)
         self.win.set_icon_name(APP_ID)
         icon = ICON_PATH
         if not os.path.isfile(icon):
