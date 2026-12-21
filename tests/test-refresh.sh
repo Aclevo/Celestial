@@ -194,6 +194,8 @@ gshadow = open(os.path.join(new, "etc/gshadow")).read()
 check("celestial:!:" in gshadow and "systemd-network:!*::" in gshadow,
       "merge keeps gshadow entries for kept groups")
 
+write(os.path.join(old, "etc/default/grub.d/99-celestial-console.cfg"),
+      'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=tty0 console=ttyS0,115200"\n')
 kept = mod.preserve_system_files(old, new)
 check(open(os.path.join(new, "etc/hostname")).read() == "sean-pc\n"
       and open(os.path.join(new, "etc/hosts")).read().endswith("sean-pc\n")
@@ -205,6 +207,9 @@ check(open(os.path.join(new, "etc/sudoers.d/90-user")).read().startswith("celest
 check(open(os.path.join(new, "root/notes.txt")).read() == "root file\n"
       and os.path.exists(os.path.join(new, "root/.bashrc")),
       "preserve keeps /root files and fresh defaults")
+check(open(os.path.join(new, "etc/default/grub.d/99-celestial-console.cfg")).read()
+      .find("console=ttyS0,115200") >= 0,
+      "preserve keeps custom grub.d kernel command line options")
 check(any("/etc/hostname" in k for k in kept) and any("/root" in k for k in kept),
       "preserve reports what it kept")
 

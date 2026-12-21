@@ -68,7 +68,7 @@ ALLOWED_MOUNTS = {'/', '/home', '/.snapshots', '/var/log', '/var/cache',
 BTRFS_OPTS = 'noatime,compress=zstd:3'
 PRESERVE_SYSTEM_FILES = (
     'etc/hostname', 'etc/hosts', 'etc/timezone', 'etc/localtime',
-    'etc/default/keyboard', 'etc/default/locale',
+    'etc/default/keyboard', 'etc/default/locale', 'etc/default/grub',
 )
 LIVE_MEDIUM_FILES = ('vmlinuz', 'initrd.img', 'memtest.bin', 'memtest.efi')
 
@@ -450,6 +450,19 @@ def preserve_system_files(old_root, new_root):
                 names.append(name)
         if names:
             kept.append('/etc/sudoers.d (%s)' % ', '.join(names))
+    grubd_src = os.path.join(old_root, 'etc/default/grub.d')
+    grubd_dst = os.path.join(new_root, 'etc/default/grub.d')
+    if os.path.isdir(grubd_src):
+        os.makedirs(grubd_dst, exist_ok=True)
+        names = []
+        for name in sorted(os.listdir(grubd_src)):
+            src = os.path.join(grubd_src, name)
+            if not os.path.isfile(src) or os.path.islink(src):
+                continue
+            copy_tree(src, os.path.join(grubd_dst, name))
+            names.append(name)
+        if names:
+            kept.append('/etc/default/grub.d (%s)' % ', '.join(names))
     root_src = os.path.join(old_root, 'root')
     root_dst = os.path.join(new_root, 'root')
     if os.path.isdir(root_src):
