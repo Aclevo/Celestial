@@ -98,7 +98,9 @@ cmd_bootloader() {
 	run chroot "$ROOT" update-grub || die "update-grub failed"
 	run chroot "$ROOT" grub-script-check /boot/grub/grub.cfg ||
 		die "the new grub.cfg does not parse"
-	if ! grep -Eq '^[[:space:]]*linux[[:space:]].*vmlinuz-' \
+	# Check the entry for @ itself, not a snapshot or recovery entry that
+	# happens to mention a kernel.
+	if ! grep -Eq '^[[:space:]]*linux[[:space:]].*vmlinuz-.*rootflags=subvol=@([[:space:]]|$)' \
 		"$ROOT/boot/grub/grub.cfg"; then
 		die "the new grub.cfg has no Linux kernel boot entry; the system is still not bootable. Restore a snapshot or reinstall Celestial."
 	fi
