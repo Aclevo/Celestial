@@ -112,6 +112,14 @@ grep -Fq '@snapshots on $1 is damaged or unreadable; snapshot $2 cannot be resto
 grep -Fq 'created missing subvolume $name' "$ROLLBACK" &&
 	ok "rollback recreates missing data subvolumes before it changes @" ||
 	bad "rollback can leave a restored system without a needed data subvolume"
+found=$(printf 'UUID=x /var/log btrfs subvol=/@log,compress=zstd:3 0 0\n' |
+	sed -n 's/.*subvol=\/\?\(@[^, \t]*\).*/\1/p')
+[ "$found" = "@log" ] &&
+	ok "rollback reads subvol=/@name as well as subvol=@name" ||
+	bad "rollback misses subvol=/@name in fstab"
+grep -Fq 'cannot remove the safety copy @.before-rollback-$STAMP' "$ROLLBACK" &&
+	ok "failed rollback removes its safety copy after the old @ returns" ||
+	bad "failed rollback can leave a safety copy behind"
 
 # 10. The explicit repair path warns, checks kernel readability, and the screen
 # requires a typed confirmation word.

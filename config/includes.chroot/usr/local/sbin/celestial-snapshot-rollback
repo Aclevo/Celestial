@@ -58,7 +58,7 @@ has_top_name() { # has_top_name TOP NAME
 ensure_data_subvolumes() { # ensure_data_subvolumes TOP SNAP
 	fstab="$2/etc/fstab"
 	[ -f "$fstab" ] || return 0
-	for name in $(sed -n 's/.*subvol=\(@[^, \t]*\).*/\1/p' "$fstab" | sort -u); do
+	for name in $(sed -n 's/.*subvol=\/\?\(@[^, \t]*\).*/\1/p' "$fstab" | sort -u); do
 		case "$name" in
 		@|@snapshots|*/*) continue ;;
 		esac
@@ -243,6 +243,10 @@ fi
 if ! btrfs subvolume snapshot "$SNAP" "$TOP/@"; then
 	# Put the old root back instead of leaving the disk without @.
 	if [ "$HAD_OLD" = 1 ] && rename_path "$TOP/@.rolledback-$STAMP" "$TOP/@"; then
+		if [ "$SAFETY_MADE" = 1 ] &&
+			! btrfs subvolume delete "$TOP/@.before-rollback-$STAMP" >/dev/null 2>&1; then
+			echo "celestial-snapshot-rollback: warning: cannot remove the safety copy @.before-rollback-$STAMP" >&2
+		fi
 		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N; the old root is back in place" >&2
 	elif [ "$HAD_OLD" = 1 ]; then
 		echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N and could not move @ back from @.rolledback-$STAMP" >&2
