@@ -24,6 +24,7 @@ MIN_INTERVAL=3600
 KEEP_SNAPSHOTS=5
 SNAPSHOT_DIR=/.snapshots
 LOG_FILE=/var/log/celestial/pre-update-snapshot.log
+BOOTGUARD_STATE=${CELESTIAL_BOOTGUARD_STATE:-/var/log/celestial-bootguard/state}
 
 # shellcheck disable=SC1090
 [ -r "$CONF" ] && . "$CONF"
@@ -54,9 +55,12 @@ warn() {
 [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = btrfs ] || exit 0
 command -v btrfs >/dev/null 2>&1 || exit 0
 command -v snapper >/dev/null 2>&1 || exit 0
-[ -f /etc/snapper/configs/root ] || exit 0
 [ -d "$SNAPSHOT_DIR" ] || exit 0
 btrfs subvolume show "$SNAPSHOT_DIR" >/dev/null 2>&1 || exit 0
+if [ ! -f /etc/snapper/configs/root ]; then
+	warn "snapper config /etc/snapper/configs/root is missing; no pre-update snapshot was taken"
+	exit 0
+fi
 
 field() { # field TAG FILE - text of the first <TAG>...</TAG>
 	sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" "$2" 2>/dev/null | head -1
@@ -75,6 +79,29 @@ is_automatic() {
 	*last_good* | *"after install"*) return 1 ;;
 	esac
 	return 0
+}
+
+# The boot guard records snapshots that failed to boot. Retention must not
+# spend a keep slot on one of those; every automatic snapshot kept or deleted
+# below is also checked for a usable root.
+known_bad() {
+	_bad=$(sed -n 's/^bad_snapshots=//p' "$BOOTGUARD_STATE" 2>/dev/null | tail -1)
+	case " $_bad " in
+	*" $1 "*) return 0 ;;
+	esac
+	return 1
+}
+
+snapshot_usable() { # snapshot_usable NUMBER
+	_dir="$SNAPSHOT_DIR/$1/snapshot"
+	[ -d "$_dir/etc" ] || return 1
+	[ "$(btrfs property get -t s "$_dir" ro 2>/dev/null || true)" = "ro=true" ] || return 1
+	for _k in "$_dir"/boot/vmlinuz-*; do
+		[ -f "$_k" ] || continue
+		_v=${_k##*/vmlinuz-}
+		[ -f "$_dir/boot/initrd.img-$_v" ] && return 0
+	done
+	return 1
 }
 
 now=$(date +%s)
@@ -168,10 +195,12 @@ if [ ! -d "$SNAPSHOT_DIR/$num/snapshot" ] ||
 fi
 log "snapshot $num taken: $name"
 
-# Retention: keep the newest KEEP_SNAPSHOTS automatic pre-update snapshots.
-# Only snapshots created by this helper are deleted; manual snapshots,
-# "after install", last_good and every other snapshot stay.
-count=0
+# Retention: keep the new rollback point plus the newest KEEP_SNAPSHOTS-1
+# other automatic snapshots that are usable and not marked bad by the boot
+# guard. Keeping the new number explicitly also protects it if snapshot
+# numbering ever restarts or wraps. Only snapshots created by this helper are
+# deleted; manual snapshots, "after install", last_good and every other
+# snapshot stay.
 numbers=
 for d in "$SNAPSHOT_DIR"/[0-9]*; do
 	[ -d "$d" ] || continue
@@ -180,9 +209,20 @@ for d in "$SNAPSHOT_DIR"/[0-9]*; do
 	is_automatic "$desc" || continue
 	numbers="$numbers ${d##*/}"
 done
+keep=" $num "
+slots=$((KEEP_SNAPSHOTS - 1))
 for n in $(printf '%s\n' $numbers | sort -n -r); do
-	count=$((count + 1))
-	[ "$count" -le "$KEEP_SNAPSHOTS" ] && continue
+	[ "$n" = "$num" ] && continue
+	[ "$slots" -gt 0 ] || break
+	if snapshot_usable "$n" && ! known_bad "$n"; then
+		keep="$keep$n "
+		slots=$((slots - 1))
+	fi
+done
+for n in $(printf '%s\n' $numbers | sort -n -r); do
+	case $keep in
+	*" $n "*) continue ;;
+	esac
 	desc=$(field description "$SNAPSHOT_DIR/$n/info.xml")
 	del=$(snapper -c root delete "$n" 2>&1)
 	if [ $? -eq 0 ]; then

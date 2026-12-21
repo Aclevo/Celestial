@@ -33,6 +33,7 @@ echo btrfs
 EOF
 cat >"$T/bin/btrfs" <<'EOF'
 #!/bin/sh
+if [ "$1" = property ]; then echo "ro=true"; fi
 exit 0
 EOF
 cat >"$T/bin/snapper" <<EOF
@@ -59,7 +60,9 @@ if [ "\$act" = create ]; then
 	fi
 	num=\$(cat "$T/next")
 	echo \$((num + 1)) >"$T/next"
-	mkdir -p "$T/.snapshots/\$num/snapshot/etc"
+	mkdir -p "$T/.snapshots/\$num/snapshot/etc" "$T/.snapshots/\$num/snapshot/boot"
+	: >"$T/.snapshots/\$num/snapshot/boot/vmlinuz-6.1"
+	: >"$T/.snapshots/\$num/snapshot/boot/initrd.img-6.1"
 	printf '<snapshot>\n  <date>2026-01-01 00:00:00</date>\n  <description>%s</description>\n</snapshot>\n' "\$desc" >"$T/.snapshots/\$num/info.xml"
 	echo "\$num"
 	exit 0
@@ -82,15 +85,19 @@ sed -e "s|^CONF=.*|CONF=$T/conf|" \
 	-e "s|^PATH=.*|PATH=$T/bin:/usr/bin:/bin|" \
 	-e "s|/etc/snapper/configs/root|$T/snapper-root|g" \
 	-e "s|/run/live|$T/run/live|g" \
+	-e "s|^BOOTGUARD_STATE=.*|BOOTGUARD_STATE=$T/bgstate|" \
 	"$HELPER" >"$T/helper"
 
 mk_snap() { # mk_snap NUM DESC
-	mkdir -p "$T/.snapshots/$1/snapshot/etc"
+	mkdir -p "$T/.snapshots/$1/snapshot/etc" "$T/.snapshots/$1/snapshot/boot"
+	: >"$T/.snapshots/$1/snapshot/boot/vmlinuz-6.1"
+	: >"$T/.snapshots/$1/snapshot/boot/initrd.img-6.1"
 	printf '<snapshot>\n  <date>2026-01-01 00:00:00</date>\n  <description>%s</description>\n</snapshot>\n' "$2" >"$T/.snapshots/$1/info.xml"
 }
 reset_state() {
-	rm -rf "$T/.snapshots" "$T/calls" "$T/mode-space" "$T/mode-broken" "$T/mode-delfail" "$T/pre-update.log"
+	rm -rf "$T/.snapshots" "$T/calls" "$T/mode-space" "$T/mode-broken" "$T/mode-delfail" "$T/pre-update.log" "$T/bgstate"
 	mkdir -p "$T/.snapshots"
+	: >"$T/snapper-root"
 }
 run_helper() { sh "$T/helper" >"$T/out" 2>"$T/err"; echo $?; }
 
@@ -177,8 +184,31 @@ check "still-full deletes both automatic snapshots" test ! -e "$T/.snapshots/1" 
 check "still-full keeps manual snapshot 3" test -f "$T/.snapshots/3/info.xml"
 check "still-full makes 3 create attempts and 2 deletes" test "$(grep -c ' create ' "$T/calls"):$(grep -c ' delete ' "$T/calls")" = 3:2
 
+# 6. Retention must not spend keep slots on bad snapshots: keep the new
+#    rollback point and the newest usable snapshots, delete the bad one.
+reset_state
+mk_snap 1 pre-update-good1
+mk_snap 2 pre-update-good2
+mk_snap 3 pre-update-bad3
+echo "bad_snapshots=3" >"$T/bgstate"
+echo 4 >"$T/next"
+rc=$(run_helper)
+check "bad-newest run exits 0" test "$rc" = 0
+check "new rollback point 4 kept" test -d "$T/.snapshots/4/snapshot/etc"
+check "newest usable snapshot 2 kept" test -f "$T/.snapshots/2/info.xml"
+check "bad snapshot 3 deleted" test ! -e "$T/.snapshots/3"
+check "older good snapshot 1 deleted for keep budget" test ! -e "$T/.snapshots/1"
+
+# 7. Missing snapper config warns clearly and leaves apt without a snapshot.
+reset_state
+rm -f "$T/snapper-root"
+rc=$(run_helper)
+check "missing snapper config exits 0" test "$rc" = 0
+check "missing snapper config logs warning" grep -Fq "is missing; no pre-update snapshot was taken" "$T/pre-update.log"
+check "missing snapper config makes no snapper call" test ! -e "$T/calls"
+
 if [ "$fails" -ne 0 ]; then
-	echo "test-pre-update-snapshot-full: $fails check(s) failed"
+echo "test-pre-update-snapshot-full: $fails check(s) failed"
 	exit 1
 fi
 echo "test-pre-update-snapshot-full: all checks passed"
