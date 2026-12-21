@@ -201,7 +201,7 @@ print("ok: damaged component state is refused cleanly")
 # stale temp files and the backup staging directory.
 mod.STAGE_PARENT = tmp
 stage_dir = mod.tempfile.mkdtemp(prefix="celestial-component-", dir=tmp)
-backup_dir = os.path.join(stage_dir, ".backup")
+backup_dir = os.path.join(stage_dir, "root", ".backup")
 os.makedirs(backup_dir)
 target_rel = "usr/local/bin/celestial-demo"
 target = os.path.join(root, target_rel)
@@ -233,6 +233,17 @@ check(not os.path.exists(stale), "interrupted apply removes stale temp file")
 check(not os.path.exists(journal_path), "interrupted apply removes its journal")
 check(not os.path.exists(stage_dir), "interrupted apply removes backup stage")
 print("ok: interrupted apply journal is recovered")
+
+# A kill during journal writing leaves only a temp file; a later apply cleans it.
+orphan_j = os.path.join(root, "var/lib/celestial/components/.demo.journal.tmp.12345")
+orphan_s = os.path.join(root, "var/lib/celestial/components/.demo.json.tmp.12345")
+for p in (orphan_j, orphan_s):
+    with open(p, "w") as fh:
+        fh.write("partial")
+mod.recover_stale_journals(root)
+check(not os.path.exists(orphan_j), "orphan temp journal removed")
+check(not os.path.exists(orphan_s), "orphan temp state removed")
+print("ok: orphan journal temp files are cleaned")
 
 # A damaged journal and a journal with a missing backup are refused cleanly.
 with open(journal_path, "w") as fh:

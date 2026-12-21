@@ -18,7 +18,7 @@ import tempfile
 
 FORMAT = 1
 STATE_REL = "var/lib/celestial/components"
-STAGE_PARENT = "/var/tmp"
+STAGE_PARENT = "/var/lib/celestial"
 STAGE_PREFIX = "celestial-component-"
 DENY_PREFIXES = (
     "boot",
@@ -312,6 +312,14 @@ def recover_stale_journals(root):
     state_dir = os.path.join(root, STATE_REL)
     if not os.path.isdir(state_dir):
         return
+    # A kill can also leave only a half-written temp journal or state file,
+    # with no journal to refer to it. Clean those orphans too.
+    for name in os.listdir(state_dir):
+        if name.startswith(".") and (".journal.tmp." in name or ".json.tmp." in name):
+            try:
+                os.unlink(os.path.join(state_dir, name))
+            except OSError:
+                pass
     for journal_path in sorted(
         os.path.join(state_dir, n)
         for n in os.listdir(state_dir)
@@ -328,11 +336,13 @@ def recover_stale_journals(root):
         if not isinstance(changes, list) or not isinstance(backup_dir, str):
             die(f"interrupted apply journal {journal_path} is damaged; restore a snapshot")
         real = os.path.realpath(backup_dir)
-        stage_real = os.path.dirname(real)
+        stage_root_real = os.path.dirname(real)
+        stage_real = os.path.dirname(stage_root_real)
         parent = os.path.realpath(STAGE_PARENT)
         if (
             not os.path.isdir(real)
             or os.path.basename(real) != ".backup"
+            or os.path.basename(stage_root_real) != "root"
             or os.path.dirname(stage_real) != parent
             or not os.path.basename(stage_real).startswith(STAGE_PREFIX)
         ):
@@ -623,8 +633,11 @@ def main():
             + ", ".join(sorted(unknown)[:5])
         )
 
-    os.makedirs(STAGE_PARENT, exist_ok=True)
-    stage = tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=STAGE_PARENT)
+    try:
+        os.makedirs(STAGE_PARENT, exist_ok=True)
+        stage = tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=STAGE_PARENT)
+    except OSError as exc:
+        die(f"cannot create a staging directory in {STAGE_PARENT}: {exc}")
     journal_path = os.path.join(root, STATE_REL, manifest["name"] + ".journal.json")
     try:
         stage_root = os.path.join(stage, "root")
