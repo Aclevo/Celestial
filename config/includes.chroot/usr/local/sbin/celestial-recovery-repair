@@ -17,6 +17,12 @@ set -eu
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
+# A user terminal or sudo can pass a per-user TMPDIR such as /tmp/user/0.
+# That directory does not exist inside the installed chroot, so update-grub
+# and dracut fail in mktemp. Use the plain /tmp for the helper and the chroot.
+TMPDIR=/tmp
+export TMPDIR
+
 TARGET=/usr/local/sbin/celestial-recovery-target
 ROOT=/run/celestial-recovery/target
 

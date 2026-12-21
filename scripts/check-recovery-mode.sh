@@ -556,12 +556,16 @@ else
 	fail "celestial-refresh does not compile"
 fi
 repair=$(cat_of /usr/local/sbin/celestial-recovery-repair)
-for needle in 'no kernel image under /boot' \
+for needle in 'TMPDIR=/tmp' 'no kernel image under /boot' \
 	'has no Linux kernel boot entry' 'no installed kernel matches /lib/modules'; do
 	printf '%s' "$repair" | grep -Fq -- "$needle" &&
 		pass "the repair helper handles '$needle'" ||
 		fail "the repair helper does not handle '$needle'"
 done
+initramfs=$(cat_of /usr/local/sbin/celestial-initramfs)
+printf '%s' "$initramfs" | grep -Fq 'export TMPDIR=/tmp' &&
+	pass "the initramfs helper falls back from a missing TMPDIR" ||
+	fail "the initramfs helper does not guard TMPDIR"
 refresh=$(cat_of /usr/local/sbin/celestial-refresh)
 for needle in \
 	'@.refresh-new-' "'btrfs', 'subvolume', 'snapshot'" 'before refresh' \
