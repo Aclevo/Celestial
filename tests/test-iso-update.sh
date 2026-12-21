@@ -176,6 +176,11 @@ check("SNAPSHOT_TAKEN=42" in out.getvalue()
       and "celestial-snapshot-rollback 42" in out.getvalue(),
       "apply prints the snapshot number and rollback command")
 
+stale = os.path.join(root, "usr/local/bin/celestial-demo.celestial-iso-update.tmp.999")
+write(stale, "junk")
+mod.cleanup_temp_files(root, "usr/local/bin/celestial-demo")
+check(not os.path.exists(stale), "stale update temp file is removed")
+
 # Failed apply restores the files it wrote.
 stage3 = os.path.join(tmp, "layer-5.2.3")
 write(os.path.join(stage3, "usr/lib/os-release"),

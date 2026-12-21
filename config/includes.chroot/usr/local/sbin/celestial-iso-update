@@ -781,6 +781,38 @@ def probe_lines(plan, target, source, installed_info, source_dir, root):
     return lines
 
 
+def copy_file(src, dst):
+    """Copy a regular file, using a reflink when the filesystem allows it.
+
+    A reflink needs almost no data space, which matters when restoring on a
+    nearly full disk.
+    """
+    try:
+        run(["cp", "--reflink=auto", "-p", "--", src, dst])
+    except SystemExit:
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        shutil.copy2(src, dst)
+
+
+def cleanup_temp_files(root, rel):
+    """Remove temporary files left beside a target path by a killed update."""
+    dst = os.path.join(root, rel)
+    directory = os.path.dirname(dst)
+    base = os.path.basename(dst)
+    prefixes = (base + ".celestial-iso-update.tmp.", base + ".celestial-restore.tmp")
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    for entry in names:
+        if any(entry == p or entry.startswith(p) for p in prefixes):
+            try:
+                os.unlink(os.path.join(directory, entry))
+            except OSError:
+                pass
+
+
 def backup_path(root, rel, backup_dir, index):
     src = os.path.join(root, rel)
     if not (os.path.exists(src) or os.path.islink(src)):
@@ -789,7 +821,7 @@ def backup_path(root, rel, backup_dir, index):
         with open(os.path.join(backup_dir, str(index) + ".link"), "w") as fh:
             fh.write(os.readlink(src))
     elif os.path.isfile(src):
-        shutil.copy2(src, os.path.join(backup_dir, str(index)))
+        copy_file(src, os.path.join(backup_dir, str(index)))
     return True
 
 
@@ -800,12 +832,19 @@ def restore_backup(root, rel, backup_dir, index, existed):
         if os.path.exists(link_file):
             if os.path.lexists(dst):
                 os.unlink(dst)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(link_file) as fh:
                 os.symlink(fh.read(), dst)
         else:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + ".celestial-restore.tmp"
-            shutil.copy2(os.path.join(backup_dir, str(index)), tmp)
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            # Remove the failed new file first so its blocks are free for the
+            # restore copy (a reflink then needs almost no data space).
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            copy_file(os.path.join(backup_dir, str(index)), tmp)
             os.replace(tmp, dst)
     elif os.path.lexists(dst):
         if os.path.isfile(dst) or os.path.islink(dst):
@@ -908,6 +947,7 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
             ensure_parents(root, rel, dirs)
             if not within_root(root, os.path.dirname(dst)):
                 die(f"path escapes the target root: /{rel}")
+            cleanup_temp_files(root, rel)
             tmp = dst + f".celestial-iso-update.tmp.{os.getpid()}"
             if os.path.lexists(tmp):
                 os.unlink(tmp)
@@ -924,6 +964,7 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
 
         for rel in sorted(plan["deleted"], reverse=True):
             dst = os.path.join(root, rel)
+            cleanup_temp_files(root, rel)
             if os.path.lexists(dst) and (os.path.isfile(dst) or os.path.islink(dst)):
                 os.unlink(dst)
 
@@ -941,6 +982,7 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
             for change in reversed(changes):
                 restore_backup(root, change["path"], backup_dir, change["index"],
                                change["existed"])
+                cleanup_temp_files(root, change["path"])
         except Exception:
             restored = False
         print(
@@ -953,14 +995,20 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
         else:
             print("celestial-iso-update: WARNING: backup restore was incomplete",
                   file=sys.stderr)
+        if not restored:
+            print(
+                f"celestial-iso-update: backup copies are kept at {backup_dir}",
+                file=sys.stderr,
+            )
         print(
             f"celestial-iso-update: snapshot {snapshot} is the full rollback point:",
             file=sys.stderr,
         )
         rollback_hint(snapshot, file=sys.stderr)
+        if restored:
+            shutil.rmtree(backup_dir, ignore_errors=True)
         raise SystemExit(1)
-    finally:
-        shutil.rmtree(backup_dir, ignore_errors=True)
+    shutil.rmtree(backup_dir, ignore_errors=True)
 
     print(
         f"celestial-iso-update: updated Celestial files from "
