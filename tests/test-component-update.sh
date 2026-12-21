@@ -66,6 +66,16 @@ except SystemExit:
     pass
 print("ok: reject extra file and wrong hash")
 
+# A manifest that is not UTF-8 text must give a clean error, not a traceback.
+bad_utf8 = os.path.join(tmp, "bad-utf8.manifest.json")
+with open(bad_utf8, "wb") as fh:
+    fh.write(b'{"format": 1, "name": "\xff\xfe", "version": "1"}')
+try:
+    mod.load_manifest(bad_utf8)
+    check(False, "non-UTF-8 manifest must fail")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "non-UTF-8 manifest gives a clean error")
+
 # Build a real component squashfs + unsigned manifest with the build command.
 owned = os.path.join(tmp, "owned")
 inp = os.path.join(tmp, "component")

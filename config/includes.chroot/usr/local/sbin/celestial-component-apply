@@ -117,7 +117,7 @@ def load_manifest(path):
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         die(f"cannot read manifest {path}: {exc}")
     if data.get("format") != FORMAT:
         die(f"unsupported component manifest format: {data.get('format')!r}")
