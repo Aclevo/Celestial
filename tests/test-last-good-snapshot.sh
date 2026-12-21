@@ -159,6 +159,9 @@ grep -Fq "menuentry 'Snapshot 7: pre-update-20261218-130000" <<<"$out41" &&
 	grep -Fq "initrd /@snapshots/7/snapshot/boot/initrd.img-6.12.2" <<<"$out41" &&
 	ok "snapshot submenu pairs snapshot 7's newest kernel with its own initrd" ||
 	bad "snapshot submenu mismatched kernel and initrd: $out41"
+grep -Fq 'systemd.mask=sddm.service' <<<"$out41" &&
+	ok "snapshot submenu masks the display manager on a read-only root" ||
+	bad "snapshot submenu does not mask sddm: $out41"
 if grep -Fq "6.14.0" <<<"$out41"; then
 	bad "snapshot submenu used vmlinuz-6.14.0 without an initrd"
 else
@@ -220,6 +223,7 @@ printf '%s\n' "$out" | grep -Fq "menuentry 'Celestial (last good snapshot)' --id
 for needle in \
 	'search --no-floppy --fs-uuid --set=root 1111-2222' \
 	'linux /@snapshots/7/snapshot/boot/vmlinuz-6.12.2 root=UUID=1111-2222 ro ' \
+	'systemd.mask=sddm.service' \
 	'rootflags=subvol=@snapshots/7/snapshot' \
 	'initrd /@snapshots/7/snapshot/boot/initrd.img-6.12.2'; do
 	grep -Fq -- "$needle" <<<"$out" && ok "entry has: $needle" ||

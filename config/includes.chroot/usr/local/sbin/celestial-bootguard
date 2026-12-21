@@ -373,12 +373,17 @@ cmd_record() {
 	fi
 
 	if [ -n "$ROOT_SNAP" ]; then
-		# A snapshot boot is read-only and never rewrites @. Mark it pending
-		# so a snapshot that fails to reach the desktop is marked bad on the
-		# next boot, and clear the one-shot entry so the next boot returns
-		# to the normal @ entry.
-		S_PENDING=1
-		S_PENDING_ROOT="snapshot:$ROOT_SNAP"
+		# A snapshot boot is read-only and never rewrites @. Reaching this
+		# service already proves its kernel, initrd and userspace started,
+		# and the snapshot entries mask the display manager, so mark it good
+		# now instead of waiting for a graphical login that a read-only root
+		# cannot provide. Clear the one-shot entry so the next boot returns to
+		# the normal @ entry.
+		S_GOOD=$(list_add "$ROOT_SNAP" "$S_GOOD")
+		S_LAST_GOOD=$ROOT_SNAP
+		S_PENDING=0
+		S_PENDING_ROOT=
+		S_ATTEMPTS=0
 		S_ARMED=0
 		S_BOOT_ID=$cur_boot_id
 		save_state || true
@@ -460,6 +465,10 @@ cmd_wait_good() {
 	if is_live || is_recovery || is_safe_mode; then
 		exit 0
 	fi
+	# cmd_record already marked a snapshot boot good when userspace started.
+	case $(root_subvol) in
+	@snapshots/*/snapshot) exit 0 ;;
+	esac
 	while :; do
 		if has_live_session; then
 			cmd_mark_good
