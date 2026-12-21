@@ -248,7 +248,7 @@ class Recovery:
                           'installed disk is never written without a yes.',
                           'status', 900), 82, 700)
         restart = button('Restart')
-        restart.connect('clicked', lambda *_: self.power('reboot'))
+        restart.connect('clicked', lambda *_: self.on_tile(None, 'restart'))
         put(f, restart, 1040, 680, 200, 52)
         self.stack.add_named(f, 'home')
 
@@ -647,13 +647,18 @@ class Recovery:
     def on_key(self, _widget, event):
         name = self.stack.get_visible_child_name()
         key = Gdk.keyval_name(event.keyval) or ''
+        if self.busy:
+            # A task (or the installer) is using the disk. Escape must not
+            # hide the progress page or start another action while it runs.
+            return True
         top = ['continue', 'device', 'trouble', 'off']
         trouble = ['restore', 'repair', 'terminal', 'rootshell', 'logs',
                    'reinstall', 'memtest', 'smart', 'health']
-        if name == 'home' and key in '1234':
+        if name == 'home' and key in ('1', '2', '3', '4'):
             self.on_tile(None, top[int(key) - 1])
             return True
-        if name == 'trouble' and key in '123456789':
+        if name == 'trouble' and key in ('1', '2', '3', '4', '5', '6', '7',
+                                         '8', '9'):
             self.on_tile(None, trouble[int(key) - 1])
             return True
         if name == 'trouble' and key.lower() == 'u':
@@ -689,6 +694,8 @@ class Recovery:
             self.open_trouble()
         elif key == 'off':
             self.power('poweroff')
+        elif key == 'restart':
+            self.power('reboot')
         elif key == 'restore':
             self.open_restore()
         elif key == 'repair':
@@ -1282,6 +1289,8 @@ class Recovery:
         return False
 
     def progress_clicked(self, *_):
+        if self.busy:
+            return
         if self.reboot_after:
             self.power('reboot')
         else:
@@ -1593,6 +1602,7 @@ class Recovery:
             os.unlink(INSTALL_COMPLETE)
         except OSError:
             pass
+        self.busy = True
         self.show('progress')
         self.prog_title.set_text('The installer is running')
         self.prog_status.set_text('Finish or cancel the installer. This screen '
@@ -1610,6 +1620,7 @@ class Recovery:
         GLib.idle_add(self.installer_done, rc)
 
     def installer_done(self, rc):
+        self.busy = False
         self.append('i: the installer exited with status %s' % rc)
         if rc == 0 and os.path.exists(INSTALL_COMPLETE):
             # Calamares exits 0 on cancel too, so the marker is the proof
@@ -1642,6 +1653,8 @@ class Recovery:
 
     # ---- power and exit ---------------------------------------------------
     def power(self, what):
+        if self.busy:
+            return
         child_proc([TARGET_HELPER, 'umount'], timeout=60)
         # A normal reboot uses the Restart options root helper when it is
         # installed (this screen already runs as root); poweroff has no
@@ -1657,6 +1670,9 @@ class Recovery:
             pass
 
     def on_close(self, *_):
+        if self.busy:
+            # Keep the window open until the running task finishes.
+            return True
         child_proc([TARGET_HELPER, 'umount'], timeout=60)
         return False
 
