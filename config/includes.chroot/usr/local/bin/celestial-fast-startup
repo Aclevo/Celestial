@@ -126,6 +126,19 @@ need_mb() {
 	printf '%d' "$(($(mem_total_mb) + SWAP_MARGIN_MB))"
 }
 
+# The kernel loads the uncompressed hibernation image back into RAM. On a
+# small machine that allocation fails with -ENOMEM. Tests put the boundary
+# between 683 and 692 MiB usable RAM (866 and 874 MiB of QEMU RAM with the
+# 128 MiB crashkernel reservation). Keep a safety margin above it.
+MIN_RAM_MB=704
+ram_too_small() {
+	[ "$(mem_total_mb)" -lt "$MIN_RAM_MB" ]
+}
+ram_refusal_text() {
+	printf 'the image cannot fit in %s MiB RAM; at least %s MiB RAM is needed' \
+		"$(mem_total_mb)" "$MIN_RAM_MB"
+}
+
 pagesize() {
 	ps=$(getconf PAGESIZE 2>/dev/null || echo 4096)
 	case $ps in
@@ -686,6 +699,17 @@ fast_shutdown() {
 		return "$REFUSED"
 	fi
 
+	if ram_too_small; then
+		warn "fast startup refused: $(ram_refusal_text)"
+		if [ "$dry" = 1 ]; then
+			say "would do a normal poweroff"
+			return "$REFUSED"
+		fi
+		say "doing a normal poweroff instead"
+		systemctl poweroff
+		return "$REFUSED"
+	fi
+
 	if [ "$(id -u)" != 0 ] && [ "$dry" = 0 ]; then
 		# Logging other users out and writing the resume configuration are
 		# administrative actions.
@@ -947,6 +971,10 @@ guard_hibernate() {
 		warn "hibernation refused: resume configuration is stale; run 'celestial-fast-startup setup'"
 		return 1
 	fi
+	if ram_too_small; then
+		warn "hibernation refused: $(ram_refusal_text)"
+		return 1
+	fi
 	need=$(need_mb)
 	dev=$(biggest_disk_swap)
 	if [ -n "$dev" ] && [ "$dev" != "$SWAPFILE" ]; then
@@ -989,7 +1017,7 @@ status() {
 	else
 		printf '  %-18s %s\n' "system" "installed"
 	fi
-	printf '  %-18s %s\n' "memory" "$(mem_total_mb) MiB (swap area needs about $(need_mb) MiB)"
+	printf '  %-18s %s\n' "memory" "$(mem_total_mb) MiB (swap area needs about $(need_mb) MiB; resume needs at least ${MIN_RAM_MB} MiB RAM)"
 	printf '  %-18s %s\n' "logind" "CanHibernate=$(can_hibernate)"
 	if [ -r /sys/kernel/security/lockdown ]; then
 		if lockdown_blocks; then
@@ -1052,7 +1080,7 @@ status() {
 		printf '  %-18s %s\n' "kernel cmdline" "no resume= (a reboot is needed after setup)"
 	fi
 
-	if [ "$ENABLED" = yes ] && ! is_live && [ "$(can_hibernate)" = yes ] && resume_current; then
+	if [ "$ENABLED" = yes ] && ! is_live && ! ram_too_small && [ "$(can_hibernate)" = yes ] && resume_current; then
 		printf '  %-18s %s\n' "state" "ready: 'Shut Down (Fast Startup)' hibernates"
 	else
 		printf '  %-18s %s\n' "state" "not ready: 'Shut Down (Fast Startup)' would do a real poweroff"
@@ -1083,6 +1111,12 @@ check() {
 		bad "kernel lockdown is active; the kernel will not resume an unsigned image"
 	else
 		ok "no kernel lockdown"
+	fi
+
+	if ram_too_small; then
+		bad "$(ram_refusal_text)"
+	else
+		ok "RAM $(mem_total_mb) MiB can hold the image (needs at least ${MIN_RAM_MB} MiB)"
 	fi
 
 	need=$(need_mb)
