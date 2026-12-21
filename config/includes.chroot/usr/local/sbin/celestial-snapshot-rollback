@@ -93,10 +93,19 @@ btrfs property get -t s "$TOP/@snapshots/$N/snapshot" ro 2>/dev/null |
 	echo "celestial-snapshot-rollback: snapshot $N is not read-only" >&2
 	exit 1
 }
-# A snapshot without /etc or a kernel cannot be a root file system.
+# A snapshot without /etc, or with a kernel that has no matching initrd, cannot
+# be a bootable root file system. Refuse before renaming @.
+has_boot_pair() { # has_boot_pair SNAPSHOT_DIR
+	for _k in "$1"/boot/vmlinuz-*; do
+		[ -f "$_k" ] || continue
+		_v=${_k##*/vmlinuz-}
+		[ -f "$1/boot/initrd.img-$_v" ] && return 0
+	done
+	return 1
+}
 [ -d "$TOP/@snapshots/$N/snapshot/etc" ] &&
-	ls "$TOP"/@snapshots/"$N"/snapshot/boot/vmlinuz-* >/dev/null 2>&1 || {
-	echo "celestial-snapshot-rollback: snapshot $N has no /etc or no kernel" >&2
+	has_boot_pair "$TOP/@snapshots/$N/snapshot" || {
+	echo "celestial-snapshot-rollback: snapshot $N has no /etc or no kernel with a matching initrd" >&2
 	exit 1
 }
 

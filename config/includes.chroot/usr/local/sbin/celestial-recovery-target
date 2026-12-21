@@ -86,6 +86,15 @@ is_celestial_root() { # is_celestial_root PATH-TO-ROOT-OF-@
 }
 
 is_celestial_top() { is_celestial_root "$1/@"; }
+has_boot_pair() { # has_boot_pair SNAPSHOT_DIR - one kernel with its own initrd
+	for _k in "$1"/boot/vmlinuz-*; do
+		[ -f "$_k" ] || continue
+		_v=${_k##*/vmlinuz-}
+		[ -f "$1/boot/initrd.img-$_v" ] && return 0
+	done
+	return 1
+}
+
 
 mounted() { mountpoint -q "$1"; }
 
@@ -210,9 +219,11 @@ cmd_snapshots() {
 		desc=$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$dir/info.xml" | head -1)
 		type=$(sed -n 's:.*<type>\(.*\)</type>.*:\1:p' "$dir/info.xml" | head -1)
 		# A snapshot can only be restored when it holds a system: /etc and one
-		# kernel. A read-only check keeps "ro=true" honest.
+		# kernel with its own matching initrd. A read-only check keeps "ro=true"
+		# honest. A part that is missing or mismatched here means the restored
+		# system would not boot, so it must not be offered as restorable.
 		restorable=no
-		if [ -d "$snap/etc" ] && ls "$snap"/boot/vmlinuz-* >/dev/null 2>&1 &&
+		if [ -d "$snap/etc" ] && has_boot_pair "$snap" &&
 			[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
 			restorable=yes
 		fi
