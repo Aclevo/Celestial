@@ -6,6 +6,7 @@
 #        celestial-bootguard wait-good    waits for a Plasma/graphical session
 #        celestial-bootguard mark-good    marks this boot good (manual too)
 #        celestial-bootguard mark-bad N   marks snapshot N as known bad
+#        celestial-bootguard rollback-good N  marks snapshot N as the restored root
 #        celestial-bootguard status       read-only report
 #
 # State lives in /var/log/celestial-bootguard/state. /var/log is the separate
@@ -137,6 +138,14 @@ list_add() { # list_add ITEM "LIST"
 	else
 		printf '%s' "${2:+$2 }$1"
 	fi
+}
+
+list_remove() { # list_remove ITEM "LIST"
+	_out=
+	for _item in $2; do
+		[ "$_item" = "$1" ] || _out="${_out:+$_out }$_item"
+	done
+	printf '%s' "$_out"
 }
 
 # ---------------------------------------------------------------- snapshots
@@ -539,6 +548,23 @@ cmd_mark_bad() {
 	log "snapshot $n marked bad"
 }
 
+cmd_rollback_good() {
+	n=${1:-}
+	case $n in '' | *[!0-9]*) die "usage: $0 rollback-good SNAPSHOT_NUMBER" ;; esac
+	load_state
+	# The snapshot is now @ and its rollback succeeded. Do not let a pending
+	# snapshot boot fail later and mark it bad, and preserve it as last-good.
+	S_BAD=$(list_remove "$n" "$S_BAD")
+	S_GOOD=$(list_add "$n" "$S_GOOD")
+	S_LAST_GOOD=$n
+	S_ATTEMPTS=0
+	S_PENDING=0
+	S_PENDING_ROOT=
+	S_ARMED=0
+	save_state || die "cannot write $STATE"
+	log "rollback to snapshot $n: marked good, boot state reset"
+}
+
 cmd_status() {
 	ROOT_SUBVOL=$(root_subvol)
 	ROOT_SNAP=$(snapshot_number_of_root "$ROOT_SUBVOL")
@@ -565,6 +591,10 @@ mark-good) cmd_mark_good ;;
 mark-bad)
 	shift
 	cmd_mark_bad "$@"
+	;;
+rollback-good)
+	shift
+	cmd_rollback_good "$@"
 	;;
 status) cmd_status ;;
 *)

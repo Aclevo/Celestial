@@ -109,11 +109,45 @@ has_boot_pair() { # has_boot_pair SNAPSHOT_DIR
 	exit 1
 }
 
+clear_next_entry() { # clear_next_entry GRUBENV_FILE
+	[ -f "$1" ] || return 0
+	if ! command -v grub-editenv >/dev/null 2>&1; then
+		echo "celestial-snapshot-rollback: warning: grub-editenv not found; cannot clear next_entry in $1" >&2
+		return 0
+	fi
+	grub-editenv "$1" list 2>/dev/null | grep -q '^next_entry=' || return 0
+	grub-editenv "$1" unset next_entry >/dev/null 2>&1 ||
+		echo "celestial-snapshot-rollback: warning: cannot clear next_entry in $1" >&2
+}
+
+mark_rollback_good() { # mark_rollback_good TOP SNAPSHOT_NUMBER
+	_state=
+	for _p in "$1/@log/celestial-bootguard/state" \
+		"$1/@/var/log/celestial-bootguard/state"; do
+		if [ -f "$_p" ]; then
+			_state=$_p
+			break
+		fi
+	done
+	[ -n "$_state" ] || return 0
+	command -v celestial-bootguard >/dev/null 2>&1 || return 0
+	CELESTIAL_BOOTGUARD_STATE="$_state" \
+		CELESTIAL_SNAPSHOTS_DIR="$1/@snapshots" \
+		celestial-bootguard rollback-good "$2" >/dev/null 2>&1 || true
+}
+
 STAMP=$(date +%Y%m%d-%H%M%S)
 # Keep the current root and a read-only copy before changing anything.
 btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP"
 mv "$TOP/@" "$TOP/@.rolledback-$STAMP"
 btrfs subvolume snapshot "$TOP/@snapshots/$N/snapshot" "$TOP/@"
+# The restored root brings the snapshot's /boot/grub/grubenv. A one-shot
+# next_entry saved in it (for example a fallback entry armed by the boot
+# guard) must not fire on the first boot of the restored root.
+clear_next_entry "$TOP/@/boot/grub/grubenv"
+# The boot guard recorded a snapshot boot as pending; now that the snapshot is
+# @ and its rollback succeeded, mark it good and reset the failed-boot state.
+mark_rollback_good "$TOP" "$N"
 sync
 
 cat <<EOF
