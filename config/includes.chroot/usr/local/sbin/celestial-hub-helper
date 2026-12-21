@@ -21,6 +21,7 @@ Destructive actions refuse to run without --yes. The GUI asks its own clear
 confirmation first and passes --yes only after the user agrees.
 """
 import argparse
+import fcntl
 import os
 import re
 import subprocess
@@ -37,6 +38,13 @@ for _d in ('/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin',
 os.environ['PATH'] = PATH
 
 SNAPSHOT_DIR = os.environ.get('CELESTIAL_SNAPSHOTS_DIR', '/.snapshots')
+# One mutating Hub action at a time: two Hub windows (or a double click) must
+# not run apt and snapper or two rollbacks at the same time.
+LOCK_FILE = os.environ.get('CELESTIAL_HUB_LOCK',
+                           '/run/lock/celestial-hub-helper.lock')
+MUTATING_ACTIONS = ('refresh-lists', 'update', 'snapshot', 'rollback',
+                    'recovery-next', 'iso-apply')
+_lock_fd = None
 ROLLBACK_TARGET = '/usr/local/sbin/celestial-recovery-target'
 ISO_UPDATE = '/usr/local/sbin/celestial-iso-update'
 HEALTH_HELPER = '/usr/local/bin/celestial-health-report'
@@ -67,13 +75,50 @@ def run_capture(argv, timeout=None):
 
 
 def run_stream(argv, env=None):
-    """Run a command with its output on our stdout/stderr. Return exit code."""
-    print('i: run: %s' % ' '.join(argv), flush=True)
+    """Stream a command's output to our stdout and return its exit code.
+
+    The child's output is read through a pipe here instead of inherited on
+    purpose: if the Hub window is closed or killed while apt or dpkg runs, a
+    write to the dead pipe would kill apt-get with SIGPIPE in the middle of a
+    package transaction. Draining the pipe keeps the action going safely to
+    its result even when the GUI is gone.
+    """
+    def silence_stdout():
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, 1)
+            os.close(devnull)
+            sys.stdout = open(os.devnull, 'w')
+        except OSError:
+            pass
+
+    broken = False
     try:
-        return subprocess.run(argv, env=env).returncode
+        print('i: run: %s' % ' '.join(argv), flush=True)
+    except BrokenPipeError:
+        broken = True
+        silence_stdout()
+    try:
+        proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True,
+                                bufsize=1)
     except FileNotFoundError:
-        print('%s: not found' % argv[0], flush=True)
+        if not broken:
+            try:
+                print('%s: not found' % argv[0], flush=True)
+            except BrokenPipeError:
+                pass
         return 127
+    for line in proc.stdout:
+        if broken:
+            continue
+        try:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        except BrokenPipeError:
+            broken = True
+            silence_stdout()
+    return proc.wait()
 
 
 def snapshot_numbers(directory=None):
@@ -302,11 +347,36 @@ def build_parser():
     return parser
 
 
+def _take_action_lock():
+    """Take the global action lock. Return True if another action holds it."""
+    global _lock_fd
+    try:
+        fd = open(LOCK_FILE, 'a+')
+    except OSError:
+        try:
+            os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
+            fd = open(LOCK_FILE, 'a+')
+        except OSError:
+            _lock_fd = None
+            return False
+    try:
+        fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fd.close()
+        _lock_fd = None
+        return True
+    _lock_fd = fd
+    return False
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
         die('run as root (Celestial Hub uses pkexec)', 1)
+    if args.command in MUTATING_ACTIONS and _take_action_lock():
+        die('another Celestial Hub action is already running; wait for it '
+            'to finish and try again.', 1)
     try:
         return args.func(args)
     except HelperError as exc:

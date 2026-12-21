@@ -300,6 +300,7 @@ helper.ROLLBACK_TARGET = rollback_script
 helper.ISO_UPDATE = iso_script
 helper.HEALTH_HELPER = health_script
 helper.GRUBENV = os.path.join(tmp, "grubenv")
+helper.LOCK_FILE = os.path.join(tmp, "helper.lock")
 
 
 def run_stdout(fn, *a):
@@ -380,6 +381,40 @@ for bad in ("relative.iso", os.path.join(tmp, "not-iso.txt")):
 rc, out = run_stdout(helper.cmd_health, SimpleNamespace())
 check(rc == 0 and "Summary: No problems found" in out,
       "health action returns the report")
+
+# Only one mutating action can run at a time.
+check(helper._take_action_lock() is False, "first action takes the lock")
+first_lock = helper._lock_fd
+check(helper._take_action_lock() is True,
+      "second action sees the lock and is refused")
+first_lock.close()
+check(helper._take_action_lock() is False,
+      "lock is free again after the first action ends")
+helper._lock_fd.close()
+helper._lock_fd = None
+
+# A closed Hub stdout must not kill the helper or its apt child.
+real_stdout = sys.stdout
+
+
+class BrokenStdout:
+    def __init__(self):
+        self.calls = 0
+
+    def write(self, _text):
+        self.calls += 1
+        raise BrokenPipeError()
+
+    def flush(self):
+        pass
+
+
+sys.stdout = BrokenStdout()
+try:
+    rc = helper.run_stream(['/bin/sh', '-c', 'echo kept-going; exit 0'])
+finally:
+    sys.stdout = real_stdout
+check(rc == 0, "run_stream finishes even when stdout is closed")
 
 # ---- packaging and discovery ----------------------------------------------
 desktop = open(os.path.join(
