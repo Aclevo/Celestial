@@ -182,5 +182,75 @@ check(open(os.path.join(bin_dir, "celestial-demo")).read() == "old2\n",
       "failed apply restores the previous file content")
 os.chmod(blocked, 0o755)
 print("ok: apply rollback restores changed paths")
+
+# A damaged state file gives a clear error, not a traceback.
+state_path = os.path.join(root, "var/lib/celestial/components/demo.json")
+good_state = open(state_path).read()
+with open(state_path, "w") as fh:
+    fh.write("{not json")
+try:
+    mod.load_state(root, "demo")
+    check(False, "damaged state must be refused")
+except SystemExit as exc:
+    check(exc.code == 1, "damaged state exits 1")
+with open(state_path, "w") as fh:
+    fh.write(good_state)
+print("ok: damaged component state is refused cleanly")
+
+# An interrupted apply journal restores old files, old state, and removes
+# stale temp files and the backup staging directory.
+mod.STAGE_PARENT = tmp
+stage_dir = mod.tempfile.mkdtemp(prefix="celestial-component-", dir=tmp)
+backup_dir = os.path.join(stage_dir, ".backup")
+os.makedirs(backup_dir)
+target_rel = "usr/local/bin/celestial-demo"
+target = os.path.join(root, target_rel)
+with open(target, "w") as fh:
+    fh.write("partial-new\n")
+stale = target + ".celestial-component.tmp.99999"
+with open(stale, "w") as fh:
+    fh.write("junk")
+state_rel = "var/lib/celestial/components/demo.json"
+with open(os.path.join(backup_dir, "0"), "w") as fh:
+    fh.write("old3\n")
+with open(os.path.join(backup_dir, "1"), "w") as fh:
+    fh.write(good_state)
+with open(state_path, "w") as fh:
+    fh.write('{"name": "demo", "version": "99", "files": []}')
+journal_path = os.path.join(root, "var/lib/celestial/components/demo.journal.json")
+journal = {"name": "demo", "version": "4", "snapshot": "43",
+           "backup_dir": backup_dir,
+           "changes": [
+               {"path": "/" + target_rel, "action": "write", "index": 0, "existed": True},
+               {"path": "/" + state_rel, "action": "write", "index": 1, "existed": True},
+           ]}
+with open(journal_path, "w") as fh:
+    json.dump(journal, fh)
+mod.recover_stale_journals(root)
+check(open(target).read() == "old3\n", "interrupted apply restores old file")
+check(open(state_path).read() == good_state, "interrupted apply restores old state")
+check(not os.path.exists(stale), "interrupted apply removes stale temp file")
+check(not os.path.exists(journal_path), "interrupted apply removes its journal")
+check(not os.path.exists(stage_dir), "interrupted apply removes backup stage")
+print("ok: interrupted apply journal is recovered")
+
+# A damaged journal and a journal with a missing backup are refused cleanly.
+with open(journal_path, "w") as fh:
+    fh.write("{bad")
+try:
+    mod.recover_stale_journals(root)
+    check(False, "damaged journal must be refused")
+except SystemExit as exc:
+    check(exc.code == 1, "damaged journal exits 1")
+with open(journal_path, "w") as fh:
+    json.dump({"name": "demo", "snapshot": "44", "changes": [],
+               "backup_dir": os.path.join(tmp, "gone", ".backup")}, fh)
+try:
+    mod.recover_stale_journals(root)
+    check(False, "missing backup must be refused")
+except SystemExit as exc:
+    check(exc.code == 1, "missing backup exits 1")
+os.unlink(journal_path)
+print("ok: damaged journal and missing backup are refused cleanly")
 PY
 echo "test-component-update: all checks passed"
