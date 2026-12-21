@@ -17,7 +17,7 @@ The documentation on configuring this project can be found here: https://debian-
 
 - Base: Debian 13.8 "trixie" (amd64), with `trixie-updates`, `trixie-security` and `trixie-backports`
 - Desktop: KDE Plasma 6.3.6 (Wayland session by default, Plasma X11 session available)
-- Display manager: SDDM (Celestial theme derived from Breeze, with **Restart options** on the login screen)
+- Display manager: SDDM on Wayland with KWin (Celestial theme derived from Breeze, with **Restart options** on the login screen). The installed desktop defaults to Plasma Wayland with XWayland off; Plasma X11 stays selectable at login. See `doc/wayland/README.md`
 - KDE applications: Dolphin, Konsole, Kate, Ark, Spectacle, Gwenview
 - Live system (runs entirely in memory, unlock password `live`) and the Calamares installer (offline; Btrfs with zstd:3 and snapper snapshots)
 - Installed-system initramfs: built with dracut (generic image, zstd compression, Btrfs subvolume root, resume and Plymouth) into `/boot/initrd.img-*`; the live ISO keeps initramfs-tools with zstd for its live-boot initrd

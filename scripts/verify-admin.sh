@@ -9,12 +9,18 @@ PATH=/usr/sbin:/sbin:$PATH
 export PATH
 HOST=${SMOKE_HOST:-http://10.0.2.2:8099}
 R=/tmp/verify-admin.txt
-export DISPLAY=${DISPLAY:-:0}
+[ -n "${WAYLAND_DISPLAY:-}" ] || export DISPLAY=${DISPLAY:-:0}
 : >"$R"
 exec >>"$R" 2>&1
 post() { curl -s --max-time 30 -X POST --data-binary @"$1" "$HOST/up/$2" >/dev/null 2>&1; }
 trap 'post "$R" verify-admin.txt' EXIT
-shot() { import -window root -silent "/tmp/v-$1.png" 2>/dev/null && post "/tmp/v-$1.png" "v-$1.png"; }
+shot() {
+	if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v spectacle >/dev/null 2>&1; then
+		spectacle -b -n -o "/tmp/v-$1.png" >/dev/null 2>&1 && post "/tmp/v-$1.png" "v-$1.png"
+	elif [ -n "${DISPLAY:-}" ]; then
+		import -window root -silent "/tmp/v-$1.png" 2>/dev/null && post "/tmp/v-$1.png" "v-$1.png"
+	fi
+}
 
 # The harness starts this as soon as the live user logs in; wait for the desktop.
 for _ in $(seq 1 60); do

@@ -129,13 +129,13 @@ run_in_session() {
 
 case ${1:-} in
 prep)
-	# passwordless sudo for the test, autologin to a Plasma X11 session, then
-	# a fresh SDDM start so the desktop is up for the checks.
+	# passwordless sudo for the test, autologin to the default Plasma Wayland
+	# session, then a fresh SDDM start so the desktop is up for the checks.
 	echo celestial | sudo -S sh -c 'printf "celestial ALL=(ALL) NOPASSWD:ALL\n" > /etc/sudoers.d/90-celestial-test; chmod 440 /etc/sudoers.d/90-celestial-test' 2>/dev/null
 	sudo -n tee /etc/sddm.conf.d/99-celestial-test-autologin.conf >/dev/null <<'EOF'
 [Autologin]
 User=celestial
-Session=plasmax11
+Session=plasma.desktop
 EOF
 	sudo -n systemctl restart sddm
 	i=0

@@ -24,6 +24,9 @@ plasma-pa
 polkit-kde-agent-1
 xdg-desktop-portal-kde
 qt6-wayland
+# layer-shell-qt is already pulled in by Plasma; the SDDM Wayland greeter
+# selects QT_WAYLAND_SHELL_INTEGRATION=layer-shell, so name it explicitly.
+layer-shell-qt
 
 #Section: Plasma 6 styling
 # Oxygen is the default look: see config/includes.chroot/etc/xdg/kdeglobals

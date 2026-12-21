@@ -649,6 +649,14 @@ def cpio_extract(buf, suffix, marker):
     return None
 
 
+def zstd_decompress(data, index):
+    """Decompress a zstd no-argument stream starting at index, or return b""."""
+    res = subprocess.run(["unzstd", "-c"], input=data[index:], capture_output=True)
+    if res.returncode != 0:
+        return b""
+    return res.stdout
+
+
 def cmd_verify_overlay_stack(args):
     marker = "celestial: stack every read-only image"
     with open(args.initrd, "rb") as fh:
@@ -666,6 +674,15 @@ def cmd_verify_overlay_stack(args):
                 out = dec.decompress(data[index:]) + dec.flush()
             except zlib.error:
                 continue
+            body = cpio_extract(out, "9990-overlay.sh", marker)
+    if body is None:
+        start = 0
+        while body is None:
+            index = data.find(b"\x28\xb5\x2f\xfd", start)
+            if index < 0:
+                break
+            start = index + 1
+            out = zstd_decompress(data, index)
             body = cpio_extract(out, "9990-overlay.sh", marker)
     if body is None:
         die(f"initrd {args.initrd} has no patched 9990-overlay.sh")
@@ -720,8 +737,8 @@ def cmd_verify_initrd(args):
     if cpio_find(data, args.suffix, args.marker):
         print(f"verify-initrd: marker found in {args.initrd}")
         return
-    # Scan for gzip members. An initrd can hold an uncompressed microcode cpio
-    # followed by one or more compressed cpio archives.
+    # Scan for gzip and zstd members. An initrd can hold an uncompressed
+    # microcode cpio followed by one or more compressed cpio archives.
     start = 0
     while True:
         index = data.find(b"\x1f\x8b\x08", start)
@@ -733,6 +750,16 @@ def cmd_verify_initrd(args):
             out = dec.decompress(data[index:]) + dec.flush()
         except zlib.error:
             continue
+        if cpio_find(out, args.suffix, args.marker):
+            print(f"verify-initrd: marker found in {args.initrd}")
+            return
+    start = 0
+    while True:
+        index = data.find(b"\x28\xb5\x2f\xfd", start)
+        if index < 0:
+            break
+        start = index + 1
+        out = zstd_decompress(data, index)
         if cpio_find(out, args.suffix, args.marker):
             print(f"verify-initrd: marker found in {args.initrd}")
             return
