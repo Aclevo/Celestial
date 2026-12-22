@@ -100,6 +100,7 @@ mk_snap_at() { # mk_snap_at NUM DESC DATE
 mk_snap() { # mk_snap NUM DESC
 	mk_snap_at "$1" "$2" '2026-01-01 00:00:00'
 }
+export CELESTIAL_UPDATE_LOCK="$T/update.lock"
 reset_state() {
 	rm -rf "$T/.snapshots" "$T/calls" "$T/mode-space" "$T/mode-broken" "$T/mode-delfail" "$T/pre-update.log" "$T/bgstate" "$T/root-options"
 	mkdir -p "$T/.snapshots"
@@ -290,3 +291,25 @@ check "booted snapshot 1 kept" test -f "$T/.snapshots/1/info.xml"
 check "new snapshot 4 kept" test -d "$T/.snapshots/4/snapshot/etc"
 check "newest previous snapshot 3 kept" test -f "$T/.snapshots/3/info.xml"
 check "older snapshot 2 deleted for budget" test ! -e "$T/.snapshots/2"
+
+# 13. A busy update/snapshot lock must make the pre-update helper wait for it
+#     before taking its snapshot, instead of snapshotting mid-update.
+reset_state
+mk_snap 1 pre-update-old1
+echo 2 >"$T/next"
+python3 - "$T/update.lock" >"$T/lockready" <<'PY' &
+import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+fcntl.lockf(fd, fcntl.LOCK_EX)
+print("locked", flush=True)
+time.sleep(1.2)
+PY
+lp=$!
+for _ in $(seq 1 100); do grep -q locked "$T/lockready" 2>/dev/null && break; sleep 0.05; done
+start=$(date +%s)
+rc=$(run_helper)
+elapsed=$(( $(date +%s) - start ))
+wait "$lp"
+check "busy-lock helper exits 0" test "$rc" = 0
+check "busy-lock helper waited for the lock" test "$elapsed" -ge 1
+check "busy-lock helper then created snapshot 2" test -d "$T/.snapshots/2/snapshot/etc"
