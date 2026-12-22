@@ -77,7 +77,12 @@ DENY_PREFIXES = (
     "etc/default/keyboard",
     "etc/default/locale",
     "etc/default/grub",
-    "etc/default/grub.d",
+    # Keep installer-written per-system GRUB drop-ins. The directory itself is
+    # not denied: the ISO layer owns 99-celestial-theme.cfg and the boot-screen
+    # 99-celestial-splash.cfg, which updates must be able to deliver.
+    "etc/default/grub.d/99-celestial-btrfs.cfg",
+    "etc/default/grub.d/99-celestial-crash.cfg",
+    "etc/default/grub.d/99-celestial-console.cfg",
     "etc/locale.gen",
     "etc/fstab",
     "etc/hostname",
