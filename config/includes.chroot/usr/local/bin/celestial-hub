@@ -996,7 +996,7 @@ class Hub:
         self.tree.connect('row-activated', self._on_snap_activated)
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        sw.set_size_request(-1, 340)
+        sw.set_size_request(-1, 70)
         sw.add(self.tree)
         box.pack_start(sw, True, True, 0)
 
