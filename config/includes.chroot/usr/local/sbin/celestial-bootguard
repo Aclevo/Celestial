@@ -151,9 +151,9 @@ snapshot_valid() {
 	# A snapshot needs a kernel with its matching initrd to be bootable.
 	kernel=$(ls -1 "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* 2>/dev/null |
 		sort -V | tail -1 || true)
-	[ -n "$kernel" ] || return 1
+	[ -n "$kernel" ] && [ -s "$kernel" ] || return 1
 	kver=${kernel##*/vmlinuz-}
-	[ -f "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ] || return 1
+	[ -s "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ] || return 1
 	return 0
 }
 

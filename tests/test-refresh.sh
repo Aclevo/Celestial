@@ -59,6 +59,13 @@ slash_fstab = fstab.replace("subvol=@", "subvol=/@")
 entries_slash, _ = mod.parse_fstab(slash_fstab)
 check(mod.inspect_fstab_layout(entries_slash) == "",
       "fstab with subvol=/@ (Calamares style) passes layout check")
+swap_line = "/var/lib/celestial/swap.img none swap sw,pri=-2 0 0"
+swap_fstab = fstab + swap_line + "\n"
+entries_swap, _ = mod.parse_fstab(swap_fstab)
+check(mod.inspect_fstab_layout(entries_swap) == "",
+      "fstab with the Fast Startup swap line passes layout check")
+check(swap_line in mod.build_fstab("1111-2222", None, swap_line),
+      "fstab keeps the Fast Startup swap line")
 
 # ---- fake installed Celestial disk -----------------------------------------
 top = os.path.join(tmp, "top")
@@ -187,6 +194,8 @@ gshadow = open(os.path.join(new, "etc/gshadow")).read()
 check("celestial:!:" in gshadow and "systemd-network:!*::" in gshadow,
       "merge keeps gshadow entries for kept groups")
 
+write(os.path.join(old, "etc/default/grub.d/99-celestial-console.cfg"),
+      'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=tty0 console=ttyS0,115200"\n')
 kept = mod.preserve_system_files(old, new)
 check(open(os.path.join(new, "etc/hostname")).read() == "sean-pc\n"
       and open(os.path.join(new, "etc/hosts")).read().endswith("sean-pc\n")
@@ -198,6 +207,9 @@ check(open(os.path.join(new, "etc/sudoers.d/90-user")).read().startswith("celest
 check(open(os.path.join(new, "root/notes.txt")).read() == "root file\n"
       and os.path.exists(os.path.join(new, "root/.bashrc")),
       "preserve keeps /root files and fresh defaults")
+check(open(os.path.join(new, "etc/default/grub.d/99-celestial-console.cfg")).read()
+      .find("console=ttyS0,115200") >= 0,
+      "preserve keeps custom grub.d kernel command line options")
 check(any("/etc/hostname" in k for k in kept) and any("/root" in k for k in kept),
       "preserve reports what it kept")
 

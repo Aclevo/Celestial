@@ -18,6 +18,8 @@ import tempfile
 
 FORMAT = 1
 STATE_REL = "var/lib/celestial/components"
+STAGE_PARENT = "/var/lib/celestial"
+STAGE_PREFIX = "celestial-component-"
 DENY_PREFIXES = (
     "boot",
     "usr/lib/modules",
@@ -54,6 +56,17 @@ def rel_no_slash(path):
     if "\x00" in path or "\n" in path:
         die(f"unsafe manifest path: {path!r}")
     return path.lstrip("/")
+
+
+def rel_journal_path(path):
+    # Apply journals record paths relative to the root, without a leading slash.
+    if not isinstance(path, str) or not path or path.startswith("/"):
+        die(f"unsafe journal path: {path!r}")
+    if any(part in ("", ".", "..") for part in path.split("/")):
+        die(f"unsafe journal path: {path!r}")
+    if "\x00" in path or "\n" in path:
+        die(f"unsafe journal path: {path!r}")
+    return path
 
 
 def denied(rel):
@@ -149,8 +162,17 @@ def load_state(root, name):
     path = os.path.join(root, STATE_REL, name + ".json")
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"component state {path} is damaged: {exc}; restore a snapshot or remove that file")
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        die(f"component state {path} is damaged (no file list); restore a snapshot or remove that file")
+    for entry in data["files"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            die(f"component state {path} is damaged (bad file entry); restore a snapshot or remove that file")
+    return data
 
 
 def check_compatibility(manifest, installed):
@@ -220,6 +242,43 @@ def verify_extracted(stage_root, manifest):
         die(f"component is missing {sorted(missing)[0]}")
 
 
+def copy_file(src, dst):
+    """Copy a regular file, using a reflink when the filesystem allows it.
+
+    A reflink needs almost no data space, which matters when restoring on a
+    nearly full disk.
+    """
+    try:
+        subprocess.run(
+            ["cp", "--reflink=auto", "-p", "--", src, dst],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        shutil.copy2(src, dst)
+
+
+def cleanup_temp_files(root, rel):
+    """Remove temporary files left beside a target path by a killed apply."""
+    dst = os.path.join(root, rel)
+    directory = os.path.dirname(dst)
+    base = os.path.basename(dst)
+    prefixes = (base + ".celestial-component.tmp.", base + ".celestial-restore.tmp")
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    for entry in names:
+        if any(entry == p or entry.startswith(p) for p in prefixes):
+            try:
+                os.unlink(os.path.join(directory, entry))
+            except OSError:
+                pass
+
+
 def backup_path(root, rel, backup_dir, index):
     src = os.path.join(root, rel)
     if os.path.exists(src) or os.path.islink(src):
@@ -228,7 +287,7 @@ def backup_path(root, rel, backup_dir, index):
             with open(os.path.join(backup_dir, str(index) + ".link"), "w") as fh:
                 fh.write(os.readlink(src))
         elif os.path.isfile(src):
-            shutil.copy2(src, dst)
+            copy_file(src, dst)
         return True
     return False
 
@@ -246,12 +305,87 @@ def restore_backup(root, rel, backup_dir, index, existed):
         else:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + ".celestial-restore.tmp"
-            shutil.copy2(os.path.join(backup_dir, str(index)), tmp)
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            # Remove the failed new file first so its blocks are free for the
+            # restore copy (a reflink then needs almost no data space).
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            copy_file(os.path.join(backup_dir, str(index)), tmp)
             os.replace(tmp, dst)
     elif os.path.lexists(dst):
         if os.path.isfile(dst) or os.path.islink(dst):
             os.unlink(dst)
 
+
+def recover_stale_journals(root):
+    """Undo any component apply that was killed before it finished."""
+    state_dir = os.path.join(root, STATE_REL)
+    if not os.path.isdir(state_dir):
+        return
+    # A kill can also leave only a half-written temp journal or state file,
+    # with no journal to refer to it. Clean those orphans too.
+    for name in os.listdir(state_dir):
+        if name.startswith(".") and (".journal.tmp." in name or ".json.tmp." in name):
+            try:
+                os.unlink(os.path.join(state_dir, name))
+            except OSError:
+                pass
+    for journal_path in sorted(
+        os.path.join(state_dir, n)
+        for n in os.listdir(state_dir)
+        if n.endswith(".journal.json")
+    ):
+        name = os.path.basename(journal_path)[: -len(".journal.json")]
+        try:
+            with open(journal_path, encoding="utf-8") as fh:
+                journal = json.load(fh)
+        except (OSError, json.JSONDecodeError) as exc:
+            die(f"interrupted apply journal {journal_path} is damaged: {exc}; restore a snapshot or check the component files by hand")
+        changes = journal.get("changes") if isinstance(journal, dict) else None
+        backup_dir = journal.get("backup_dir") if isinstance(journal, dict) else None
+        if not isinstance(changes, list) or not isinstance(backup_dir, str):
+            die(f"interrupted apply journal {journal_path} is damaged; restore a snapshot")
+        real = os.path.realpath(backup_dir)
+        stage_root_real = os.path.dirname(real)
+        stage_real = os.path.dirname(stage_root_real)
+        parent = os.path.realpath(STAGE_PARENT)
+        if (
+            not os.path.isdir(real)
+            or os.path.basename(real) != ".backup"
+            or os.path.basename(stage_root_real) != "root"
+            or os.path.dirname(stage_real) != parent
+            or not os.path.basename(stage_real).startswith(STAGE_PREFIX)
+        ):
+            die(
+                f"an interrupted apply of {name} has no backup at {backup_dir}; "
+                f"restore snapshot {journal.get('snapshot', '?')} to repair"
+            )
+        for change in reversed(changes):
+            if not isinstance(change, dict):
+                die(f"interrupted apply journal {journal_path} is damaged; restore a snapshot")
+            rel = rel_journal_path(change.get("path"))
+            action = change.get("action")
+            index = change.get("index")
+            if not isinstance(index, int) or action not in ("write", "delete"):
+                die(f"interrupted apply journal {journal_path} has a bad entry; restore a snapshot")
+            if action == "write":
+                restore_backup(root, rel, backup_dir, index, bool(change.get("existed")))
+                cleanup_temp_files(root, rel)
+            elif change.get("existed"):
+                restore_backup(root, rel, backup_dir, index, True)
+                cleanup_temp_files(root, rel)
+        for tmp_name in os.listdir(state_dir):
+            if tmp_name.startswith(f".{name}.json.tmp.") or tmp_name.startswith(f".{name}.journal.tmp."):
+                try:
+                    os.unlink(os.path.join(state_dir, tmp_name))
+                except OSError:
+                    pass
+        os.unlink(journal_path)
+        # The killed run's staging directory only held the extracted root and
+        # its backup copies; it is no longer needed.
+        shutil.rmtree(stage_real, ignore_errors=True)
+        print(f"celestial-component-apply: restored files from interrupted apply of {name}", file=sys.stderr)
 
 def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_unsigned):
     name = manifest["name"]
@@ -267,6 +401,15 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
     if sha256_file(squashfs) != manifest["squashfs_sha256"]:
         die("component squashfs hash does not match the manifest")
 
+    if is_live_environment(root):
+        die("refusing to update a live ISO session")
+    if current_fs_type(root) != "btrfs":
+        die("component updates need a Btrfs root filesystem")
+
+    verify_signature(manifest_path, KEYRING, allow_unsigned)
+    verify_extracted(stage_root, manifest)
+
+    recover_stale_journals(root)
     previous = load_state(root, name)
     previous_files = set()
     if previous:
@@ -278,26 +421,21 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
             "manifest deletes paths not in the previous component manifest: "
             + ", ".join(sorted(unknown_deletes)[:5])
         )
-
-    if is_live_environment(root):
-        die("refusing to update a live ISO session")
-    if current_fs_type(root) != "btrfs":
-        die("component updates need a Btrfs root filesystem")
-
-    verify_signature(manifest_path, KEYRING, allow_unsigned)
-    verify_extracted(stage_root, manifest)
-
     state_dir = os.path.join(root, STATE_REL)
-    os.makedirs(state_dir, exist_ok=True)
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+    except OSError as exc:
+        die(f"cannot create component state directory {state_dir}: {exc}")
     journal_path = os.path.join(state_dir, name + ".journal.json")
+    journal_tmp = os.path.join(state_dir, f".{name}.journal.tmp.{os.getpid()}")
 
     snapshot_id = snapshot_root(name, version)
     backup_dir = os.path.join(stage_root, ".backup")
-    os.makedirs(backup_dir, exist_ok=True)
-
-    changes = []
     try:
-        # Back up every path that will be replaced or deleted.
+        os.makedirs(backup_dir, exist_ok=True)
+        changes = []
+        # Back up every path that will be replaced or deleted, plus the current
+        # component state, before any target file is touched.
         for index, entry in enumerate(manifest["files"]):
             rel = rel_no_slash(entry["path"])
             existed = backup_path(root, rel, backup_dir, index)
@@ -308,8 +446,13 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
             index = delete_index + j
             existed = backup_path(root, rel, backup_dir, index)
             changes.append({"path": rel, "action": "delete", "index": index, "existed": existed})
-
-        with open(journal_path, "w", encoding="utf-8") as fh:
+        state_rel = STATE_REL + "/" + name + ".json"
+        state_index = delete_index + len(deletes)
+        state_existed = backup_path(root, state_rel, backup_dir, state_index)
+        changes.append(
+            {"path": state_rel, "action": "write", "index": state_index, "existed": state_existed}
+        )
+        with open(journal_tmp, "w", encoding="utf-8") as fh:
             json.dump(
                 {
                     "name": name,
@@ -321,12 +464,24 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
                 fh,
                 indent=1,
             )
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(journal_tmp, journal_path)
+    except OSError as exc:
+        try:
+            if os.path.exists(journal_tmp):
+                os.unlink(journal_tmp)
+        except OSError:
+            pass
+        die(f"cannot prepare the component backup: {exc}; no files were changed")
 
+    try:
         for entry in manifest["files"]:
             rel = rel_no_slash(entry["path"])
             src = os.path.join(stage_root, rel)
             dst = os.path.join(root, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
+            cleanup_temp_files(root, rel)
             tmp = dst + f".celestial-component.tmp.{os.getpid()}"
             if os.path.lexists(tmp):
                 os.unlink(tmp)
@@ -344,6 +499,7 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
         for path in sorted(deletes, reverse=True):
             rel = rel_no_slash(path)
             dst = os.path.join(root, rel)
+            cleanup_temp_files(root, rel)
             if os.path.lexists(dst) and (os.path.isfile(dst) or os.path.islink(dst)):
                 os.unlink(dst)
 
@@ -359,10 +515,15 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
         tmp_state = os.path.join(state_dir, f".{name}.json.tmp.{os.getpid()}")
         with open(tmp_state, "w", encoding="utf-8") as fh:
             json.dump(state, fh, indent=1, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_state, os.path.join(state_dir, name + ".json"))
         os.unlink(journal_path)
     except BaseException:
-        # Restore every path changed by this run from the backup copies.
+        # Restore every path changed by this run from the backup copies. Keep
+        # the journal and backup if the restore itself fails, so a later run
+        # can retry once space or permissions are fixed.
+        restored = True
         try:
             for change in reversed(changes):
                 if change["action"] == "delete":
@@ -375,9 +536,19 @@ def apply_component(manifest, manifest_path, stage_root, squashfs, root, allow_u
                     restore_backup(
                         root, change["path"], backup_dir, change["index"], change["existed"]
                     )
-        finally:
-            if os.path.exists(journal_path):
+                cleanup_temp_files(root, change["path"])
+        except BaseException as restore_exc:
+            restored = False
+            print(
+                f"celestial-component-apply: restore failed: {restore_exc}; "
+                f"journal kept at {journal_path}",
+                file=sys.stderr,
+            )
+        if restored and os.path.exists(journal_path):
+            try:
                 os.unlink(journal_path)
+            except OSError:
+                pass
         raise
 
     reload_services(manifest)
@@ -461,6 +632,9 @@ def main():
         die(f"component needs base {manifest['min_base']} or newer; this is {base_version(root)}")
     if manifest.get("max_base") and current > version_tuple(manifest["max_base"]):
         die(f"component supports base up to {manifest['max_base']}; this is {base_version(root)}")
+    verify_signature(args.manifest, KEYRING, args.allow_unsigned)
+    if not args.dry_run:
+        recover_stale_journals(root)
     previous = load_state(root, manifest["name"])
     previous_files = {e["path"] for e in previous.get("files", [])} if previous else set()
     unknown = set(manifest["deletes"]) - previous_files
@@ -469,10 +643,13 @@ def main():
             "manifest deletes paths not in the previous component manifest: "
             + ", ".join(sorted(unknown)[:5])
         )
-    verify_signature(args.manifest, KEYRING, args.allow_unsigned)
 
-    os.makedirs("/var/tmp", exist_ok=True)
-    stage = tempfile.mkdtemp(prefix="celestial-component-", dir="/var/tmp")
+    try:
+        os.makedirs(STAGE_PARENT, exist_ok=True)
+        stage = tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=STAGE_PARENT)
+    except OSError as exc:
+        die(f"cannot create a staging directory in {STAGE_PARENT}: {exc}")
+    journal_path = os.path.join(root, STATE_REL, manifest["name"] + ".journal.json")
     try:
         stage_root = os.path.join(stage, "root")
         res = subprocess.run(
@@ -489,11 +666,20 @@ def main():
                 f"{len(manifest['deletes'])} deletions"
             )
             return
-        apply_component(
-            manifest, args.manifest, stage_root, args.squashfs, root, args.allow_unsigned
-        )
+        try:
+            apply_component(
+                manifest, args.manifest, stage_root, args.squashfs, root, args.allow_unsigned
+            )
+        except OSError as exc:
+            die(f"apply failed: {exc}")
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        if os.path.exists(journal_path):
+            print(
+                f"celestial-component-apply: backup kept at {stage} for recovery",
+                file=sys.stderr,
+            )
+        else:
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 if __name__ == "__main__":

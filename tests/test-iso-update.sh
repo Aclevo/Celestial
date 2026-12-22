@@ -58,6 +58,13 @@ for rel in ("boot/vmlinuz", "usr/lib/modules/6.12/k.ko",
             "usr/local/bin/celestial-install"):
     check(mod.denied(rel), f"deny {rel}")
 check(not mod.denied("usr/local/bin/celestial-demo"), "allow Celestial script path")
+check(not mod.denied("etc/default/grub.d/99-celestial-theme.cfg")
+      and not mod.denied("etc/default/grub.d/99-celestial-splash.cfg"),
+      "allow Celestial theme and splash drop-ins")
+check(mod.denied("etc/default/grub.d/99-celestial-console.cfg")
+      and mod.denied("etc/default/grub.d/99-celestial-btrfs.cfg")
+      and mod.denied("etc/default/grub.d/99-celestial-crash.cfg"),
+      "deny installer-written per-system grub.d drop-ins")
 
 # Version parsing and comparison.
 data = mod.parse_os_release('ID=celestial\nVERSION="5.2.2 (Debian 13.8 trixie)"\nVERSION_CODENAME=trixie\n')
@@ -97,6 +104,9 @@ write(os.path.join(root, "usr/local/bin/celestial-same"), "same\n", 0o644)
 write(os.path.join(root, "usr/local/bin/celestial-old"), "old-file\n", 0o755)
 write(os.path.join(root, "usr/local/bin/celestial-dpkg"), "package-file\n", 0o644)
 write(os.path.join(root, "home/user/keep.txt"), "home\n", 0o644)
+write(os.path.join(root, "etc/default/snapper"), 'SNAPPER_CONFIGS="root"\n')
+write(os.path.join(root, "etc/default/keyboard"), 'XKBLAYOUT="de"\n')
+write(os.path.join(root, "etc/locale.gen"), "de_DE.UTF-8 UTF-8\n")
 previous_state = {
     "format": 1,
     "version": "5.2.1",
@@ -119,6 +129,9 @@ os.symlink("../usr/lib/os-release", os.path.join(stage, "etc/os-release"))
 write(os.path.join(stage, "boot/grub/splash.png"), "boot\n", 0o644)
 write(os.path.join(stage, "etc/calamares/settings.conf"), "installer\n", 0o644)
 write(os.path.join(stage, "home/user/evil.txt"), "never\n", 0o644)
+write(os.path.join(stage, "etc/default/snapper"), 'SNAPPER_CONFIGS=""\n')
+write(os.path.join(stage, "etc/default/keyboard"), 'XKBLAYOUT="us"\n')
+write(os.path.join(stage, "etc/locale.gen"), "en_US.UTF-8 UTF-8\n")
 
 installed = mod.read_os_release(root)
 iso_info = mod.parse_os_release(open(os.path.join(stage, "usr/lib/os-release")).read())
@@ -134,6 +147,11 @@ check(plan["unchanged"] == 1, "plan counts unchanged file")
 check("boot/grub/splash.png" in plan["protected"]
       and "etc/calamares/settings.conf" in plan["protected"]
       and "home/user/evil.txt" in plan["protected"], "plan skips protected paths")
+check("etc/default/snapper" in plan["protected"]
+      and "etc/default/keyboard" in plan["protected"]
+      and "etc/locale.gen" in plan["protected"]
+      and "etc/default/snapper" not in plan["replaced"],
+      "plan keeps per-system snapper, keyboard and locale files")
 check("usr/local/bin/celestial-dpkg" in plan["skipped_deletes"],
       "plan keeps a dpkg-owned recorded path")
 
@@ -143,6 +161,25 @@ class Target:
     def snapshot_fn(self, desc):
         snap_calls.append(desc)
         return "42"
+
+# A read-only target is refused before the snapshot and before any write.
+orig_readonly = mod.root_is_readonly
+mod.root_is_readonly = lambda path: True
+err_ro = io.StringIO()
+ro_failed = False
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err_ro):
+    try:
+        mod.apply_plan(plan, stage, root, Target(), source, installed)
+    except SystemExit as exc:
+        ro_failed = exc.code == 1
+mod.root_is_readonly = orig_readonly
+check(ro_failed and "read-only" in err_ro.getvalue()
+      and "run the update again" in err_ro.getvalue(),
+      "read-only target is refused with a clear message")
+check(snap_calls == []
+      and open(os.path.join(root, "usr/local/bin/celestial-demo")).read() == "old\n",
+      "read-only refusal takes no snapshot and writes nothing")
+
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     rc = mod.apply_plan(plan, stage, root, Target(), source, installed)
@@ -175,6 +212,11 @@ check(state["version"] == "5.2.2" and state["snapshot"] == "42"
 check("SNAPSHOT_TAKEN=42" in out.getvalue()
       and "celestial-snapshot-rollback 42" in out.getvalue(),
       "apply prints the snapshot number and rollback command")
+
+stale = os.path.join(root, "usr/local/bin/celestial-demo.celestial-iso-update.tmp.999")
+write(stale, "junk")
+mod.cleanup_temp_files(root, "usr/local/bin/celestial-demo")
+check(not os.path.exists(stale), "stale update temp file is removed")
 
 # Failed apply restores the files it wrote.
 stage3 = os.path.join(tmp, "layer-5.2.3")

@@ -16,6 +16,9 @@ set -eu
 # Same as the target helper: a service PATH may lack /usr/sbin.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
+# The live session may export TMPDIR=/tmp/user/0, which does not exist inside
+# the installed target; update-grub and dracut then fail on mktemp.
+unset TMPDIR TMP TEMP
 
 TARGET=/usr/local/sbin/celestial-recovery-target
 ROOT=/run/celestial-recovery/target
@@ -63,6 +66,16 @@ cmd_bootloader() {
 	disk=$(disk_of "$dev")
 	mount_root "$dev"
 	trap unmount_root EXIT
+
+	# update-grub succeeds with no normal entry when /boot has no kernel, and
+	# GRUB cannot boot a kernel with no initramfs. Say so instead of claiming
+	# the boot loader was repaired while the system stays unbootable.
+	kernel=$(ls -1 "$ROOT"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
+	[ -n "$kernel" ] ||
+		die "no kernel in /boot/vmlinuz-*; restore a snapshot or reinstall the kernel"
+	kver=${kernel##*/vmlinuz-}
+	[ -s "$ROOT/boot/initrd.img-$kver" ] ||
+		die "no initramfs /boot/initrd.img-$kver for $kver; run Repair initramfs or restore a snapshot first"
 
 	if [ -d /sys/firmware/efi ]; then
 		[ -d "$ROOT/boot/efi/EFI" ] ||
@@ -129,8 +142,14 @@ cmd_initramfs() {
 			[ -d "$dir" ] || continue
 			kver=${dir##*/}
 			[ -f "$ROOT/boot/vmlinuz-$kver" ] || continue
-			run chroot "$ROOT" dracut --force --kver "$kver" "/boot/initrd.img-$kver" ||
-				die "dracut failed for $kver"
+			tmp="/boot/.initrd.img-$kver.tmp.$$"
+			rm -f "$ROOT$tmp"
+			if ! run chroot "$ROOT" dracut --force --kver "$kver" "$tmp"; then
+				rm -f "$ROOT$tmp"
+				die "dracut failed for $kver; old initramfs was kept"
+			fi
+			chmod 0600 "$ROOT$tmp"
+			mv -f "$ROOT$tmp" "$ROOT/boot/initrd.img-$kver"
 		done
 	elif chroot "$ROOT" sh -c 'command -v update-initramfs >/dev/null 2>&1'; then
 		# Older 5.3.0 installs predate dracut and carry initramfs-tools.

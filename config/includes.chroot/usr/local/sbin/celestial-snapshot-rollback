@@ -84,34 +84,117 @@ else
 	}
 fi
 
-[ -d "$TOP/@" ] || {
-	echo "celestial-snapshot-rollback: $TOP has no @ subvolume" >&2
-	exit 1
-}
-btrfs property get -t s "$TOP/@snapshots/$N/snapshot" ro 2>/dev/null |
+SNAP=$TOP/@snapshots/$N/snapshot
+btrfs property get -t s "$SNAP" ro 2>/dev/null |
 	grep -q 'ro=true' || {
 	echo "celestial-snapshot-rollback: snapshot $N is not read-only" >&2
 	exit 1
 }
-# A snapshot without /etc or a kernel cannot be a root file system.
-[ -d "$TOP/@snapshots/$N/snapshot/etc" ] &&
-	ls "$TOP"/@snapshots/"$N"/snapshot/boot/vmlinuz-* >/dev/null 2>&1 || {
-	echo "celestial-snapshot-rollback: snapshot $N has no /etc or no kernel" >&2
+# A snapshot without /etc, a kernel or its initramfs cannot be a root file system.
+[ -d "$SNAP/etc" ] || {
+	echo "celestial-snapshot-rollback: snapshot $N has no /etc" >&2
+	exit 1
+}
+KERNEL=$(ls -1 "$SNAP"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
+[ -n "$KERNEL" ] && [ -s "$KERNEL" ] || {
+	echo "celestial-snapshot-rollback: snapshot $N has no kernel" >&2
+	exit 1
+}
+KVER=${KERNEL##*/vmlinuz-}
+[ -s "$SNAP/boot/initrd.img-$KVER" ] || {
+	echo "celestial-snapshot-rollback: snapshot $N has no initramfs for $KVER" >&2
 	exit 1
 }
 
+# The old @ may be gone (removed by hand or by a failed repair). Restoring a
+# snapshot must work in that case too; a new @ is simply created.
+OLD=0
+if [ -e "$TOP/@" ] || [ -L "$TOP/@" ]; then
+	btrfs subvolume show "$TOP/@" >/dev/null 2>&1 || {
+		echo "celestial-snapshot-rollback: $TOP/@ exists but is not a btrfs subvolume; not touching it" >&2
+		exit 1
+	}
+	OLD=1
+fi
+
+# Remove stale new-root copies left by an interrupted rollback. A crash after
+# creating @.new-rollback-* and before moving it to @ leaves a complete copy
+# that is never used; on a nearly full disk it also blocks the next rollback.
+for stale in "$TOP"/@.new-rollback-*; do
+	[ -e "$stale" ] || [ -L "$stale" ] || continue
+	if btrfs subvolume show "$stale" >/dev/null 2>&1; then
+		if ! btrfs subvolume delete "$stale" >/dev/null 2>&1; then
+			echo "celestial-snapshot-rollback: warning: cannot remove stale $stale" >&2
+		fi
+	fi
+done
+
 STAMP=$(date +%Y%m%d-%H%M%S)
-# Keep the current root and a read-only copy before changing anything.
-btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP"
-mv "$TOP/@" "$TOP/@.rolledback-$STAMP"
-btrfs subvolume snapshot "$TOP/@snapshots/$N/snapshot" "$TOP/@"
+NEW=$TOP/@.new-rollback-$STAMP
+cleanup_new() { btrfs subvolume delete "$NEW" >/dev/null 2>&1 || true; }
+# Make the new root first, while the old @ is still in place. On a full disk or
+# a failed snapshot copy the old root remains at @ and still boots.
+btrfs subvolume snapshot "$SNAP" "$NEW" || {
+	cleanup_new
+	echo "celestial-snapshot-rollback: cannot create the new root from snapshot $N; @ was not changed" >&2
+	exit 1
+}
+if [ "$OLD" -eq 1 ]; then
+	# Keep the current root and a read-only copy before changing anything.
+	btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP" || {
+		cleanup_new
+		echo "celestial-snapshot-rollback: cannot make the safety copy of @; @ was not changed" >&2
+		exit 1
+	}
+	mv "$TOP/@" "$TOP/@.rolledback-$STAMP" || {
+		cleanup_new
+		echo "celestial-snapshot-rollback: cannot rename @; @ was not changed" >&2
+		exit 1
+	}
+	if ! mv "$NEW" "$TOP/@"; then
+		mv "$TOP/@.rolledback-$STAMP" "$TOP/@" 2>/dev/null || true
+		cleanup_new
+		echo "celestial-snapshot-rollback: cannot put the new root in place; old @ was restored" >&2
+		exit 1
+	fi
+else
+	if ! mv "$NEW" "$TOP/@"; then
+		cleanup_new
+		echo "celestial-snapshot-rollback: cannot put the new root in place" >&2
+		exit 1
+	fi
+fi
+
+# A missing data subvolume in fstab sends the next boot to emergency mode.
+# Create any that are gone as empty subvolumes; nothing is overwritten.
+CREATED=
+for SV in @home @log @cache @tmp @opt @srv @swap; do
+	[ -e "$TOP/$SV" ] && continue
+	if btrfs subvolume create "$TOP/$SV" >/dev/null 2>&1; then
+		CREATED="$CREATED $SV"
+		if [ "$SV" = "@tmp" ]; then
+			chmod 1777 "$TOP/$SV" 2>/dev/null || true
+		fi
+	else
+		echo "celestial-snapshot-rollback: warning: cannot create missing subvolume $SV" >&2
+	fi
+done
 sync
 
+if [ "$OLD" -eq 1 ]; then
+	OLD_LINE="@.rolledback-$STAMP"
+	SAFETY_LINE="@.before-rollback-$STAMP"
+else
+	OLD_LINE="none (there was no @ subvolume)"
+	SAFETY_LINE="none"
+fi
+CREATED_LINE=${CREATED:-none}
 cat <<EOF
 Rolled back to snapshot $N.
   new root:               @
-  old root kept as:       @.rolledback-$STAMP
-  safety copy:            @.before-rollback-$STAMP
+  old root kept as:       $OLD_LINE
+  safety copy:            $SAFETY_LINE
+  missing subvolumes made:$CREATED_LINE
 The old root is not snapshotted; remove it from a live medium when its files
 are no longer needed. Reboot now.
 EOF
