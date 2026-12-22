@@ -185,6 +185,12 @@ say "journald: persistent journal on /var/log/journal, capped at 128M"
 # the installed root it makes every shell prompt say "(live)". Remove it.
 rm -f /etc/debian_chroot
 
+# The live build puts the same Debian repositories in /etc/apt/sources.list
+# (with deb-src lines) and in sources.list.d/debian-updates-security-backports.list.
+# apt then prints duplicate-target warnings on every update. The sources.list.d
+# list is the Celestial archive configuration, so remove the generated file.
+rm -f /etc/apt/sources.list
+
 # 8. Dracut is the installed system's initramfs generator. The live image
 #    keeps initramfs-tools for its live-boot initrd, and Debian's dracut
 #    conflicts with initramfs-tools, so dracut ships as offline .deb files in
