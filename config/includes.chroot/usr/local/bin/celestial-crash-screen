@@ -298,6 +298,13 @@ def build_state(args):
         if saved:
             print("celestial-crash-screen: report saved to %s" % saved,
                   flush=True)
+        elif not cr.is_live():
+            # A silent failure hides a full or broken log file system from the
+            # person who needs the report. Say it on stderr; the service keeps
+            # stderr in the journal.
+            print("celestial-crash-screen: warning: cannot write the crash "
+                  "report to %s" % cr.REPORT_DIR,
+                  file=sys.stderr, flush=True)
     return state
 
 
