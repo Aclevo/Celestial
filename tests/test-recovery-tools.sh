@@ -161,6 +161,27 @@ out=$(run_rollback); rc=$?
 [ "$rc" != 0 ] && pass "empty kernel snapshot is refused" || fail "empty kernel snapshot was accepted"
 check "$out" "no kernel" "empty kernel message"
 
+# 10. Stale @.new-rollback-* from an interrupted rollback is removed.
+setup stale
+mkdir -p "$TOP/@.new-rollback-20260101-000000"
+touch "$TOP/@.new-rollback-20260101-000000/.fake-subvol"
+echo junk >"$TOP/@.new-rollback-20260101-000000/junk"
+out=$(run_rollback); rc=$?
+[ "$rc" = 0 ] && pass "rollback with stale new root exits 0" || fail "rollback with stale new root exit $rc: $out"
+[ ! -e "$TOP/@.new-rollback-20260101-000000" ] && pass "stale new root is removed" || fail "stale new root was kept"
+[ "$(cat "$TOP/@/marker" 2>/dev/null)" = new ] && pass "stale new root does not block rollback" || fail "rollback with stale new root failed"
+
+# 11. Interrupted swap: no @, stale new root present; rollback recovers and
+#     removes the stale copy.
+setup interrupted
+rm -rf "$TOP/@"
+mkdir -p "$TOP/@.new-rollback-20260101-010000" "$TOP/@.rolledback-20260101-010000"
+touch "$TOP/@.new-rollback-20260101-010000/.fake-subvol" "$TOP/@.rolledback-20260101-010000/.fake-subvol"
+out=$(run_rollback); rc=$?
+[ "$rc" = 0 ] && pass "interrupted rollback is recoverable" || fail "interrupted rollback recovery exit $rc: $out"
+[ ! -e "$TOP/@.new-rollback-20260101-010000" ] && pass "interrupted stale new root is cleaned" || fail "interrupted stale new root was kept"
+[ "$(cat "$TOP/@/marker" 2>/dev/null)" = new ] && pass "interrupted rollback restores @" || fail "interrupted rollback did not restore @"
+
 echo
 if [ "$FAIL" -eq 0 ]; then
 	echo "test-recovery-tools: OK ($PASS checks)"

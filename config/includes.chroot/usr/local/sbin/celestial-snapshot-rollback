@@ -117,6 +117,18 @@ if [ -e "$TOP/@" ] || [ -L "$TOP/@" ]; then
 	OLD=1
 fi
 
+# Remove stale new-root copies left by an interrupted rollback. A crash after
+# creating @.new-rollback-* and before moving it to @ leaves a complete copy
+# that is never used; on a nearly full disk it also blocks the next rollback.
+for stale in "$TOP"/@.new-rollback-*; do
+	[ -e "$stale" ] || [ -L "$stale" ] || continue
+	if btrfs subvolume show "$stale" >/dev/null 2>&1; then
+		if ! btrfs subvolume delete "$stale" >/dev/null 2>&1; then
+			echo "celestial-snapshot-rollback: warning: cannot remove stale $stale" >&2
+		fi
+	fi
+done
+
 STAMP=$(date +%Y%m%d-%H%M%S)
 NEW=$TOP/@.new-rollback-$STAMP
 cleanup_new() { btrfs subvolume delete "$NEW" >/dev/null 2>&1 || true; }
