@@ -10,6 +10,63 @@
 # /usr/lib/systemd/system-sleep/ is root-owned: nothing here takes user input.
 
 PENDING=/etc/celestial/hibernate-image.pending
+STAMP=/var/log/celestial-hibernate.stamp
+# Root subvolumes whose generation is part of the root stamp. @log is
+# excluded: the stamp lives there and the journal writes there all the time.
+STAMP_SUBVOLS='@ @swap @home @opt @srv @cache @tmp @recovery @snapshots'
+
+# Record the installed root generation and kernel version after the pending
+# marker is on disk. The initrd compares this stamp before it resumes an
+# image, so an offline edit while the image waits (including plain shell
+# edits, a swap delete or a swap move) makes the next boot cold instead of
+# resuming a stale filesystem state.
+write_stamp() {
+	rootdev=$(findmnt -no SOURCE / 2>/dev/null | sed 's/\[.*//')
+	[ -n "$rootdev" ] || return 0
+	top=$(mktemp -d /run/celestial-stamp.XXXXXX 2>/dev/null) || return 0
+	if ! mount -o ro,subvolid=5 "$rootdev" "$top" 2>/dev/null; then
+		rmdir "$top" 2>/dev/null || true
+		return 0
+	fi
+	# Other services can still write during the sleep preparation (for example
+	# NetworkManager and TLP saving state). Wait until @ stops changing before
+	# the stamp takes its generation, or a normal resume would compare against an
+	# older generation than the one the image was saved with.
+	prev=
+	i=0
+	while [ "$i" -lt 8 ]; do
+		# Flush pending writes first: Btrfs only moves the subvolume
+		# generation when the transaction that holds them commits.
+		sync
+		cur=$(btrfs subvolume show "$top/@" 2>/dev/null |
+			sed -n 's/^[[:space:]]*Generation:[[:space:]]*//p' | head -n 1)
+		if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then
+			break
+		fi
+		prev=$cur
+		sleep 1
+		i=$((i + 1))
+	done
+	{
+		echo 'version=1'
+		for sub in $STAMP_SUBVOLS; do
+			[ -d "$top/$sub" ] || continue
+			g=$(btrfs subvolume show "$top/$sub" 2>/dev/null |
+				sed -n 's/^[[:space:]]*Generation:[[:space:]]*//p' | head -n 1)
+			[ -n "$g" ] && echo "sub=$sub:$g"
+		done
+		kern=$(ls -1 "$top/@/boot"/vmlinuz-* 2>/dev/null | sort -V | tail -n 1)
+		[ -n "$kern" ] && echo "kernel=${kern##*/vmlinuz-}"
+		echo "running=$(uname -r)"
+	} >"$STAMP.tmp" 2>/dev/null || true
+	umount "$top" 2>/dev/null || true
+	rmdir "$top" 2>/dev/null || true
+	if [ -s "$STAMP.tmp" ]; then
+		mv -f "$STAMP.tmp" "$STAMP" 2>/dev/null || true
+	fi
+	rm -f "$STAMP.tmp" 2>/dev/null || true
+	sync
+}
 
 case ${1:-} in
 pre)
@@ -19,6 +76,7 @@ pre)
 	printf 'pending hibernation image for kernel %s\n' "$(uname -r)" \
 		>"$PENDING" 2>/dev/null || exit 0
 	sync
+	write_stamp
 	exit 0
 	;;
 post) ;;
@@ -28,7 +86,7 @@ esac
 
 # The image resumed (or the hibernate attempt failed and the system stayed
 # up); either way no offline change can hit this pending image any more.
-rm -f "$PENDING" 2>/dev/null || true
+rm -f "$PENDING" "$STAMP" 2>/dev/null || true
 sync
 
 helper=/usr/local/bin/celestial-fast-startup

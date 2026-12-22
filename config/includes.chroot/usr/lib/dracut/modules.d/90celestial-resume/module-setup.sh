@@ -22,7 +22,20 @@ install() {
     inst_simple "$moddir/celestial-hibernate-resume-generator" \
         "/usr/lib/systemd/system-generators/celestial-hibernate-resume-generator"
     chmod 0755 "${initdir}/usr/lib/systemd/system-generators/celestial-hibernate-resume-generator"
+    # Install the real resume binary under a private name and put the
+    # root-stamp check wrapper at the standard path. Every caller of
+    # systemd-hibernate-resume then goes through the check, regardless of
+    # which generator or drop-in configured the service.
+    inst_simple /usr/lib/systemd/systemd-hibernate-resume \
+        /usr/lib/celestial/systemd-hibernate-resume.real
+    chmod 0755 "${initdir}/usr/lib/celestial/systemd-hibernate-resume.real"
+    mkdir -p "${initdir}/usr/lib/systemd"
+    cp -f "$moddir/celestial-hibernate-resume" \
+        "${initdir}/usr/lib/systemd/systemd-hibernate-resume"
+    chmod 0755 "${initdir}/usr/lib/systemd/systemd-hibernate-resume"
     if [ -f /etc/celestial/resume.conf ]; then
         inst_simple /etc/celestial/resume.conf /etc/celestial/resume.conf
     fi
+    # Tools the pre-resume root-stamp check needs before sysroot is mounted.
+    inst_multiple mount umount btrfs dd tr tail head sort sleep sync rm uname
 }
