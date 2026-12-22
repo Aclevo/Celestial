@@ -24,6 +24,7 @@ MIN_INTERVAL=3600
 KEEP_SNAPSHOTS=5
 SNAPSHOT_DIR=/.snapshots
 LOG_FILE=/var/log/celestial/pre-update-snapshot.log
+BOOTGUARD_STATE=${CELESTIAL_BOOTGUARD_STATE:-/var/log/celestial-bootguard/state}
 
 # shellcheck disable=SC1090
 [ -r "$CONF" ] && . "$CONF"
@@ -40,8 +41,11 @@ case $KEEP_SNAPSHOTS in '' | *[!0-9]*) KEEP_SNAPSHOTS=5 ;; esac
 log() {
 	_dir=${LOG_FILE%/*}
 	[ "$_dir" = "$LOG_FILE" ] || mkdir -p "$_dir" 2>/dev/null || true
-	printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
-		>>"$LOG_FILE" 2>/dev/null || true
+	# Put the whole redirection inside the group: on a full disk the shell's
+	# own "cannot create" error from opening the log must not leak to apt.
+	{
+		printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG_FILE"
+	} 2>/dev/null || true
 }
 
 warn() {
@@ -54,9 +58,49 @@ warn() {
 [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = btrfs ] || exit 0
 command -v btrfs >/dev/null 2>&1 || exit 0
 command -v snapper >/dev/null 2>&1 || exit 0
-[ -f /etc/snapper/configs/root ] || exit 0
 [ -d "$SNAPSHOT_DIR" ] || exit 0
 btrfs subvolume show "$SNAPSHOT_DIR" >/dev/null 2>&1 || exit 0
+if [ ! -f /etc/snapper/configs/root ]; then
+	warn "snapper config /etc/snapper/configs/root is missing; no pre-update snapshot was taken"
+	exit 0
+fi
+
+# Updates, snapshots and rollbacks hold the update lock. apt's hook must not
+# take a snapshot in the middle of one of them, and must not let dpkg change
+# packages while one runs: wait for the lock (bounded), then re-run this
+# script holding the same POSIX lock until the snapshot is done.
+LOCK_FILE=${CELESTIAL_UPDATE_LOCK:-/run/lock/celestial-updates.lock}
+LOCK_WAIT=${CELESTIAL_UPDATE_LOCK_WAIT:-600}
+if [ "${CELESTIAL_PRE_UPDATE_LOCKED:-}" != 1 ] && command -v python3 >/dev/null 2>&1; then
+	CELESTIAL_UPDATE_LOCK=$LOCK_FILE CELESTIAL_UPDATE_LOCK_WAIT=$LOCK_WAIT \
+		CELESTIAL_PRE_UPDATE_LOCKED=1 exec python3 - "$0" "$@" <<'PY'
+import fcntl, os, sys, time
+path = os.environ["CELESTIAL_UPDATE_LOCK"]
+try:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+except OSError:
+    os.execv("/bin/sh", ["sh", sys.argv[1]] + sys.argv[2:])
+try:
+    wait = int(os.environ.get("CELESTIAL_UPDATE_LOCK_WAIT", "600"))
+except ValueError:
+    wait = 600
+deadline = time.time() + wait
+while True:
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except OSError:
+        if time.time() >= deadline:
+            print("celestial-pre-update-snapshot: WARNING: another Celestial "
+                  "update or snapshot is still busy; no pre-update snapshot "
+                  "was taken", file=sys.stderr)
+            sys.exit(0)
+        time.sleep(0.2)
+os.set_inheritable(fd, True)
+os.execv("/bin/sh", ["sh", sys.argv[1]] + sys.argv[2:])
+PY
+fi
 
 field() { # field TAG FILE - text of the first <TAG>...</TAG>
 	sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" "$2" 2>/dev/null | head -1
@@ -75,6 +119,53 @@ is_automatic() {
 	*last_good* | *"after install"*) return 1 ;;
 	esac
 	return 0
+}
+
+# The boot guard records snapshots that failed to boot. Retention must not
+# spend a keep slot on one of those; every automatic snapshot kept or deleted
+# below is also checked for a usable root.
+known_bad() {
+	_bad=$(sed -n 's/^bad_snapshots=//p' "$BOOTGUARD_STATE" 2>/dev/null | tail -1)
+	case " $_bad " in
+	*" $1 "*) return 0 ;;
+	esac
+	return 1
+}
+
+snapshot_usable() { # snapshot_usable NUMBER
+	_dir="$SNAPSHOT_DIR/$1/snapshot"
+	[ -d "$_dir/etc" ] || return 1
+	[ "$(btrfs property get -t s "$_dir" ro 2>/dev/null || true)" = "ro=true" ] || return 1
+	for _k in "$_dir"/boot/vmlinuz-*; do
+		[ -f "$_k" ] || continue
+		_v=${_k##*/vmlinuz-}
+		[ -f "$_dir/boot/initrd.img-$_v" ] && return 0
+	done
+	return 1
+}
+
+# Never delete a snapshot that the running root is booted from, or the boot
+# guard's last-good snapshot.
+PROTECT_SNAPSHOTS=
+_root_sub=$(findmnt -no OPTIONS / 2>/dev/null | sed -n 's/.*subvol=\([^,]*\).*/\1/p')
+_root_sub=${_root_sub#/}
+case $_root_sub in
+@snapshots/[0-9]*/snapshot)
+	_booted=${_root_sub#@snapshots/}
+	_booted=${_booted%%/*}
+	case $_booted in '' | *[!0-9]*) ;; *) PROTECT_SNAPSHOTS="$PROTECT_SNAPSHOTS $_booted" ;; esac
+	;;
+esac
+_last_good=$(sed -n 's/^last_good_snapshot=//p' "$BOOTGUARD_STATE" 2>/dev/null | tail -1)
+case $_last_good in
+'' | *[!0-9]*) ;;
+*) PROTECT_SNAPSHOTS="$PROTECT_SNAPSHOTS $_last_good" ;;
+esac
+is_protected() {
+	case " $PROTECT_SNAPSHOTS " in
+	*" $1 "*) return 0 ;;
+	esac
+	return 1
 }
 
 now=$(date +%s)
@@ -110,10 +201,76 @@ if [ -n "$recent" ]; then
 	exit 0
 fi
 
+# Automatic snapshots, sorted by snapshot date. Snapper snapshot numbers can
+# wrap (9999 -> 1); numeric order would then treat a newer snapshot as oldest.
+snapshot_epoch() { # snapshot_epoch NUMBER
+	_when=$(field date "$SNAPSHOT_DIR/$1/info.xml")
+	_epoch=
+	if [ -n "$_when" ]; then
+		_epoch=$(date -u -d "$_when" +%s 2>/dev/null || true)
+		case $_epoch in '' | *[!0-9]*)
+			_epoch=$(date -d "$_when" +%s 2>/dev/null || true)
+			;;
+		esac
+	fi
+	case $_epoch in '' | *[!0-9]*) _epoch=0 ;; esac
+	printf '%s\n' "$_epoch"
+}
+
+automatic_pairs() {
+	for d in "$SNAPSHOT_DIR"/[0-9]*; do
+		[ -d "$d" ] || continue
+		[ -f "$d/info.xml" ] || continue
+		desc=$(field description "$d/info.xml")
+		is_automatic "$desc" || continue
+		printf '%s %s\n' "$(snapshot_epoch "${d##*/}")" "${d##*/}"
+	done
+}
+
+# Oldest first, newest last.
+automatic_numbers() {
+	automatic_pairs | sort -k1,1n -k2,2n | awk '{print $2}'
+}
+
+automatic_numbers_newest() {
+	automatic_pairs | sort -k1,1nr -k2,2nr | awk '{print $2}'
+}
+
+# True when a snapper create failure looks like a full filesystem. Other
+# failures (a broken config, a missing tool) must not delete old snapshots.
+is_space_error() {
+	case $(printf '%s' "$1" | tr 'A-Z' 'a-z') in
+	*"no space"* | *enospc* | *"space left"* | *"disk full"* | *"insufficient space"* | *"not enough free space"* | *"free space"*)
+		return 0 ;;
+	esac
+	return 1
+}
+
 stamp=$(date +%Y%m%d-%H%M%S)
 name="${SNAPSHOT_PREFIX}-${stamp}"
 out=$(snapper -c root create -d "$name" -c number -p 2>&1)
 rc=$?
+# A full disk must not leave the update without a rollback point. When
+# snapper reports no space, delete the oldest automatic pre-update snapshot
+# and retry, one at a time. Manual, "after install", last_good and other
+# snapshots are never deleted here.
+while [ "$rc" -ne 0 ] && is_space_error "$out"; do
+	oldest=$(automatic_numbers | while IFS= read -r _n; do
+		is_protected "$_n" && continue
+		printf '%s\n' "$_n"
+		break
+	done)
+	[ -n "$oldest" ] || break
+	desc=$(field description "$SNAPSHOT_DIR/$oldest/info.xml")
+	del=$(snapper -c root delete "$oldest" 2>&1)
+	if [ $? -ne 0 ]; then
+		warn "disk full: cannot delete old snapshot $oldest ($desc): $(printf '%s' "$del" | tr '\n' ' ')"
+		break
+	fi
+	log "disk full: deleted old snapshot $oldest ($desc) to make room for $name"
+	out=$(snapper -c root create -d "$name" -c number -p 2>&1)
+	rc=$?
+done
 if [ "$rc" -ne 0 ]; then
 	warn "snapshot failed (snapper rc=$rc): $(printf '%s' "$out" | tr '\n' ' ')"
 	exit 0
@@ -130,10 +287,12 @@ if [ ! -d "$SNAPSHOT_DIR/$num/snapshot" ] ||
 fi
 log "snapshot $num taken: $name"
 
-# Retention: keep the newest KEEP_SNAPSHOTS automatic pre-update snapshots.
-# Only snapshots created by this helper are deleted; manual snapshots,
-# "after install", last_good and every other snapshot stay.
-count=0
+# Retention: keep the new rollback point plus the newest KEEP_SNAPSHOTS-1
+# other automatic snapshots that are usable and not marked bad by the boot
+# guard. Keeping the new number explicitly also protects it if snapshot
+# numbering ever restarts or wraps. Only snapshots created by this helper are
+# deleted; manual snapshots, "after install", last_good and every other
+# snapshot stay.
 numbers=
 for d in "$SNAPSHOT_DIR"/[0-9]*; do
 	[ -d "$d" ] || continue
@@ -142,9 +301,23 @@ for d in "$SNAPSHOT_DIR"/[0-9]*; do
 	is_automatic "$desc" || continue
 	numbers="$numbers ${d##*/}"
 done
-for n in $(printf '%s\n' $numbers | sort -n -r); do
-	count=$((count + 1))
-	[ "$count" -le "$KEEP_SNAPSHOTS" ] && continue
+keep=" $num "
+for _p in $PROTECT_SNAPSHOTS; do keep="$keep$_p "; done
+slots=$((KEEP_SNAPSHOTS - 1))
+	for n in $(automatic_numbers_newest); do
+		[ "$n" = "$num" ] && continue
+		is_protected "$n" && continue
+		[ "$slots" -gt 0 ] || break
+		if snapshot_usable "$n" && ! known_bad "$n"; then
+			keep="$keep$n "
+			slots=$((slots - 1))
+		fi
+	done
+	for n in $(automatic_numbers_newest); do
+	case $keep in
+	*" $n "*) continue ;;
+	esac
+	is_protected "$n" && continue
 	desc=$(field description "$SNAPSHOT_DIR/$n/info.xml")
 	del=$(snapper -c root delete "$n" 2>&1)
 	if [ $? -eq 0 ]; then

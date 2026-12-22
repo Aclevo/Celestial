@@ -6,6 +6,7 @@
 #        celestial-bootguard wait-good    waits for a Plasma/graphical session
 #        celestial-bootguard mark-good    marks this boot good (manual too)
 #        celestial-bootguard mark-bad N   marks snapshot N as known bad
+#        celestial-bootguard rollback-good N  marks snapshot N as the restored root
 #        celestial-bootguard status       read-only report
 #
 # State lives in /var/log/celestial-bootguard/state. /var/log is the separate
@@ -18,15 +19,15 @@
 # screen, safe mode and snapshots never count as a failed normal boot.
 set -u
 
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PATH=${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 PROG=celestial-bootguard
-STATE_DIR=/var/log/celestial-bootguard
-STATE=$STATE_DIR/state
-GRUBENV=/boot/grub/grubenv
-GRUBCFG=/boot/grub/grub.cfg
-SNAPSHOTS=/.snapshots
+STATE=${CELESTIAL_BOOTGUARD_STATE:-/var/log/celestial-bootguard/state}
+STATE_DIR=${STATE%/*}
+GRUBENV=${CELESTIAL_GRUBENV:-/boot/grub/grubenv}
+GRUBCFG=${CELESTIAL_GRUBCFG:-/boot/grub/grub.cfg}
+SNAPSHOTS=${CELESTIAL_SNAPSHOTS_DIR:-/.snapshots}
 RECOVERY_ID=celestial-recovery
 MAX_FAILED=2
 
@@ -139,6 +140,14 @@ list_add() { # list_add ITEM "LIST"
 	fi
 }
 
+list_remove() { # list_remove ITEM "LIST"
+	_out=
+	for _item in $2; do
+		[ "$_item" = "$1" ] || _out="${_out:+$_out }$_item"
+	done
+	printf '%s' "$_out"
+}
+
 # ---------------------------------------------------------------- snapshots
 
 snapshot_valid() {
@@ -148,13 +157,18 @@ snapshot_valid() {
 	[ -d "$SNAPSHOTS/$n/snapshot/etc" ] || return 1
 	[ "$(btrfs property get -t s "$SNAPSHOTS/$n/snapshot" ro 2>/dev/null || true)" = "ro=true" ] ||
 		return 1
-	# A snapshot needs a kernel with its matching initrd to be bootable.
-	kernel=$(ls -1 "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* 2>/dev/null |
-		sort -V | tail -1 || true)
-	[ -n "$kernel" ] && [ -s "$kernel" ] || return 1
-	kver=${kernel##*/vmlinuz-}
-	[ -s "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ] || return 1
-	return 0
+	# A snapshot needs a non-empty kernel with its matching initrd to be
+	# bootable. Try each kernel from newest to oldest so a newer kernel without
+	# its own initrd does not hide an older working pair.
+	for kernel in $(ls -1 "$SNAPSHOTS/$n/snapshot"/boot/vmlinuz-* 2>/dev/null |
+		sort -V -r || true); do
+		kver=${kernel##*/vmlinuz-}
+		if [ -s "$SNAPSHOTS/$n/snapshot/boot/vmlinuz-$kver" ] &&
+			[ -s "$SNAPSHOTS/$n/snapshot/boot/initrd.img-$kver" ]; then
+			return 0
+		fi
+	done
+	return 1
 }
 
 snapshot_numbers_desc() {
@@ -185,10 +199,40 @@ newest_good_snapshot() {
 
 # ---------------------------------------------------------------- GRUB env
 
+# Never follow a symlink for the GRUB environment and never write into a
+# corrupt or truncated block: remove it and create a fresh, valid block
+# instead. Returns 0 when FILE is a valid environment block, 1 on failure.
+grubenv_sanitize_file() {
+	f=$1
+	command -v grub-editenv >/dev/null 2>&1 || return 1
+	[ -d "${f%/*}" ] || return 1
+	if [ -L "$f" ]; then
+		rm -f "$f" || return 1
+		log "repaired GRUB environment: removed symlink $f"
+	elif [ -d "$f" ]; then
+		log "cannot repair GRUB environment $f: it is a directory"
+		return 1
+	elif [ -f "$f" ] && { [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -ne 1024 ] ||
+		! grub-editenv "$f" list >/dev/null 2>&1; }; then
+		rm -f "$f" || return 1
+		log "repaired GRUB environment: recreated invalid $f"
+	fi
+	if [ ! -e "$f" ]; then
+		grub-editenv "$f" create >/dev/null 2>&1 || return 1
+	fi
+	[ -f "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -eq 1024 ] &&
+		grub-editenv "$f" list >/dev/null 2>&1
+}
+
 grubenv_unset_next_file() {
 	f=$1
-	[ -f "$f" ] || return 0
 	command -v grub-editenv >/dev/null 2>&1 || return 1
+	[ -d "${f%/*}" ] || return 0
+	if [ -L "$f" ] || { [ -f "$f" ] && { [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -ne 1024 ] ||
+		! grub-editenv "$f" list >/dev/null 2>&1; }; }; then
+		grubenv_sanitize_file "$f" || return 1
+	fi
+	[ -f "$f" ] || return 0
 	grub-editenv "$f" list 2>/dev/null | grep -q '^next_entry=' || return 0
 	grub-editenv "$f" unset next_entry >/dev/null 2>&1
 }
@@ -198,7 +242,7 @@ grubenv_unset_next() {
 }
 
 grubenv_get_next() {
-	[ -f "$GRUBENV" ] || return 0
+	[ -f "$GRUBENV" ] && [ ! -L "$GRUBENV" ] || return 0
 	command -v grub-editenv >/dev/null 2>&1 || return 0
 	grub-editenv "$GRUBENV" list 2>/dev/null | sed -n 's/^next_entry=//p'
 }
@@ -208,8 +252,10 @@ grubenv_set_next() {
 		log "grub-editenv is not installed"
 		return 1
 	}
-	[ -f "$GRUBENV" ] ||
-		grub-editenv "$GRUBENV" create >/dev/null 2>&1 || true
+	if ! grubenv_sanitize_file "$GRUBENV"; then
+		log "cannot create a valid GRUB environment at $GRUBENV"
+		return 1
+	fi
 	if grub-editenv "$GRUBENV" set next_entry="$1" >/dev/null 2>&1; then
 		log "set GRUB next_entry=$1"
 		return 0
@@ -397,12 +443,17 @@ cmd_record() {
 	fi
 
 	if [ -n "$ROOT_SNAP" ]; then
-		# A snapshot boot is read-only and never rewrites @. Mark it pending
-		# so a snapshot that fails to reach the desktop is marked bad on the
-		# next boot, and clear the one-shot entry so the next boot returns
-		# to the normal @ entry.
-		S_PENDING=1
-		S_PENDING_ROOT="snapshot:$ROOT_SNAP"
+		# A snapshot boot is read-only and never rewrites @. Reaching this
+		# service already proves its kernel, initrd and userspace started,
+		# and the snapshot entries mask the display manager, so mark it good
+		# now instead of waiting for a graphical login that a read-only root
+		# cannot provide. Clear the one-shot entry so the next boot returns to
+		# the normal @ entry.
+		S_GOOD=$(list_add "$ROOT_SNAP" "$S_GOOD")
+		S_LAST_GOOD=$ROOT_SNAP
+		S_PENDING=0
+		S_PENDING_ROOT=
+		S_ATTEMPTS=0
 		S_ARMED=0
 		discard_hibernation_image
 		S_BOOT_ID=$cur_boot_id
@@ -489,6 +540,10 @@ cmd_wait_good() {
 	if is_live || is_recovery || is_safe_mode; then
 		exit 0
 	fi
+	# cmd_record already marked a snapshot boot good when userspace started.
+	case $(root_subvol) in
+	@snapshots/*/snapshot) exit 0 ;;
+	esac
 	while :; do
 		if has_live_session; then
 			cmd_mark_good
@@ -559,6 +614,23 @@ cmd_mark_bad() {
 	log "snapshot $n marked bad"
 }
 
+cmd_rollback_good() {
+	n=${1:-}
+	case $n in '' | *[!0-9]*) die "usage: $0 rollback-good SNAPSHOT_NUMBER" ;; esac
+	load_state
+	# The snapshot is now @ and its rollback succeeded. Do not let a pending
+	# snapshot boot fail later and mark it bad, and preserve it as last-good.
+	S_BAD=$(list_remove "$n" "$S_BAD")
+	S_GOOD=$(list_add "$n" "$S_GOOD")
+	S_LAST_GOOD=$n
+	S_ATTEMPTS=0
+	S_PENDING=0
+	S_PENDING_ROOT=
+	S_ARMED=0
+	save_state || die "cannot write $STATE"
+	log "rollback to snapshot $n: marked good, boot state reset"
+}
+
 cmd_status() {
 	ROOT_SUBVOL=$(root_subvol)
 	ROOT_SNAP=$(snapshot_number_of_root "$ROOT_SUBVOL")
@@ -585,6 +657,10 @@ mark-good) cmd_mark_good ;;
 mark-bad)
 	shift
 	cmd_mark_bad "$@"
+	;;
+rollback-good)
+	shift
+	cmd_rollback_good "$@"
 	;;
 status) cmd_status ;;
 *)

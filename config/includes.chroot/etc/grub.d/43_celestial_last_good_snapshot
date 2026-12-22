@@ -51,7 +51,7 @@ for f in /etc/default/grub.d/*.cfg; do
 done
 extra=$(printf '%s %s' "${GRUB_CMDLINE_LINUX_DEFAULT:-}" "${GRUB_CMDLINE_LINUX:-}" |
 	sed -E 's/(^|[[:space:]])(quiet|splash|root=[^[:space:]]*|rootflags=[^[:space:]]*|resume=[^[:space:]]*|resume_offset=[^[:space:]]*|crashkernel=[^[:space:]]*|oops=panic|panic=[^[:space:]]*|ro|rw)//g; s/[[:space:]]+/ /g; s/^ //; s/ $//')
-args="root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 ${extra:+$extra }rootflags=subvol=@snapshots/$n/snapshot noresume"
+args="root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 systemd.mask=sddm.service ${extra:+$extra }rootflags=subvol=@snapshots/$n/snapshot noresume"
 args=$(printf '%s' "$args" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
 
 echo "# last good snapshot: $n ${desc:-snapshot $n}"

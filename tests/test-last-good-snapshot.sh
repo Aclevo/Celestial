@@ -29,13 +29,23 @@ exit 1
 EOF
 cat >"$bin/findmnt" <<'EOF'
 #!/bin/sh
+for arg in "$@"; do
+	if [ "$arg" = OPTIONS ]; then
+		printf 'rw,subvol=@\n'
+		exit 0
+	fi
+done
 printf '%s\n' "${FAKE_FSTYPE:-btrfs}"
+EOF
+cat >"$bin/logger" <<'EOF'
+#!/bin/sh
+exit 0
 EOF
 cat >"$bin/grub-probe" <<'EOF'
 #!/bin/sh
 printf '1111-2222\n'
 EOF
-chmod 0755 "$bin/btrfs" "$bin/findmnt" "$bin/grub-probe"
+chmod 0755 "$bin/btrfs" "$bin/findmnt" "$bin/grub-probe" "$bin/logger"
 export PATH="$bin:$PATH"
 
 info() { # info DIR DESC
@@ -131,6 +141,55 @@ grep -qx 'SNAPSHOT=7' <<<"$out" && grep -qx 'VERSION=6.12.2' <<<"$out" &&
 	ok "uses the newest kernel that has a matching initrd" ||
 	bad "kernel/initrd pairing failed: $out"
 
+# 8: partial: has a matching kernel/initrd pair but no /etc.
+info "$snaps/8" "partial-no-etc"
+mkdir -p "$snaps/8/snapshot/boot"
+: >"$snaps/8/snapshot/boot/vmlinuz-6.99.0"
+: >"$snaps/8/snapshot/boot/initrd.img-6.99.0"
+# The picker requires /etc, so it must still pick snapshot 7.
+out=$(CELESTIAL_SNAPSHOTS_DIR=$snaps CELESTIAL_BOOTGUARD_STATE=$state "$HELPER")
+grep -qx 'SNAPSHOT=7' <<<"$out" && ok "picker skips a snapshot with no /etc" ||
+	bad "picker picked a snapshot without /etc: $out"
+
+# ---- snapshot submenu generator (41) --------------------------------------
+out41=$(FAKE_FSTYPE=btrfs CELESTIAL_SNAPSHOTS_DIR=$snaps \
+	sh "$REPO/config/includes.chroot/etc/grub.d/41_celestial_snapshots")
+grep -Fq "menuentry 'Snapshot 7: pre-update-20261218-130000" <<<"$out41" &&
+	grep -Fq "linux /@snapshots/7/snapshot/boot/vmlinuz-6.12.2 " <<<"$out41" &&
+	grep -Fq "initrd /@snapshots/7/snapshot/boot/initrd.img-6.12.2" <<<"$out41" &&
+	ok "snapshot submenu pairs snapshot 7's newest kernel with its own initrd" ||
+	bad "snapshot submenu mismatched kernel and initrd: $out41"
+grep -Fq 'systemd.mask=sddm.service' <<<"$out41" &&
+	ok "snapshot submenu masks the display manager on a read-only root" ||
+	bad "snapshot submenu does not mask sddm: $out41"
+if grep -Fq "6.14.0" <<<"$out41"; then
+	bad "snapshot submenu used vmlinuz-6.14.0 without an initrd"
+else
+	ok "snapshot submenu ignores a newer kernel without an initrd"
+fi
+if grep -Fq "/@snapshots/3/" <<<"$out41"; then
+	bad "snapshot submenu emitted snapshot 3 with no matching initrd"
+else
+	ok "snapshot submenu skips a snapshot with a mismatched kernel/initrd"
+fi
+if grep -Fq "/@snapshots/8/" <<<"$out41"; then
+	bad "snapshot submenu emitted snapshot 8 without /etc"
+else
+	ok "snapshot submenu skips a snapshot without /etc"
+fi
+
+# ---- boot guard snapshot_valid uses the newest matching pair --------------
+bgstate=$T/bootguard-state
+printf 'attempts=0\npending=0\narmed_fallback=0\n' >"$bgstate"
+FAKE_FSTYPE=btrfs CELESTIAL_SNAPSHOTS_DIR=$snaps \
+	CELESTIAL_BOOTGUARD_STATE=$bgstate CELESTIAL_GRUBCFG=$T/no-grub.cfg \
+	CELESTIAL_GRUBENV=$T/no-grubenv \
+	sh "$REPO/config/includes.chroot/usr/local/sbin/celestial-bootguard" mark-good \
+	>/dev/null 2>&1 || true
+grep -qx 'last_good_snapshot=7' "$bgstate" &&
+	ok "boot guard picks snapshot 7 using its newest matching kernel/initrd pair" ||
+	bad "boot guard snapshot_valid missed the matching pair: $(cat "$bgstate")"
+
 # No snapshots at all: fails quietly with no output.
 empty=$T/empty
 mkdir -p "$empty"
@@ -164,6 +223,7 @@ printf '%s\n' "$out" | grep -Fq "menuentry 'Celestial (last good snapshot)' --id
 for needle in \
 	'search --no-floppy --fs-uuid --set=root 1111-2222' \
 	'linux /@snapshots/7/snapshot/boot/vmlinuz-6.12.2 root=UUID=1111-2222 ro ' \
+	'systemd.mask=sddm.service' \
 	'rootflags=subvol=@snapshots/7/snapshot' \
 	'initrd /@snapshots/7/snapshot/boot/initrd.img-6.12.2'; do
 	grep -Fq -- "$needle" <<<"$out" && ok "entry has: $needle" ||

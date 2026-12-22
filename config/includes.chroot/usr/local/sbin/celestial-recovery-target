@@ -105,6 +105,21 @@ is_celestial_top() { # is_celestial_top PATH-TO-BTRFS-TOP-LEVEL
 		[ -d "$1/@recovery/live" ]; then
 		return 0
 	fi
+	# A crash between the two rollback renames can leave @ missing, with the
+	# completed target at @.rollback-new-* and the rollback journal present.
+	# The target must still be found so recovery can finish that swap.
+	_j="$1/@.rollback-journal"
+	[ -f "$_j" ] || return 1
+	_n=$(sed -n 's/^new=//p' "$_j" | head -1)
+	case $_n in '' | */* | *..*) return 1 ;; @.rollback-new-*) ;; *) return 1 ;; esac
+	is_celestial_root "$1/$_n"
+}
+has_boot_pair() { # has_boot_pair SNAPSHOT_DIR - one non-empty kernel with its own initrd
+	for _k in "$1"/boot/vmlinuz-*; do
+		[ -s "$_k" ] || continue
+		_v=${_k##*/vmlinuz-}
+		[ -s "$1/boot/initrd.img-$_v" ] && return 0
+	done
 	return 1
 }
 
@@ -187,7 +202,13 @@ cmd_find() {
 			fi
 			continue
 		fi
-		kernel=$(ls -1 "$tmp"/@/boot/vmlinuz-* 2>/dev/null |
+		if [ -d "$tmp/@" ]; then
+			_root="$tmp/@"
+		else
+			_newname=$(sed -n 's/^new=//p' "$tmp/@.rollback-journal" | head -1)
+			_root="$tmp/$_newname"
+		fi
+		kernel=$(ls -1 "$_root"/boot/vmlinuz-* 2>/dev/null |
 			sed 's|.*/vmlinuz-||' | sort -V | tail -1 || true)
 		snaps=0
 		for d in "$tmp"/@snapshots/[0-9]*; do
@@ -231,16 +252,13 @@ cmd_snapshots() {
 		desc=$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$dir/info.xml" | head -1)
 		type=$(sed -n 's:.*<type>\(.*\)</type>.*:\1:p' "$dir/info.xml" | head -1)
 		# A snapshot can only be restored when it holds a system: /etc and one
-		# kernel with its matching initramfs. A read-only check keeps
-		# "ro=true" honest.
+		# kernel with its own matching initrd. A read-only check keeps "ro=true"
+		# honest. A part that is missing or mismatched here means the restored
+		# system would not boot, so it must not be offered as restorable.
 		restorable=no
-		_kernel=$(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
-		if [ -d "$snap/etc" ] && [ -s "$_kernel" ]; then
-			_kver=${_kernel##*/vmlinuz-}
-			if [ -s "$snap/boot/initrd.img-$_kver" ] &&
-				[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
-				restorable=yes
-			fi
+		if [ -d "$snap/etc" ] && has_boot_pair "$snap" &&
+			[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
+			restorable=yes
 		fi
 		printf 'NUM=%s\n' "$num"
 		printf 'DATE=%s\n' "${date:-unknown}"

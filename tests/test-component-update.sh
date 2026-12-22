@@ -46,7 +46,7 @@ entry = {"path": "/usr/local/bin/celestial", "type": "f", "mode": "755",
          "uid": 0, "gid": 0, "sha256": sha(b"new\n")}
 manifest = {"format": 1, "name": "celestial-test", "version": "2",
             "min_base": "5.0", "max_base": "5.9", "files": [entry],
-            "deletes": [], "squashfs_sha256": "x" * 64}
+            "deletes": [], "squashfs_sha256": "a" * 64}
 mod.verify_extracted(stage, manifest)
 check(True, "verify extracted file hashes and modes")
 with open(os.path.join(stage, "usr/local/bin/extra"), "wb") as fh:
@@ -65,6 +65,46 @@ try:
 except SystemExit:
     pass
 print("ok: reject extra file and wrong hash")
+
+# A manifest that is not UTF-8 text must give a clean error, not a traceback.
+bad_utf8 = os.path.join(tmp, "bad-utf8.manifest.json")
+with open(bad_utf8, "wb") as fh:
+    fh.write(b'{"format": 1, "name": "\xff\xfe", "version": "1"}')
+try:
+    mod.load_manifest(bad_utf8)
+    check(False, "non-UTF-8 manifest must fail")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "non-UTF-8 manifest gives a clean error")
+
+# Bad manifest shapes and missing checksums must be clean errors at load time.
+def bad_manifest(label, data):
+    path = os.path.join(tmp, "bad-" + label.replace(" ", "-") + ".json")
+    with open(path, "w") as fh:
+        json.dump(data, fh)
+    try:
+        mod.load_manifest(path)
+        check(False, f"reject manifest with {label}")
+    except BaseException as exc:
+        check(isinstance(exc, SystemExit), f"{label} gives a clean error")
+
+base_manifest = {"format": 1, "name": "celestial-test", "version": "2",
+                 "files": [entry], "deletes": [], "squashfs_sha256": "a" * 64}
+bad_manifest("top-level array", [])
+no_sha = json.loads(json.dumps(base_manifest))
+del no_sha["files"][0]["sha256"]
+bad_manifest("missing file sha256", no_sha)
+bad_sha = json.loads(json.dumps(base_manifest))
+bad_sha["files"][0]["sha256"] = "not-a-hash"
+bad_manifest("invalid file sha256", bad_sha)
+no_squash = json.loads(json.dumps(base_manifest))
+del no_squash["squashfs_sha256"]
+bad_manifest("missing squashfs sha256", no_squash)
+bad_name = json.loads(json.dumps(base_manifest))
+bad_name["name"] = "../outside"
+bad_manifest("unsafe component name", bad_name)
+bad_version = json.loads(json.dumps(base_manifest))
+bad_version["version"] = ""
+bad_manifest("empty version", bad_version)
 
 # Build a real component squashfs + unsigned manifest with the build command.
 owned = os.path.join(tmp, "owned")
@@ -147,6 +187,21 @@ check(not os.path.exists(os.path.join(bin_dir, "celestial-old")),
 state = json.load(open(os.path.join(root, "var/lib/celestial/components/demo.json")))
 check(state["version"] == "2" and state["snapshot"] == "42",
       "apply records version and snapshot")
+
+# Applying an older component version must be refused without changing files.
+downgrade = json.loads(json.dumps(built))
+downgrade["version"] = "1"
+downgrade["files"] = []
+downgrade["deletes"] = []
+try:
+    mod.apply_component(downgrade, manifest_path, stage_root, sq, root, True)
+    check(False, "downgrade must be refused")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "downgrade gives a clean error")
+check(open(os.path.join(bin_dir, "celestial-demo")).read() == "v2\n",
+      "refused downgrade leaves files unchanged")
+state = json.load(open(os.path.join(root, "var/lib/celestial/components/demo.json")))
+check(state["version"] == "2", "refused downgrade keeps the installed version")
 
 # Failed apply restores the file it changed.
 with open(os.path.join(bin_dir, "celestial-demo"), "w") as fh:
@@ -263,5 +318,102 @@ except SystemExit as exc:
     check(exc.code == 1, "missing backup exits 1")
 os.unlink(journal_path)
 print("ok: damaged journal and missing backup are refused cleanly")
+
+# An interrupted apply leaves a journal and half-applied files. The next run
+# must restore the backup before applying anything.
+import tempfile as _tf
+r3 = os.path.join(tmp, "recover-root")
+os.makedirs(os.path.join(r3, "usr/local/bin"))
+os.makedirs(os.path.join(r3, "var/lib/celestial/components"))
+os.makedirs(os.path.join(r3, "usr/lib"))
+with open(os.path.join(r3, "usr/lib/os-release"), "w") as fh:
+    fh.write('VERSION="5.3.0 (Debian 13.8 trixie)"\n')
+for name, data in (("celestial-a", "a1\n"), ("celestial-b", "b1\n")):
+    with open(os.path.join(r3, "usr/local/bin", name), "w") as fh:
+        fh.write(data)
+state_dir3 = os.path.join(r3, "var/lib/celestial/components")
+backup = _tf.mkdtemp(prefix=".backup-demo-", dir=state_dir3)
+with open(os.path.join(backup, "0"), "w") as fh:
+    fh.write("a1\n")
+with open(os.path.join(backup, "1"), "w") as fh:
+    fh.write("b1\n")
+journal = os.path.join(state_dir3, "demo.journal.json")
+with open(journal, "w") as fh:
+    json.dump({"name": "demo", "version": "2", "snapshot": "40",
+               "backup_dir": backup,
+               "changes": [
+                   {"path": "usr/local/bin/celestial-a", "action": "write",
+                    "index": 0, "existed": True},
+                   {"path": "usr/local/bin/celestial-b", "action": "write",
+                    "index": 1, "existed": True},
+                   {"path": "usr/local/bin/celestial-added", "action": "write",
+                    "index": -1, "existed": False},
+               ],
+               "temps": ["usr/local/bin/celestial-a.celestial-component.tmp.999"]}, fh)
+with open(os.path.join(r3, "usr/local/bin/celestial-a"), "w") as fh:
+    fh.write("a2\n")
+with open(os.path.join(r3, "usr/local/bin/celestial-added"), "w") as fh:
+    fh.write("new\n")
+with open(os.path.join(r3, "usr/local/bin/celestial-a.celestial-component.tmp.999"), "w") as fh:
+    fh.write("stale\n")
+mod.recover_interrupted(r3)
+check(open(os.path.join(r3, "usr/local/bin/celestial-a")).read() == "a1\n"
+      and open(os.path.join(r3, "usr/local/bin/celestial-b")).read() == "b1\n"
+      and not os.path.exists(os.path.join(r3, "usr/local/bin/celestial-added"))
+      and not os.path.exists(os.path.join(r3, "usr/local/bin/celestial-a.celestial-component.tmp.999"))
+      and not os.path.exists(journal) and not os.path.exists(backup),
+      "recover_interrupted restores backup, removes added files and cleans up")
+
+# Missing backup for an interrupted apply is refused with the rollback hint.
+backup2 = _tf.mkdtemp(prefix=".backup-demo-", dir=state_dir3)
+with open(journal, "w") as fh:
+    json.dump({"name": "demo", "version": "2", "snapshot": "40",
+               "backup_dir": backup2,
+               "changes": [{"path": "usr/local/bin/celestial-a", "action": "write",
+                            "index": 0, "existed": True}]}, fh)
+try:
+    mod.recover_interrupted(r3)
+    check(False, "missing backup must be refused")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "missing backup refused with rollback hint")
+    os.unlink(journal)
+    shutil.rmtree(backup2)
+
+# Corrupt state, directory conflict and extra directory are clean errors.
+bad_state = os.path.join(state_dir3, "demo.json")
+with open(bad_state, "w") as fh:
+    fh.write("{broken")
+try:
+    mod.load_state(r3, "demo")
+    check(False, "corrupt state must fail")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "corrupt state gives a clean error")
+os.unlink(bad_state)
+
+# Extra directory in the extracted stage is rejected.
+extra_dir = os.path.join(tmp, "extra-dir-stage")
+os.makedirs(os.path.join(extra_dir, "usr/local/bin/unneeded"))
+with open(os.path.join(extra_dir, "usr/local/bin/celestial"), "wb") as fh:
+    fh.write(b"new\n")
+os.chmod(os.path.join(extra_dir, "usr/local/bin/celestial"), 0o755)
+try:
+    mod.verify_extracted(extra_dir, manifest)
+    check(False, "extra directory must be rejected")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "extra directory is rejected")
+
+# A directory where a component file goes is a clean error.
+r4 = os.path.join(tmp, "dir-conflict-root")
+os.makedirs(os.path.join(r4, "usr/lib"))
+os.makedirs(os.path.join(r4, "usr/local/bin/celestial/inner"))
+with open(os.path.join(r4, "usr/lib/os-release"), "w") as fh:
+    fh.write('VERSION="5.3.0 (Debian 13.8 trixie)"\n')
+os.makedirs(os.path.join(r4, "var/lib/celestial/components"))
+try:
+    mod.apply_component(manifest, manifest_path, stage_root, sq, r4, True)
+    check(False, "directory conflict must fail")
+except BaseException as exc:
+    check(isinstance(exc, SystemExit), "directory conflict gives a clean error")
+print("ok: interrupted apply recovery and bad component trees handled")
 PY
 echo "test-component-update: all checks passed"

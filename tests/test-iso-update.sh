@@ -338,6 +338,143 @@ if os.path.isfile(iso121) and os.path.isfile(iso122):
           "real apply updates the installed os-release to 5.2.2")
     print("ok: real ISO 5.2.1 -> 5.2.2 Celestial layer verification")
 
+
+# ---- source checksum verification ------------------------------------------
+layer_file = os.path.join(source_dir, "live/50-celestial.squashfs")
+good_sha = hashlib.sha256(open(layer_file, "rb").read()).hexdigest()
+write(os.path.join(source_dir, "sha256sum.txt"),
+      f"{'0' * 64}  ./live/50-celestial.squashfs\n")
+try:
+    with contextlib.redirect_stderr(io.StringIO()):
+        mod.find_source(source_dir, {"version": "5.2.1", "codename": "trixie"})
+    check(False, "find_source must reject a bad sha256sum.txt entry")
+except SystemExit:
+    pass
+print("ok: find_source rejects a bad sha256sum.txt checksum entry")
+write(os.path.join(source_dir, "sha256sum.txt"),
+      f"{good_sha}  ./live/50-celestial.squashfs\n")
+found = mod.find_source(source_dir, {"version": "5.2.1", "codename": "trixie"})
+check(found["version"]["version"] == "5.2.2", "find_source accepts a matching sha256sum.txt entry")
+found["cleanup"]()
+bad_md5 = "0" * 32
+write(os.path.join(source_dir, "md5sum.txt"),
+      f"{bad_md5}  ./live/50-celestial.squashfs\n")
+try:
+    with contextlib.redirect_stderr(io.StringIO()):
+        mod.find_source(source_dir, {"version": "5.2.1", "codename": "trixie"})
+    check(False, "find_source must reject a bad md5sum.txt entry")
+except SystemExit:
+    pass
+print("ok: find_source rejects a bad md5sum.txt checksum entry")
+os.unlink(os.path.join(source_dir, "md5sum.txt"))
+os.unlink(os.path.join(source_dir, "sha256sum.txt"))
+
+# ---- interrupted apply recovery --------------------------------------------
+recover_root = os.path.join(tmp, "recover-root")
+os.makedirs(os.path.join(recover_root, "usr/local/bin"))
+os.makedirs(os.path.join(recover_root, "var/lib/celestial"))
+write(os.path.join(recover_root, "usr/local/bin/celestial-demo"), "old\n", 0o755)
+write(os.path.join(recover_root, "usr/local/bin/celestial-added"), "new\n", 0o755)
+write(os.path.join(recover_root, "usr/local/bin/celestial-demo.celestial-iso-update.tmp.44"),
+      "tmp\n", 0o644)
+write(os.path.join(recover_root, mod.STATE_REL), json.dumps(
+    {"format": 1, "version": "5.2.2", "files": []}))
+backup = os.path.join(recover_root, "var/lib/celestial/.iso-update-backup-test")
+os.makedirs(backup)
+write(os.path.join(backup, "0"), "old\n", 0o644)
+journal = os.path.join(recover_root, mod.JOURNAL_REL)
+write(journal, json.dumps({
+    "format": 1, "previous_version": "5.2.1", "version": "5.2.2",
+    "snapshot": "42", "backup_dir": backup,
+    "changes": [
+        {"path": "usr/local/bin/celestial-demo", "index": 0, "existed": True},
+        {"path": "usr/local/bin/celestial-added", "index": -1, "existed": False},
+    ],
+    "temps": ["usr/local/bin/celestial-demo.celestial-iso-update.tmp.44"],
+}))
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    mod.recover_interrupted_update(recover_root)
+check("recovered interrupted update" in out.getvalue(),
+      "recover_interrupted_update reports the recovery")
+check(open(os.path.join(recover_root, "usr/local/bin/celestial-demo")).read() == "old\n"
+      and not os.path.exists(os.path.join(recover_root, "usr/local/bin/celestial-added"))
+      and not os.path.exists(os.path.join(
+          recover_root, "usr/local/bin/celestial-demo.celestial-iso-update.tmp.44"))
+      and not os.path.exists(journal) and not os.path.exists(backup),
+      "recover_interrupted_update restores the backup and cleans up")
+
+# Missing backup refuses with the rollback hint.
+os.makedirs(backup)
+write(journal, json.dumps({
+    "format": 1, "snapshot": "42", "backup_dir": backup,
+    "changes": [{"path": "usr/local/bin/celestial-demo", "index": 0, "existed": True}],
+}))
+write(os.path.join(recover_root, "usr/local/bin/celestial-demo"), "half\n", 0o755)
+try:
+    with contextlib.redirect_stderr(io.StringIO()):
+        mod.recover_interrupted_update(recover_root)
+    check(False, "missing backup must be refused")
+except SystemExit:
+    pass
+check(open(os.path.join(recover_root, "usr/local/bin/celestial-demo")).read() == "half\n",
+      "missing backup leaves files untouched")
+os.unlink(journal)
+os.rmdir(backup)
+
+# A failed journal write must keep the old journal intact and leave no
+# partial journal or temporary file at the final path.
+write(journal, '{"old": true}\n')
+try:
+    mod._write_json_durable(journal, {"bad": object()})
+    check(False, "non-serializable journal must fail")
+except TypeError:
+    pass
+check(open(journal).read() == '{"old": true}\n'
+      and not [n for n in os.listdir(os.path.dirname(journal))
+               if n.startswith("iso-update.journal.json.tmp")],
+      "failed journal write keeps the old journal atomic")
+os.unlink(journal)
+
+# A signal interruption inside apply_plan restores written files.
+sig_root = os.path.join(tmp, "sig-root")
+os.makedirs(os.path.join(sig_root, "usr/lib"))
+os.makedirs(os.path.join(sig_root, "etc/celestial"))
+os.makedirs(os.path.join(sig_root, "usr/local/bin"))
+os.makedirs(os.path.join(sig_root, "var/lib/celestial"))
+write(os.path.join(sig_root, "etc/fstab"), "# fake\n")
+write(os.path.join(sig_root, "usr/lib/os-release"),
+      'ID=celestial\nVERSION="5.2.1 (Debian 13.8 trixie)"\n')
+write(os.path.join(sig_root, "usr/local/bin/celestial-demo"), "old\n", 0o755)
+write(os.path.join(sig_root, mod.STATE_REL), json.dumps({"files": []}))
+sig_plan = mod.build_plan(stage, sig_root, mod.load_state(sig_root))
+class SigTarget:
+    def snapshot_fn(self, desc):
+        return "55"
+real_replace = mod.os.replace
+calls = {"n": 0}
+def interrupting_replace(a, b):
+    real_replace(a, b)
+    if not calls["n"]:
+        calls["n"] += 1
+        raise mod.UpdateInterrupted("interrupted by signal 15")
+mod.os.replace = interrupting_replace
+try:
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        mod.apply_plan(sig_plan, stage, sig_root, SigTarget(),
+                       {"version": {"version": "5.2.2", "codename": "trixie"},
+                        "display": "test"}, {"version": "5.2.1", "codename": "trixie"})
+    check(False, "interrupted apply must fail")
+except SystemExit:
+    pass
+finally:
+    mod.os.replace = real_replace
+check(open(os.path.join(sig_root, "usr/local/bin/celestial-demo")).read() == "old\n"
+      and not os.path.exists(os.path.join(sig_root, "usr/local/bin/celestial-new"))
+      and json.load(open(os.path.join(sig_root, mod.STATE_REL))).get("version") is None
+      and not os.path.exists(os.path.join(sig_root, mod.JOURNAL_REL)),
+      "interrupted apply_plan restores files and removes the journal")
+print("ok: apply_plan restores files on interruption")
 print("test-iso-update: all checks passed")
 PY
 echo "test-iso-update: done"

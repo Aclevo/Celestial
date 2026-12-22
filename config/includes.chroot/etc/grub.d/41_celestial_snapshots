@@ -8,7 +8,9 @@
 # update-grub, which runs this script again.
 set -eu
 
-[ -d /.snapshots ] || exit 0
+SNAPSHOTS=${CELESTIAL_SNAPSHOTS_DIR:-/.snapshots}
+
+[ -d "$SNAPSHOTS" ] || exit 0
 [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = btrfs ] || exit 0
 UUID=$(grub-probe -t fs_uuid / 2>/dev/null) || exit 0
 [ -n "$UUID" ] || exit 0
@@ -33,20 +35,28 @@ entries=0
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 
-for dir in /.snapshots/[0-9]*; do
+for dir in "$SNAPSHOTS"/[0-9]*; do
 	[ -f "$dir/info.xml" ] || continue
 	snap=$dir/snapshot
 	[ -d "$snap" ] || continue
+	[ -d "$snap/etc" ] || continue
 	n=${dir##*/}
 	args="root=UUID=$UUID ro splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30 ${extra:+$extra }rootflags=subvol=@snapshots/$n/snapshot noresume"
 	args=$(printf '%s' "$args" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
 	[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ] || continue
-	kernel=$(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
-	[ -n "$kernel" ] || continue
-	ver=${kernel##*/vmlinuz-}
+	# Use the newest kernel that has its own matching initrd. A newer kernel
+	# without an initrd must not be paired with an older initrd.
+	ver=
+	for candidate in $(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null |
+		sed 's|.*/vmlinuz-||' | sort -V -r || true); do
+		[ -f "$snap/boot/vmlinuz-$candidate" ] || continue
+		[ -f "$snap/boot/initrd.img-$candidate" ] || continue
+		ver=$candidate
+		break
+	done
+	[ -n "$ver" ] || continue
+	kernel=$snap/boot/vmlinuz-$ver
 	initrd=$snap/boot/initrd.img-$ver
-	[ -f "$initrd" ] || initrd=$(ls -1 "$snap"/boot/initrd.img-* 2>/dev/null | sort -V | tail -1 || true)
-	[ -f "$initrd" ] || continue
 	desc=$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$dir/info.xml" | head -1)
 	[ -n "$desc" ] || desc="snapshot $n"
 	date=$(sed -n 's:.*<date>\(.*\)</date>.*:\1:p' "$dir/info.xml" | head -1)
@@ -56,7 +66,7 @@ for dir in /.snapshots/[0-9]*; do
 		echo "  insmod part_gpt"
 		echo "  insmod part_msdos"
 		echo "  search --no-floppy --fs-uuid --set=root $UUID"
-		echo "  linux /@snapshots/$n/snapshot/boot/vmlinuz-$ver $args"
+			echo "  linux /@snapshots/$n/snapshot/boot/vmlinuz-$ver $args systemd.mask=sddm.service"
 		echo "  initrd /@snapshots/$n/snapshot/boot/initrd.img-$ver"
 		echo "}"
 	} >>"$body"

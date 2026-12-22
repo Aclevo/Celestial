@@ -82,6 +82,10 @@ All settings are in one file:
 After a new snapshot, retention deletes only snapshots whose description starts
 with `SNAPSHOT_PREFIX-`. Manual snapshots, the install-end `after install`
 snapshot, `last_good` snapshots and every other snapshot are never deleted.
+When `snapper` cannot create the new snapshot because the disk is full, the
+helper deletes its oldest automatic pre-update snapshot and retries, one at a
+time, until the new pre-update snapshot fits. This gives an update on a full
+disk a rollback point instead of silently continuing without one.
 The Debian snapper `NUMBER_LIMIT` cleanup still applies to snapper's own
 snapshots.
 

@@ -862,15 +862,21 @@ class Hub:
                     'from Snapshots if something is wrong.' % snap, 'good')
             else:
                 self.progress_status_set(
-                    'Update finished. No snapshot was needed (no package '
-                    'changed).', 'good')
+                    'Update finished. No new snapshot was taken; use an '
+                    'existing snapshot if something is wrong.', 'good')
             self.load_pending()
             self.load_snapshots()
         else:
-            self.progress_status_set(
-                'Update failed (exit %d). Nothing in the system root was '
-                'changed after the automatic rollback point; read the log '
-                'above.' % rc, 'problem')
+            if snap and snap != 'none':
+                self.progress_status_set(
+                    'Update failed (exit %d). The system may be partly '
+                    'changed; restore snapshot #%s from Snapshots if it '
+                    'does not work. Read the log above.' % (rc, snap),
+                    'problem')
+            else:
+                self.progress_status_set(
+                    'Update failed (exit %d). No new pre-update snapshot '
+                    'was taken; read the log above.' % rc, 'problem')
             self.install_btn.set_sensitive(bool(self.pending))
         return False
 

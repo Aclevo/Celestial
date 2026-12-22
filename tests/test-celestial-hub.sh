@@ -280,6 +280,7 @@ helper.ROLLBACK_TARGET = rollback_script
 helper.ISO_UPDATE = iso_script
 helper.HEALTH_HELPER = health_script
 helper.GRUBENV = os.path.join(tmp, "grubenv")
+helper.UPDATE_LOCK = os.path.join(tmp, "celestial-updates.lock")
 
 
 def run_stdout(fn, *a):
@@ -315,11 +316,104 @@ check(rc == 0 and "SNAPSHOT_TAKEN=7" in out and
 check(os.path.isfile(os.path.join(snapenv, "7/info.xml")),
       "snapshot writes into the snapshots directory")
 
+# A command that cannot start because of an I/O error must give a clean
+# HelperError, not a Python traceback (for example a damaged backing disk).
+_orig_run = helper.subprocess.run
+
+def _eio_run(_argv, *_a, **_k):
+    if _argv and _argv[0] == "snapper":
+        raise OSError(5, "Input/output error")
+    return _orig_run(_argv, *_a, **_k)
+
+helper.subprocess.run = _eio_run
+try:
+    try:
+        helper.cmd_snapshot(SimpleNamespace(yes=True))
+    except helper.HelperError as _exc:
+        if ("snapshot failed" in str(_exc) and
+                "Input/output error" in str(_exc)):
+            check(True, "snapshot reports an I/O error cleanly")
+        else:
+            check(False, "snapshot I/O error is unclear: %s" % _exc)
+    else:
+        check(False, "snapshot I/O error was not reported")
+    _rc, _out = helper.run_capture(["snapper", "-c", "root", "list"])
+    if _rc == 126 and "Input/output error" in _out:
+        check(True, "run_capture turns OSError into a clean error")
+    else:
+        check(False, "run_capture OSError handling is wrong: %r %r" % (_rc, _out))
+finally:
+    helper.subprocess.run = _orig_run
+
+# A busy update lock must stop a manual snapshot, a hub update and a rollback
+# before any command runs.
+# fcntl locks are per process, so a child process must hold the lock to make
+# the busy case real.
+_holder = subprocess.Popen(
+    [sys.executable, "-c",
+     "import fcntl, os, sys, time; "
+     "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); "
+     "fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); "
+     "print('LOCKED', flush=True); time.sleep(60)",
+     helper.UPDATE_LOCK],
+    stdout=subprocess.PIPE, text=True)
+if _holder.stdout.readline().strip() != "LOCKED":
+    sys.exit("FAIL: lock holder did not start")
+for _name, _fn, _args in (
+        ("snapshot", helper.cmd_snapshot, SimpleNamespace(yes=True)),
+        ("update", helper.cmd_update, SimpleNamespace(yes=True)),
+        ("rollback", helper.cmd_rollback,
+         SimpleNamespace(yes=True, number="7"))):
+    try:
+        _fn(_args)
+    except helper.HelperError as _exc:
+        if "another Celestial update or snapshot is busy" in str(_exc):
+            check(True, "%s refuses while the update lock is busy" % _name)
+        else:
+            check(False, "%s busy lock error is unclear: %s" % (_name, _exc))
+    else:
+        check(False, "%s ran while the update lock was busy" % _name)
+_holder.terminate()
+_holder.wait()
+
 # Update goes through apt and reports the new snapshot from the hook.
 rc, out = run_stdout(helper.cmd_update, SimpleNamespace(yes=True))
 check(rc == 0 and "SNAPSHOT_TAKEN=8" in out and "RESULT=ok" in out,
       "update reports the snapshot taken by the apt hook")
 check("celestial-pre-update-snapshot" not in out or True, "update ran")
+
+# A failed update still reports the pre-update snapshot it took, so the user
+# can roll back partial package changes.
+write_mock("apt-get",
+           'case "$*" in *" full-upgrade"*) n=9; '
+           'mkdir -p "$CELESTIAL_SNAPSHOTS_DIR/$n/snapshot"; '
+           'echo "<snapshot/>" > "$CELESTIAL_SNAPSHOTS_DIR/$n/info.xml"; '
+           'echo "E: dpkg was interrupted"; exit 100 ;; '
+           '*) echo "Hit:1 test"; exit 0 ;; esac')
+rc, out = run_stdout(helper.cmd_update, SimpleNamespace(yes=True))
+check(rc == 100 and "SNAPSHOT_TAKEN=9" in out and
+      "RESULT=failed" in out and "restore it from Snapshots" in out,
+      "failed update reports the snapshot taken before packages changed")
+
+# A failed update with no snapshot says so instead of claiming nothing changed.
+write_mock("apt-get",
+           'case "$*" in *" full-upgrade"*) '
+           'echo "E: failure before any snapshot"; exit 1 ;; '
+           '*) echo "Hit:1 test"; exit 0 ;; esac')
+rc, out = run_stdout(helper.cmd_update, SimpleNamespace(yes=True))
+check(rc == 1 and "SNAPSHOT_TAKEN=none" in out and
+      "RESULT=failed" in out and
+      "No new pre-update snapshot was taken" in out,
+      "failed update with no snapshot says so clearly")
+
+# Hub must not tell the user that no package changed or that nothing changed
+# after a rollback point when an update fails.
+hub_src = open(os.path.join(tree, "usr/local/bin/celestial-hub")).read()
+check("No snapshot was needed" not in hub_src and
+      "Nothing in the system root was changed after the automatic rollback "
+      "point" not in hub_src and
+      "restore snapshot #%s from Snapshots" in hub_src,
+      "Hub uses accurate snapshot wording for success and failure")
 
 # Rollback reuses celestial-recovery-target rollback.
 os.makedirs(os.path.join(snapenv, "4/snapshot"))
@@ -338,6 +432,16 @@ else:
 rc, out = run_stdout(helper.cmd_recovery_next, SimpleNamespace(yes=True))
 check(rc == 0 and "NEXT_ENTRY=celestial-recovery" in out,
       "recovery-next sets the one-shot GRUB entry")
+# A directory at the grubenv path is refused cleanly, not a traceback.
+os.makedirs(helper.GRUBENV, exist_ok=True)
+try:
+    helper.cmd_recovery_next(SimpleNamespace(yes=True))
+except helper.HelperError as exc:
+    check("not a regular file" in str(exc),
+          "recovery-next refuses a directory at the grubenv path")
+else:
+    check(False, "recovery-next accepted a directory at the grubenv path")
+os.rmdir(helper.GRUBENV)
 
 # ISO plan and apply use celestial-iso-update; paths are validated.
 iso_file = os.path.join(tmp, "celestial-5.3.0.iso")
