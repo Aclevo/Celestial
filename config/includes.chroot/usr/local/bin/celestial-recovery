@@ -624,7 +624,7 @@ class Recovery:
                 continue
             key, value = line.split('=', 1)
             if key in ('TARGET', 'UUID', 'DISK', 'KERNEL', 'SNAPSHOTS',
-                       'AVAIL'):
+                       'EARLY_CRASHES', 'AVAIL'):
                 cur[key] = value
         self.candidates = cands
         if len(cands) == 1:
@@ -633,6 +633,8 @@ class Recovery:
                     '%s snapshots  ·  %s free' %
                     (t['TARGET'], t['DISK'], t['KERNEL'], t['SNAPSHOTS'],
                      t['AVAIL']))
+            if int(t.get('EARLY_CRASHES', '0') or 0) > 0:
+                line += '  ·  early crashes: %s' % t['EARLY_CRASHES']
             self.target = t
         elif not cands:
             line = ('No installed Celestial system found. Disk tasks are off; '
@@ -1080,6 +1082,10 @@ class Recovery:
         self.snap_target.set_text(
             'Target: %s on %s  ·  kernel %s  ·  %s snapshots  ·  %s free' %
             (t['TARGET'], t['DISK'], t['KERNEL'], t['SNAPSHOTS'], t['AVAIL']))
+        if int(t.get('EARLY_CRASHES', '0') or 0) > 0:
+            self.snap_target.set_text(
+                self.snap_target.get_text() +
+                '  ·  early crashes: %s' % t['EARLY_CRASHES'])
         self.snap_note.set_text('Reading the snapshot list (read-only)...')
         self.show('snapshots')
         threading.Thread(target=self.load_snapshots, daemon=True).start()
@@ -1177,6 +1183,10 @@ class Recovery:
         self.rep_target.set_text(
             'Target: %s on %s  ·  kernel %s  ·  %s snapshots' %
             (t['TARGET'], t['DISK'], t['KERNEL'], t['SNAPSHOTS']))
+        if int(t.get('EARLY_CRASHES', '0') or 0) > 0:
+            self.rep_target.set_text(
+                self.rep_target.get_text() +
+                '  ·  early crashes: %s' % t['EARLY_CRASHES'])
         self.show('repair')
 
     def on_repair(self, _btn, key):

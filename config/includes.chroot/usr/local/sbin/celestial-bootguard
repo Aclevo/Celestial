@@ -27,6 +27,8 @@ STATE=$STATE_DIR/state
 GRUBENV=/boot/grub/grubenv
 GRUBCFG=/boot/grub/grub.cfg
 ISO_JOURNAL=/var/lib/celestial/iso-update.journal.json
+EARLY_COUNT=/var/log/celestial-bootguard/early-crash-count
+EARLY_BOOT=/var/log/celestial-bootguard/early-crash-boot-id
 SNAPSHOTS=/.snapshots
 RECOVERY_ID=celestial-recovery
 MAX_FAILED=2
@@ -125,6 +127,22 @@ EOF
 		rm -f "$tmp"
 		return 1
 	}
+}
+
+early_crash_count() {
+	n=0
+	if [ -r "$EARLY_COUNT" ]; then
+		raw=$(cat "$EARLY_COUNT" 2>/dev/null || true)
+		case $raw in
+		'' | *[!0-9]*) n=0 ;;
+		*) n=$raw ;;
+		esac
+	fi
+	printf '%s\n' "$n"
+}
+
+clear_early_count() {
+	rm -f "$EARLY_COUNT" "$EARLY_BOOT" 2>/dev/null || true
 }
 
 in_list() { # in_list ITEM "LIST"
@@ -364,6 +382,7 @@ cmd_record() {
 		S_ARMED=0
 		S_BOOT_ID=$cur_boot_id
 		save_state || true
+		clear_early_count
 		log "safe mode boot: boot counter reset, next_entry cleared"
 		exit 0
 	fi
@@ -446,7 +465,11 @@ cmd_record() {
 	S_PENDING_ROOT="@"
 	S_BOOT_ID=$cur_boot_id
 	save_state || log "cannot write $STATE"
-	log "boot recorded on @: attempt=$S_ATTEMPTS last_good_snapshot=${S_LAST_GOOD:-none}"
+	early=$(early_crash_count)
+	log "boot recorded on @: attempt=$S_ATTEMPTS last_good_snapshot=${S_LAST_GOOD:-none} early_crash_count=$early"
+	if [ "$early" -gt 1 ]; then
+		log "$((early - 1)) earlier boot(s) did not reach userspace"
+	fi
 }
 
 has_live_session() {
@@ -518,6 +541,7 @@ cmd_mark_good() {
 		S_ARMED=0
 		S_BOOT_ID=$cur_boot_id
 		clear_next_entry
+		clear_early_count
 		save_state || log "cannot write $STATE"
 		log "snapshot $ROOT_SNAP boot marked good"
 		exit 0
@@ -544,6 +568,7 @@ cmd_mark_good() {
 		grubenv_unset_next || true
 	fi
 	S_ARMED=0
+	clear_early_count
 	save_state || log "cannot write $STATE"
 	log "boot marked good: last_good_snapshot=${S_LAST_GOOD:-none}"
 }
@@ -571,6 +596,7 @@ cmd_status() {
 	printf 'good_snapshots=%s\n' "${S_GOOD:-none}"
 	printf 'bad_snapshots=%s\n' "${S_BAD:-none}"
 	printf 'armed_fallback=%s\n' "$S_ARMED"
+	printf 'early_crash_count=%s\n' "$(early_crash_count)"
 	printf 'next_entry=%s\n' "$(grubenv_get_next || true)"
 	printf 'newest_good_snapshot=%s\n' "$(newest_good_snapshot || echo none)"
 	printf 'fallback_entry=%s\n' "$(choose_fallback 2>/dev/null || echo none)"

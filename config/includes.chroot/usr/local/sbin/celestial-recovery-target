@@ -210,11 +210,21 @@ cmd_find() {
 		for d in "$tmp"/@snapshots/[0-9]*; do
 			[ -f "$d/info.xml" ] && snaps=$((snaps + 1))
 		done
+		early=0
+		_early_file=$tmp/@log/celestial-bootguard/early-crash-count
+		if [ -r "$_early_file" ]; then
+			_e=$(cat "$_early_file" 2>/dev/null || true)
+			case $_e in '' | *[!0-9]*) ;; *) early=$_e ;; esac
+		fi
+		if [ "$early" -gt 0 ]; then
+			say "early crash counter on $dev: $early boot(s) did not reach a good boot"
+		fi
 		printf 'TARGET=%s\n' "$dev"
 		printf 'UUID=%s\n' "$(lsblk -no UUID "$dev" 2>/dev/null | head -1)"
 		printf 'DISK=%s\n' "$(disk_of "$dev")"
 		printf 'KERNEL=%s\n' "${kernel:-unknown}"
 		printf 'SNAPSHOTS=%s\n' "$snaps"
+		printf 'EARLY_CRASHES=%s\n' "$early"
 		printf 'AVAIL=%s\n' "$(df -h --output=avail "$tmp" 2>/dev/null | tail -1 | tr -d ' ')"
 		printf 'END\n'
 		if [ "$own" = 1 ]; then
