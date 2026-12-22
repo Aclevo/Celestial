@@ -380,6 +380,20 @@ check(open(os.path.join(recover_root, "usr/local/bin/celestial-demo")).read() ==
 os.unlink(journal)
 os.rmdir(backup)
 
+# A failed journal write must keep the old journal intact and leave no
+# partial journal or temporary file at the final path.
+write(journal, '{"old": true}\n')
+try:
+    mod._write_json_durable(journal, {"bad": object()})
+    check(False, "non-serializable journal must fail")
+except TypeError:
+    pass
+check(open(journal).read() == '{"old": true}\n'
+      and not [n for n in os.listdir(os.path.dirname(journal))
+               if n.startswith("iso-update.journal.json.tmp")],
+      "failed journal write keeps the old journal atomic")
+os.unlink(journal)
+
 # A signal interruption inside apply_plan restores written files.
 sig_root = os.path.join(tmp, "sig-root")
 os.makedirs(os.path.join(sig_root, "usr/lib"))
