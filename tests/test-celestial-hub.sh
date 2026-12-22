@@ -316,6 +316,35 @@ check(rc == 0 and "SNAPSHOT_TAKEN=7" in out and
 check(os.path.isfile(os.path.join(snapenv, "7/info.xml")),
       "snapshot writes into the snapshots directory")
 
+# A command that cannot start because of an I/O error must give a clean
+# HelperError, not a Python traceback (for example a damaged backing disk).
+_orig_run = helper.subprocess.run
+
+def _eio_run(_argv, *_a, **_k):
+    if _argv and _argv[0] == "snapper":
+        raise OSError(5, "Input/output error")
+    return _orig_run(_argv, *_a, **_k)
+
+helper.subprocess.run = _eio_run
+try:
+    try:
+        helper.cmd_snapshot(SimpleNamespace(yes=True))
+    except helper.HelperError as _exc:
+        if ("snapshot failed" in str(_exc) and
+                "Input/output error" in str(_exc)):
+            check(True, "snapshot reports an I/O error cleanly")
+        else:
+            check(False, "snapshot I/O error is unclear: %s" % _exc)
+    else:
+        check(False, "snapshot I/O error was not reported")
+    _rc, _out = helper.run_capture(["snapper", "-c", "root", "list"])
+    if _rc == 126 and "Input/output error" in _out:
+        check(True, "run_capture turns OSError into a clean error")
+    else:
+        check(False, "run_capture OSError handling is wrong: %r %r" % (_rc, _out))
+finally:
+    helper.subprocess.run = _orig_run
+
 # A busy update lock must stop a manual snapshot, a hub update and a rollback
 # before any command runs.
 # fcntl locks are per process, so a child process must hold the lock to make

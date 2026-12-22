@@ -66,6 +66,8 @@ def run_capture(argv, timeout=None):
         return 127, '%s: not found' % argv[0]
     except subprocess.TimeoutExpired:
         return 124, '%s: timed out' % argv[0]
+    except OSError as exc:
+        return 126, '%s: %s' % (argv[0], exc)
     return done.returncode, done.stdout or ''
 
 
@@ -77,6 +79,9 @@ def run_stream(argv, env=None):
     except FileNotFoundError:
         print('%s: not found' % argv[0], flush=True)
         return 127
+    except OSError as exc:
+        print('%s: %s' % (argv[0], exc), flush=True)
+        return 126
 
 
 def snapshot_numbers(directory=None):
