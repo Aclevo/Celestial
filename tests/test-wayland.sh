@@ -111,6 +111,53 @@ if grep -q 'rm -f /etc/debian_chroot' \
 else
 	bad "installed system keeps the (live) prompt marker"
 fi
+if grep -q 'rm -f /etc/apt/sources.list' \
+	"$TREE/etc/calamares/scripts/celestial-target-setup.sh"; then
+	ok "installed system removes the duplicate apt sources.list"
+else
+	bad "installed system keeps the duplicate apt sources.list"
+fi
+
+# ---- Round 2: display recovery, disk-full screen, lock screen, services ----
+BUMBLE=$TREE/etc/systemd/system/bumblebeed.service.d/10-celestial-nvidia-only.conf
+have "$BUMBLE" 'ExecCondition=' \
+	"bumblebeed runs only with an Nvidia PCI device"
+have "$BUMBLE" '0x10de' \
+	"the bumblebeed condition checks the Nvidia vendor ID"
+GUARD=$TREE/usr/local/sbin/celestial-display-guard
+if [ -x "$GUARD" ] && python3 -c 'import py_compile,sys; py_compile.compile(sys.argv[1], doraise=True)' \
+	"$GUARD" 2>/dev/null; then
+	ok "the display guard exists, is executable and parses"
+else
+	bad "the display guard is missing or does not parse"
+fi
+have "$GUARD" 'restarting sddm' \
+	"the display guard restarts SDDM for a dead greeter or session"
+have "$GUARD" 'kwin_wayland' "the display guard watches KWin"
+have "$TREE/etc/systemd/system/celestial-display-guard.service" \
+	'ExecStart=/usr/local/sbin/celestial-display-guard' \
+	"the display guard unit starts the guard"
+if [ "$(readlink "$TREE/etc/systemd/system/multi-user.target.wants/celestial-display-guard.service")" = \
+	'/etc/systemd/system/celestial-display-guard.service' ]; then
+	ok "the display guard is enabled at boot"
+else
+	bad "the display guard is not enabled at boot"
+fi
+have "$TREE/etc/systemd/system/celestial-disk-full-screen.service" \
+	'Conflicts=sddm.service' \
+	"the disk-full screen replaces SDDM instead of fighting it"
+have "$TREE/etc/systemd/system/celestial-disk-full-screen.service" \
+	'--stop-code DISK_FULL' "the disk-full screen uses stop code DISK_FULL"
+have "$GUARD" 'celestial-disk-full-screen.service' \
+	"the guard shows the disk-full screen when the disk is full"
+LOCKUI=$TREE/usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreenUi.qml
+have "$LOCKUI" 'uiVisible = true' \
+	"the lock screen shows the password box without a click"
+have "$LOCKUI" 'id: lockErrorMessage' \
+	"the lock screen error has its own readable label"
+have "$LOCKUI" 'Text.Outline' "the lock screen error text has an outline"
+have "$TREE/usr/lib/x86_64-linux-gnu/qt6/qml/org/kde/breeze/components/SessionManagementScreen.qml" \
+	'notificationsLabel' "the Breeze lock screen error label is styled too"
 
 # ---- Celestial apps and helpers under Wayland ------------------------------
 HUB=$TREE/usr/local/bin/celestial-hub
@@ -244,6 +291,12 @@ paths = [
     "usr/local/bin/celestial-update",
     "usr/local/bin/celestial-fast-startup",
     "usr/bin/celestial-restart-options",
+    "usr/local/sbin/celestial-display-guard",
+    "etc/systemd/system/celestial-display-guard.service",
+    "etc/systemd/system/celestial-disk-full-screen.service",
+    "etc/systemd/system/bumblebeed.service.d/10-celestial-nvidia-only.conf",
+    "usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreenUi.qml",
+    "usr/lib/x86_64-linux-gnu/qt6/qml/org/kde/breeze/components/SessionManagementScreen.qml",
 ]
 for rel in paths:
     assert not mod.denied(rel), "ISO update denies " + rel

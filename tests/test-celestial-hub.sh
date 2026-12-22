@@ -159,11 +159,27 @@ check(empty["sections"] == [] and empty["summary"], "empty report is safe")
 # ---- Hub page colours, auth message and close guard -----------------------
 hub_src = open(os.path.join(tree, "usr/local/bin/celestial-hub")).read()
 for needle in ("notebook > stack", "scrolledwindow, viewport",
-               "workarea", "max(360, work.height"):
+               "workarea", "max(320, work.width", "self.compact",
+               "self.narrow", "set_size_request(-1, 26 if self.compact",
+               "Roll back..."):
     check(needle in hub_src, "Hub styles and sizes itself (%r)" % needle)
 auth = app.auth_failure_text()
 check("cancelled" in auth and "No changes were made" in auth,
       "cancelled admin prompt has a clear message")
+check(app.helper_available(helper_path := os.path.join(tmp, "no-helper")) is False,
+      "a missing Hub helper is detected")
+missing_text = app.missing_helper_text(helper_path)
+check(helper_path in missing_text and "No changes were made" in missing_text,
+      "a missing Hub helper has a clear message")
+with open(os.path.join(tmp, "hub-helper-test"), "w") as fh:
+    fh.write("#!/bin/sh\n")
+check(app.helper_available(os.path.join(tmp, "hub-helper-test")) is False,
+      "a non-executable Hub helper is detected")
+os.chmod(os.path.join(tmp, "hub-helper-test"), 0o755)
+check(app.helper_available(os.path.join(tmp, "hub-helper-test")) is True,
+      "an executable Hub helper is accepted")
+check("Celestial Hub helper missing" in hub_src,
+      "Hub checks for the helper before asking for a password")
 check("automatic rollback point" not in hub_src,
       "update failure text does not promise a rollback point that does not exist")
 
