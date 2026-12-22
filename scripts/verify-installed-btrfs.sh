@@ -129,6 +129,12 @@ command -v dracut >/dev/null 2>&1 && command -v zstd >/dev/null 2>&1 &&
 [ -x /usr/local/sbin/celestial-initramfs ] &&
 	ok "celestial-initramfs is installed" ||
 	bad "celestial-initramfs is missing"
+grep -q 'celestial-resume' /etc/dracut.conf.d/99-celestial.conf 2>/dev/null &&
+	ok "dracut includes the Celestial resume module" ||
+	bad "dracut does not include the Celestial resume module"
+[ -x /usr/lib/dracut/modules.d/90celestial-resume/celestial-hibernate-resume-generator ] &&
+	ok "the initrd resume generator is installed" ||
+	bad "the initrd resume generator is missing"
 [ -x /etc/kernel/postinst.d/dracut ] &&
 	ok "dracut kernel postinst hook is installed" ||
 	bad "dracut kernel postinst hook is missing"
@@ -228,6 +234,23 @@ lsattr -d /swap 2>/dev/null | grep -q '^[a-z-]*C' &&
 grep -q '^SWAPFILE=/swap/swap.img' /etc/celestial/fast-startup.conf 2>/dev/null &&
 	ok "Fast Startup points at /swap/swap.img" ||
 	bad "Fast Startup does not point at /swap/swap.img"
+[ -f /swap/swap.img ] && [ "$(stat -c %s /swap/swap.img 2>/dev/null || echo 0)" -ge 268435456 ] &&
+	ok "the hibernation swap file exists on @swap" ||
+	bad "the hibernation swap file /swap/swap.img is missing or too small"
+swapon --show=NAME --noheadings 2>/dev/null | grep -qx '/swap/swap.img' &&
+	ok "the hibernation swap file is active" ||
+	bad "the hibernation swap file is not active"
+resume_conf=/etc/celestial/resume.conf
+if [ -f "$resume_conf" ] &&
+	grep -q '^RESUME=UUID=' "$resume_conf" &&
+	grep -q '^RESUME_OFFSET=[0-9][0-9]*$' "$resume_conf"; then
+	ok "Fast Startup records the resume UUID and btrfs offset"
+else
+	bad "$resume_conf is missing RESUME=UUID=... or RESUME_OFFSET=..."
+fi
+[ -s /sys/power/resume ] && [ -s /sys/power/resume_offset ] &&
+	ok "the kernel has a resume device and offset" ||
+	bad "the kernel has no resume device or offset"
 
 pgrep -x sddm >/dev/null 2>&1 && ok "the display manager is running" ||
 	bad "the display manager is not running"

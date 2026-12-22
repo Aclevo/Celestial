@@ -72,13 +72,13 @@ scen_select() { # scen_select LIST
 	IFS=,
 	for s in $1; do
 		case $s in
-		all) SCENARIOS=(greeter disabled inhibitor lowspace btrfs lockdown badoffset drift prepstale live) ;;
-		greeter | disabled | inhibitor | lowspace | btrfs | lockdown | badoffset | drift | prepstale | live)
+		all) SCENARIOS=(greeter disabled inhibitor lowspace btrfs lockdown badoffset drift prepstale initrd live) ;;
+		greeter | disabled | inhibitor | lowspace | btrfs | lockdown | badoffset | drift | prepstale | initrd | live)
 			SCENARIOS+=("$s")
 			;;
 		'') ;;
 		*)
-			die "unknown scenario '$s' (greeter, disabled, inhibitor, lowspace, btrfs, lockdown, badoffset, drift, prepstale, live, all)"
+			die "unknown scenario '$s' (greeter, disabled, inhibitor, lowspace, btrfs, lockdown, badoffset, drift, prepstale, initrd, live, all)"
 			;;
 		esac
 	done
@@ -180,7 +180,7 @@ NETUP='ip -4 -brief addr show 2>/dev/null | grep -v "^lo " | grep -q "inet " || 
 # line, so an assertion cannot match a resume= printed for something else.
 step_diag() { # step_diag REPORT_NAME
 	cat <<EOF
-$NETUP  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E '^(SwapTotal|SwapFree|MemTotal)' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=\$(cat /sys/power/resume 2>&1) offset=\$(cat /sys/power/resume_offset 2>&1)"; echo "call=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk '/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" \$0; exit}' /boot/grub/grub.cfg; echo "entries=\$(grep -c '^menuentry ' /boot/grub/grub.cfg)"; grep -m1 '^set default' /boot/grub/grub.cfg; echo "env=\$(cat /boot/grub/grubenv 2>/dev/null | tr '\\n' ' ')"; grep -n 'grub.d' /etc/default/grub | head -3; echo "dropin=\$(tr '\\n' '|' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=\$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=\$(sed -n 's/.*resume=\([^ "[:space:]]*\).*/\1/p' /etc/dracut.conf.d/99-celestial-fast-startup.conf 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=\$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=\$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=\$?"; echo "== resume conf =="; cat /etc/dracut.conf.d/99-celestial-fast-startup.conf 2>&1; echo "== fstab =="; cel_f=\$(grep -m1 '/var/lib/celestial/swap.img' /etc/fstab); echo "fstab_swap=\${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=\$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=\${cel_r#resume=}"; cel_o=\$(grep -m1 -oE 'resume_offset=[0-9]+' /boot/grub/grub.cfg); echo "grub_offset=\${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=\$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=\$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=\$(loginctl list-sessions --no-legend | awk '{print \$3}' | tr '\\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:$PORT/up/$1
+$NETUP  { echo "== cmdline =="; cat /proc/cmdline; echo "== medium =="; grep -q boot=live /proc/cmdline && echo LIVE-MEDIUM || echo INSTALLED; echo "== net =="; ip -4 -brief addr 2>&1; echo "== swap =="; swapon --show; cat /proc/swaps; echo "== install log =="; cat /root/celestial-inject.log 2>&1; echo "== power =="; cat /sys/power/state 2>&1; cat /sys/power/disk 2>&1; grep -E '^(SwapTotal|SwapFree|MemTotal)' /proc/meminfo; swapon --show --bytes 2>&1; echo "== logind =="; echo "resume_sysfs=\$(cat /sys/power/resume 2>&1) offset=\$(cat /sys/power/resume_offset 2>&1)"; echo "call=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "== grub =="; awk '/^menuentry /{n++} n==1 && /^[[:space:]]*linux /{print "entry0=" \$0; exit}' /boot/grub/grub.cfg; echo "entries=\$(grep -c '^menuentry ' /boot/grub/grub.cfg)"; grep -m1 '^set default' /boot/grub/grub.cfg; echo "env=\$(cat /boot/grub/grubenv 2>/dev/null | tr '\\n' ' ')"; grep -n 'grub.d' /etc/default/grub | head -3; echo "dropin=\$(tr '\\n' '|' < /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1)"; echo "== previous attempt =="; cat /root/fast-startup.log 2>&1; echo "pre_swap=\$(swapon --show --noheadings 2>/dev/null | wc -l)"; echo "pre_can=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"; echo "pre_resume=\$(sed -n 's/^RESUME=//p' /etc/celestial/resume.conf 2>/dev/null | head -1)"; echo "== dry-run before setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun_rc=\$?"; echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=\$?"; echo "== status =="; celestial-fast-startup status; echo "status_rc=\$?"; echo "== resume conf =="; cat /etc/celestial/resume.conf 2>&1; echo "== fstab =="; cel_f=\$(grep -m1 '/var/lib/celestial/swap.img' /etc/fstab); echo "fstab_swap=\${cel_f:-MISSING}"; echo "== grub drop-in =="; cat /etc/default/grub.d/99-celestial-fast-startup.cfg 2>&1; echo "== grub cfg =="; cel_r=\$(grep -m1 -oE 'resume=[^ ]*' /boot/grub/grub.cfg); echo "grub_resume=\${cel_r#resume=}"; cel_o=\$(grep -m1 -oE 'resume_offset=[0-9]+' /boot/grub/grub.cfg); echo "grub_offset=\${cel_o#resume_offset=}"; echo "== dry-run after setup =="; celestial-fast-startup fast-shutdown --dry-run; echo "dryrun2_rc=\$?"; echo "== check =="; celestial-fast-startup check; echo "check_rc=\$?"; echo "== sessions =="; loginctl list-sessions --no-legend; echo "session_users=\$(loginctl list-sessions --no-legend | awk '{print \$3}' | tr '\\n' ' ')"; } >/tmp/fast-startup-step.txt 2>&1; curl -s -X POST --data-binary @/tmp/fast-startup-step.txt http://10.0.2.2:$PORT/up/$1
 EOF
 }
 
@@ -236,7 +236,7 @@ else
 fi
 echo "== check =="; celestial-fast-startup check 2>&1; echo "check_rc=\$?"
 echo "== fstab =="; grep -n swap /etc/fstab 2>&1
-echo "== resume conf =="; cat /etc/dracut.conf.d/99-celestial-fast-startup.conf 2>&1
+echo "== resume conf =="; cat /etc/celestial/resume.conf 2>&1
 echo "== grub =="; grep -m1 -oE 'resume(_offset)?=[^ ]*' /boot/grub/grub.cfg 2>&1
 sync
 } >/tmp/cfs-prep.txt 2>&1
@@ -614,20 +614,19 @@ fail() {
 	fails=$((fails + 1))
 }
 
-# Did the report's logind snapshot list the test account as logged in? The test
-# logs "user" in on a tty, so that name proves a session existed before the fast
-# shutdown and, after the resume, that it is gone.
-# Fast startup logs out every non-root session, so the assertion is about any
-# session with a non-zero UID. In this guest that is SDDM's greeter session
-# (uid 101); a human desktop session would be handled by the same
-# loginctl terminate-user call. Note the report line is written by the guest and
-# lists "uid:user" pairs.
+# Did the report's logind snapshot list a human login session? Fast startup logs
+# out real accounts (uid 1000 and up) but must leave SDDM's greeter (user sddm,
+# uid 107) alive so the login screen is back after the resume. The report block
+# comes from "loginctl list-sessions --no-legend": first field session id,
+# second UID, third user name.
 has_nonroot_session() { # has_nonroot_session REPORT
-	# Read the guest's own "loginctl list-sessions --no-legend" block: first field
-	# is the session id, second the UID. Any line with a non-zero UID is a
-	# non-root session, which is what the fast shutdown has to end.
 	sed -n '/^== sessions ==$/,/^session_users=/p' "$1" 2>/dev/null |
-		awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 != 0 {found = 1} END {exit !found}'
+		awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 >= 1000 {found = 1} END {exit !found}'
+}
+
+has_greeter_session() { # has_greeter_session REPORT
+	sed -n '/^== sessions ==$/,/^session_users=/p' "$1" 2>/dev/null |
+		awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 == "sddm" {found = 1} END {exit !found}'
 }
 
 wait_pid() { # wait_pid PID TIMEOUT LABEL
@@ -1101,9 +1100,14 @@ phase_verify() { # phase_verify CYCLE
 	fi
 
 	if has_nonroot_session "$report"; then
-		fail "cycle $cyc: a non-root session survived the fast shutdown"
+		fail "cycle $cyc: a human session survived the fast shutdown"
 	else
-		pass "cycle $cyc: no non-root session is left after the resume"
+		pass "cycle $cyc: no human session is left after the resume"
+	fi
+	if has_greeter_session "$report"; then
+		pass "cycle $cyc: the SDDM greeter session stays after the resume"
+	else
+		fail "cycle $cyc: the SDDM greeter session is gone after the resume"
 	fi
 
 	# The boot that hibernated in cycle 1 started before setup ran, so only a
@@ -1252,8 +1256,8 @@ scen_prep() { # scen_prep TAG
 	local rec cmd want_target want_off boot_target boot_off
 	rec=$(tr -d '\r' <"$report")
 	cmd=$(printf '%s\n' "$rec" | sed -n '/^== cmdline ==$/{n;p;}')
-	want_target=$(printf '%s\n' "$rec" | sed -n 's/^.*kernel_cmdline.*resume=\([^ "[:space:]]*\).*/\1/p' | head -1)
-	want_off=$(printf '%s\n' "$rec" | sed -n 's/^.*kernel_cmdline.*resume_offset=\([0-9][0-9]*\).*/\1/p' | head -1)
+	want_target=$(printf '%s\n' "$rec" | sed -n 's/^RESUME=//p' | head -1)
+	want_off=$(printf '%s\n' "$rec" | sed -n 's/^RESUME_OFFSET=//p' | head -1)
 	boot_target=$(printf '%s\n' "$cmd" | sed -n 's/.* resume=\([^ ]*\).*/\1/p')
 	boot_off=$(printf '%s\n' "$cmd" | sed -n 's/.* resume_offset=\([0-9]*\).*/\1/p')
 	if [ -n "$want_target" ] &&
@@ -1303,6 +1307,11 @@ scen_greeter() {
 			pass "greeter: the next boot resumed the kernel image"
 		else
 			fail "greeter: the next boot did not resume the kernel image"
+		fi
+		if has_greeter_session "$report"; then
+			pass "greeter: the SDDM greeter session stays after the resume"
+		else
+			fail "greeter: the SDDM greeter session is gone after the resume"
 		fi
 		;;
 	*)
@@ -1489,7 +1498,7 @@ printf 'UUID=%s /var/lib/celestial btrfs defaults 0 0\n' "\$(blkid -s UUID -o va
 echo "== setup =="; celestial-fast-startup setup; echo "setup_rc=\$?"
 echo "== fstype =="; findmnt -no FSTYPE --target /var/lib/celestial/swap.img
 echo "== map-swapfile =="; btrfs inspect-internal map-swapfile -r /var/lib/celestial/swap.img
-echo "== resume conf =="; cat /etc/dracut.conf.d/99-celestial-fast-startup.conf
+echo "== resume conf =="; cat /etc/celestial/resume.conf
 echo "== fstab =="; cat /etc/fstab
 echo "== check =="; celestial-fast-startup check; echo "check_rc=\$?"
 sync
@@ -1508,13 +1517,13 @@ EOF
 	fi
 	scen_has "$setup_report" "btrfs: the swap file is on a btrfs filesystem" '^btrfs$'
 	btrfs_uuid=$(tr -d '\r' <"$setup_report" | sed -n '/^== uuid ==$/{n;p;}')
-	if [ -n "$btrfs_uuid" ] && grep -qF "resume=UUID=$btrfs_uuid" "$setup_report" 2>/dev/null; then
+	if [ -n "$btrfs_uuid" ] && grep -qF "RESUME=UUID=$btrfs_uuid" "$setup_report" 2>/dev/null; then
 		pass "btrfs: the resume target is the btrfs disk's UUID ($btrfs_uuid)"
 	else
 		fail "btrfs: the resume target is not the btrfs disk's UUID ('$btrfs_uuid')"
 	fi
 	off=$(tr -d '\r' <"$setup_report" | sed -n '/^== map-swapfile ==$/{n;p;}')
-	rec=$(tr -d '\r' <"$setup_report" | sed -n 's/^.*kernel_cmdline.*resume_offset=\([0-9][0-9]*\).*/\1/p' | head -1)
+	rec=$(tr -d '\r' <"$setup_report" | sed -n 's/^RESUME_OFFSET=//p' | head -1)
 	case $off in
 	'' | *[!0-9]*)
 		fail "btrfs: map-swapfile -r reported no offset ('$off')"
@@ -1689,17 +1698,17 @@ EOF
 
 # Both offset scenarios start from the same broken disk: the two recordings of
 # the swap file's offset - the GRUB drop-in the kernel reads and the
-# Celestial dracut resume conf - are moved 4096 pages (16 MiB) past the file's real first
-# extent, so neither can find the swap header. The guest prints both values for
-# the assertions below.
+# Celestial resume config the initrd generator uses - are moved 4096 pages
+# (16 MiB) past the file's real first extent, so neither can find the swap
+# header. The guest prints both values for the assertions below.
 scen_offset_prologue() {
 	cat <<'GUEST'
-conf=/etc/dracut.conf.d/99-celestial-fast-startup.conf
+conf=/etc/celestial/resume.conf
 drop=/etc/default/grub.d/99-celestial-fast-startup.cfg
-true_off=$(sed -n 's/.*resume_offset=\([0-9][0-9]*\).*/\1/p' "$conf" | head -1)
-[ -n "$true_off" ] || { echo "no resume_offset in $conf"; exit 1; }
+true_off=$(sed -n 's/^RESUME_OFFSET=//p' "$conf" | head -1)
+[ -n "$true_off" ] || { echo "no RESUME_OFFSET in $conf"; exit 1; }
 bogus=$((true_off + 4096))
-sed -i -E "s/resume_offset=[0-9]+/resume_offset=$bogus/g" "$conf"
+sed -i -E "s/^RESUME_OFFSET=.*/RESUME_OFFSET=$bogus/" "$conf"
 sed -i -E "s/resume_offset=[0-9]+/resume_offset=$bogus/g" "$drop"
 echo "true_offset=$true_off"
 echo "bogus_offset=$bogus"
@@ -1751,7 +1760,7 @@ echo "== sddm =="; systemctl is-active sddm 2>&1
 echo "== check (wrong offset) =="; celestial-fast-startup check 2>&1; echo check_rc=\$?
 echo "== restore =="; celestial-fast-startup setup 2>&1; echo setup_rc=\$?
 echo "== check (restored) =="; celestial-fast-startup check 2>&1; echo check_after_rc=\$?
-echo "== resume conf =="; cat /etc/dracut.conf.d/99-celestial-fast-startup.conf
+echo "== resume conf =="; cat /etc/celestial/resume.conf
 echo "== entry =="; grep -m1 -oE 'resume(_offset)?=[^ ]*' /boot/grub/grub.cfg
 sync
 } >/tmp/cfs-badoffset-verify.txt 2>&1
@@ -1951,6 +1960,87 @@ EOF
 		scen_has "$fixed" "prepstale: it needed no second setup" 'check_before=0'
 		scen_has "$fixed" "prepstale: the machine is READY on that boot" 'check_rc=0'
 	fi
+	scen_stop
+}
+
+# ---- initrd: resume from the initramfs alone, no resume= on the cmdline ----
+# The helper records /etc/celestial/resume.conf and the Celestial dracut module
+# installs it with a systemd generator in the initrd. Remove the GRUB resume
+# arguments, reboot, and the initrd itself must point the kernel at the swap
+# file: /proc/cmdline has no resume=, /sys/power/resume is set, logind can
+# hibernate, and the next hibernation resumes.
+scen_initrd() {
+	local prep=$INBOX/scen-initrd-prep.txt boot=$INBOX/scen-initrd-boot.txt
+	local report=$INBOX/scen-initrd-verify.txt act=$WORK/console-initrd-prep.log
+	local body cmdline
+	say "scenario initrd: resume from the initramfs alone, without resume= on the cmdline"
+	scen_prep initrd || {
+		scen_stop
+		return
+	}
+	body=$(cat <<EOF
+{
+echo "== before =="
+grep -m1 -oE 'resume(_offset)?=[^ ]*' /boot/grub/grub.cfg || true
+mv /etc/default/grub.d/99-celestial-fast-startup.cfg /root/99-celestial-fast-startup.cfg.scenario
+update-grub >/dev/null 2>&1; echo grub_rc=\$?
+echo "== entry =="
+if grep -qE 'resume(_offset)?=[^ ]*' /boot/grub/grub.cfg; then echo resume-still-on-cmdline; else echo no-resume-on-cmdline; fi
+sync
+} >/tmp/cfs-initrd-prep.txt 2>&1
+curl -s -X POST --data-binary @/tmp/cfs-initrd-prep.txt http://10.0.2.2:$PORT/up/scen-initrd-prep.txt
+EOF
+)
+	console_step "$WORK/serial-initrd-prep.sock" "$act" \
+		--step "$(guest_script prep-initrd "$body")" "@$prep" 1200 || true
+	scen_wait_report "$prep" initrd-prep
+	scen_has "$prep" "initrd: the GRUB entry lost its resume arguments" 'no-resume-on-cmdline'
+	scen_has "$prep" "initrd: update-grub succeeded" 'grub_rc=0'
+	scen_reboot initrd-prep
+	body=$(cat <<EOF
+{ echo "== cmdline =="; cat /proc/cmdline
+echo "== sysfs =="; echo "resume=\$(cat /sys/power/resume 2>&1) offset=\$(cat /sys/power/resume_offset 2>&1)"
+echo "== resume conf =="; cat /etc/celestial/resume.conf 2>&1
+echo "== initrd =="; lsinitrd /boot/initrd.img-\$(ls /lib/modules | head -1) 2>/dev/null | grep -E 'celestial-hibernate-resume-generator|etc/celestial/resume.conf' | head -5
+echo "== logind =="; echo "call=\$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>&1)"
+echo "== check =="; celestial-fast-startup check 2>&1; echo check_rc=\$?
+sync
+} >/tmp/cfs-initrd-boot.txt 2>&1
+curl -s -X POST --data-binary @/tmp/cfs-initrd-boot.txt http://10.0.2.2:$PORT/up/$boot
+EOF
+)
+	console_step "$WORK/serial-initrd-prep.sock" "$WORK/console-initrd-boot.log" \
+		--step "$(guest_script boot-initrd "$body")" "@$boot" 1200 || true
+	scen_wait_report "$boot" initrd-boot
+	cmdline=$(sed -n '/^== cmdline ==$/{n;p;}' "$boot" | tr -d '\r')
+	case " $cmdline " in
+	*" resume="*) fail "initrd: the boot still carries resume= on the command line ($cmdline)" ;;
+	*) pass "initrd: the boot has no resume= on the kernel command line" ;;
+	esac
+	scen_has "$boot" "initrd: the initrd sets /sys/power/resume and the offset" 'resume=[0-9][0-9]*:[0-9][0-9]* offset=[0-9][0-9]*'
+	scen_has "$boot" "initrd: the initrd carries the Celestial resume generator" 'celestial-hibernate-resume-generator'
+	scen_has "$boot" "initrd: logind reports CanHibernate=yes" 'CanHibernate.*yes'
+	scen_has "$boot" "initrd: the machine is READY" 'check_rc=0'
+	console_step "$WORK/serial-initrd-prep.sock" "$WORK/console-initrd-hib.log" \
+		--step "$(step_hibernate scen-initrd-hib)" "@$INBOX/scen-initrd-hib" 1800 || true
+	scen_expect_exit "initrd: the hibernation powered the VM off" 420
+	scen_boot initrd-b
+	console_step "$WORK/serial-initrd-b.sock" "$WORK/console-initrd-verify.log" \
+		--step "$(step_scen_verify initrd scen-initrd-verify.txt 'mv /root/99-celestial-fast-startup.cfg.scenario /etc/default/grub.d/99-celestial-fast-startup.cfg 2>/dev/null; update-grub >/dev/null 2>&1;')" \
+		"@$report" 900 || true
+	scen_wait_report "$report" initrd
+	if [ "$(scen_verdict "$report")" = RESUMED ]; then
+		pass "initrd: the kernel resumed from the initramfs-only setup"
+	else
+		fail "initrd: the kernel did not resume from the initramfs-only setup"
+	fi
+	if has_greeter_session "$report"; then
+		pass "initrd: the SDDM greeter session stays after the resume"
+	else
+		fail "initrd: the SDDM greeter session is gone after the resume"
+	fi
+	scen_has "$report" "initrd: the resumed kernel's log shows the hibernation entry" 'hibernation entry'
+	scen_has "$report" "initrd: the machine is READY after the resume" 'check_rc=0'
 	scen_stop
 }
 

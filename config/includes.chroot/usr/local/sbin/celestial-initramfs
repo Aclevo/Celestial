@@ -6,6 +6,10 @@
 # last good snapshot, recovery install) look for. /etc/dracut.conf.d/99-celestial.conf
 # carries the Celestial settings: generic image, zstd compression, Btrfs root
 # subvolumes, resume, Plymouth and the filesystems/drivers the system needs.
+#
+# For every kernel it also refreshes the saved Celestial crash initrd
+# (/var/cache/celestial/crash/initrd-KERNEL.img) so the boot-time crash preload
+# does not have to build it. See doc/crash-screen.md.
 set -eu
 
 say() { echo "celestial-initramfs: $*"; }
@@ -26,6 +30,11 @@ for dir in /lib/modules/*; do
 	dracut --force --kver "$kver" "$out"
 	chmod 0600 "$out"
 	found=$((found + 1))
+	if [ -x /usr/local/sbin/celestial-crash-setup ]; then
+		if ! /usr/local/sbin/celestial-crash-setup build-saved "$kver"; then
+			say "warning: saved crash initrd for $kver not built; boot will build it"
+		fi
+	fi
 done
 [ "$found" -gt 0 ] || die "no installed kernel with /lib/modules and /boot/vmlinuz-*"
 say "initramfs built with dracut for $found kernel(s)"

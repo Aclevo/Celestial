@@ -225,6 +225,9 @@ install_stage() {
 	fi
 	if grep -q 'completion: failed' "$OUT/install-notes.log"; then
 		qmp shot:07-install-failed || true
+		# Keep the failure reason from Calamares' own log, not just the dialog.
+		serial_run_live "$OUT/install-failed-session.log" \
+			--cmd "sudo -n tail -120 /root/.cache/calamares/session.log" || true
 		fail "a Calamares job failed"
 		return
 	fi

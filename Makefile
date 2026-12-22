@@ -81,6 +81,10 @@ test_fast_startup_selftest:
 test_iso_update:
 	bash tests/test-iso-update.sh
 
+.PHONY: test_crash_preload # fast: check the saved crash initrd cache and its rebuild hooks
+test_crash_preload:
+	bash tests/test-crash-preload-cache.sh
+
 .PHONY: test_last_good_snapshot # fast: check the GRUB last-good-snapshot entry and picker
 test_last_good_snapshot:
 	bash tests/test-last-good-snapshot.sh

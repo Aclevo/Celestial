@@ -90,6 +90,9 @@ for f in /usr/local/bin/celestial-crash-screen \
 	/usr/local/bin/celestial-crash-monitor \
 	/usr/local/bin/celestial-crash-report \
 	/usr/local/libexec/celestial-crash-screen-start \
+	/usr/local/sbin/celestial-crash-setup \
+	/etc/kernel/postinst.d/zz-celestial-crash \
+	/etc/kernel/postrm.d/zz-celestial-crash \
 	/usr/lib/celestial/crash/crash-screen; do
 	check_exec "$f"
 done
@@ -336,6 +339,20 @@ dropin=$(cat_of /etc/systemd/system/sddm.service.d/60-celestial-crash.conf)
 printf '%s' "$dropin" | grep -qx 'OnFailure=celestial-crash-screen@sddm.service' &&
 	pass "a failed sddm starts the crash screen" ||
 	fail "the sddm drop-in has no crash OnFailure"
+# The crash preload keeps a saved initrd in /var/cache/celestial/crash and
+# checks its key at boot; install, initramfs rebuild and kernel postinst hooks
+# refresh it. A missing or stale image is rebuilt at boot.
+setup=$(cat_of /usr/local/sbin/celestial-crash-setup)
+for needle in 'build-saved' '/var/cache/celestial/crash' 'cache_key' \
+	'missing or stale; building at boot' 'kexec -c -p' 'sha256sum'; do
+	printf '%s' "$setup" | grep -Fq -- "$needle" &&
+		pass "celestial-crash-setup handles '$needle'" ||
+		fail "celestial-crash-setup does not handle '$needle'"
+done
+initramfs=$(cat_of /usr/local/sbin/celestial-initramfs)
+printf '%s' "$initramfs" | grep -Fq 'build-saved' &&
+	pass "celestial-initramfs refreshes the saved crash initrd" ||
+	fail "celestial-initramfs does not refresh the saved crash initrd"
 conf=$(cat_of /etc/celestial/crash-screen.conf)
 printf '%s' "$conf" | grep -q '^HELP_URL=' &&
 	pass "the crash screen config has HELP_URL" ||

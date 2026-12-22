@@ -52,5 +52,13 @@ rm -f /var/lib/celestial/swap.img
 rm -f /etc/default/grub.d/99-celestial-fast-startup.cfg
 rm -f /etc/initramfs-tools/conf.d/resume
 rm -f /etc/dracut.conf.d/99-celestial-fast-startup.conf
+rm -f /etc/celestial/resume.conf
+for f in /usr/lib/dracut/modules.d/90celestial-resume/module-setup.sh \
+	/usr/lib/dracut/modules.d/90celestial-resume/celestial-hibernate-resume-generator; do
+	[ -f "$f" ] || {
+		echo "E: $f is missing from the image; the initrd cannot find the resume target on its own" >&2
+		exit 1
+	}
+done
 
 echo "I: celestial-fast-startup installed; the resume area is provisioned on the installed system at first use"

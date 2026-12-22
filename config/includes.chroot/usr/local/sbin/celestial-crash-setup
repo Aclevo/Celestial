@@ -3,10 +3,15 @@
 #
 # Run at boot by celestial-crash-preload.service (and again after a resume).
 # The kernel command line reserves the crash kernel memory with crashkernel=
-# (see doc/crash-screen.md). This script packs the dedicated crash initrd into
-# /run, loads the running kernel's image and that initrd with `kexec -p`, and
-# checks that /sys/kernel/kexec_crash_loaded is 1. The initrd is deleted again
-# after the load: kexec keeps it in the reserved memory, and /run is RAM.
+# (see doc/crash-screen.md). This script packs the dedicated crash initrd,
+# keeps a copy on disk in /var/cache/celestial/crash/ (one per kernel, keyed
+# by its build inputs), loads the running kernel's image and that initrd with
+# `kexec -p`, and checks that /sys/kernel/kexec_crash_loaded is 1.
+#
+# The saved copy is built ahead of time (install, celestial-initramfs, kernel
+# update). At boot the key is checked: if the saved image is missing or stale
+# (kernel, this script, crash screen, logo, makedumpfile, module list or a
+# shared library changed), the image is built at boot and saved for next time.
 #
 # The initrd carries:
 #   /init                         the crash screen renderer (static UI, C)
@@ -29,16 +34,25 @@ if [ -r "$CONF" ]; then
 fi
 
 KVER=$(uname -r)
-MODDIR=/usr/lib/modules/$KVER
-CRASH_BIN=/usr/lib/celestial/crash/crash-screen
-LOGO=/usr/lib/celestial/crash/logo.ppm
-MAKEDUMPFILE=/usr/bin/makedumpfile
-RUNDIR=/run/celestial-crash
+SELF=$0
+CRASH_BIN=${CELESTIAL_CRASH_BIN:-/usr/lib/celestial/crash/crash-screen}
+LOGO=${CELESTIAL_CRASH_LOGO:-/usr/lib/celestial/crash/logo.ppm}
+MAKEDUMPFILE=${CELESTIAL_CRASH_MAKEDUMPFILE:-/usr/bin/makedumpfile}
+RUNDIR=${CELESTIAL_CRASH_RUNDIR:-/run/celestial-crash}
+CACHEDIR=${CELESTIAL_CRASH_CACHEDIR:-/var/cache/celestial/crash}
+MODDIR=${CELESTIAL_CRASH_MODDIR:-/usr/lib/modules/$KVER}
+KERNEL=${CELESTIAL_CRASH_KERNEL:-/boot/vmlinuz-$KVER}
 
 say() { echo "celestial-crash: $*"; }
 die() {
 	echo "celestial-crash: $*" >&2
 	exit 1
+}
+
+set_kernel() { # set_kernel KVER
+	KVER=$1
+	MODDIR=${CELESTIAL_CRASH_MODDIR:-/usr/lib/modules/$KVER}
+	KERNEL=${CELESTIAL_CRASH_KERNEL:-/boot/vmlinuz-$KVER}
 }
 
 # The modules the crash kernel needs to find the disk, save the log and read
@@ -117,6 +131,47 @@ copy_libs() { # copy_libs EXE STAGE
 		cp -L "$lib" "$stage$dst"
 		chmod "$mode" "$stage$dst"
 	done
+}
+
+lib_paths() {
+	for exe in "$CRASH_BIN" "$MAKEDUMPFILE"; do
+		ldd "$exe" 2>/dev/null | while IFS= read -r line; do
+			case "$line" in
+			*"=> /"*)
+				lib=${line#*=> }
+				lib=${lib%% *}
+				;;
+			/*)
+				lib=${line%% *}
+				;;
+			*)
+				continue
+				;;
+			esac
+			[ -e "$lib" ] && printf '%s\n' "$lib"
+		done
+	done | LC_ALL=C sort -u
+}
+
+cache_paths() { # cache_paths KVER
+	CACHE_IMG=$CACHEDIR/initrd-$1.img
+	CACHE_KEY=$CACHEDIR/initrd-$1.key
+}
+
+# Hash of everything the saved initrd and its load depend on. The key changes
+# when the kernel, this script, the crash screen, logo, makedumpfile, the
+# module list or a shared library changes. Contents are hashed for the small
+# build inputs; the kernel and libraries use size and mtime to keep boot fast.
+cache_key() {
+	{
+		echo "kver=$KVER"
+		stat -L -c '%n %s %Y' "$KERNEL" 2>/dev/null || true
+		sha256sum "$SELF" "$CRASH_BIN" "$LOGO" "$MAKEDUMPFILE" \
+			"$MODDIR/modules.dep" 2>/dev/null || true
+		lib_paths | while IFS= read -r lib; do
+			stat -L -c '%n %s %Y' "$lib" 2>/dev/null || true
+		done
+	} | sha256sum | cut -d' ' -f1
 }
 
 write_module_list() { # write_module_list NAME WANTED...
@@ -216,6 +271,45 @@ build_initrd() { # build_initrd OUT
 	trap - EXIT INT TERM
 }
 
+save_built() { # save_built BUILT KEY
+	built=$1
+	key=$2
+	cache_paths "$KVER"
+	if ! mkdir -p "$CACHEDIR" 2>/dev/null; then
+		return 1
+	fi
+	tmp=$CACHEDIR/.initrd-$KVER.img.tmp.$$
+	if ! cp "$built" "$tmp" || ! chmod 644 "$tmp" ||
+		! mv -f "$tmp" "$CACHE_IMG"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	ktmp=$CACHEDIR/.initrd-$KVER.key.tmp.$$
+	if ! printf '%s\n' "$key" >"$ktmp" || ! mv -f "$ktmp" "$CACHE_KEY"; then
+		rm -f "$ktmp"
+		return 1
+	fi
+	return 0
+}
+
+build_saved() { # build_saved [KVER]
+	if [ $# -ge 1 ] && [ -n "$1" ]; then
+		set_kernel "$1"
+	fi
+	[ -f "$KERNEL" ] || die "no $KERNEL"
+	key=$(cache_key)
+	cache_paths "$KVER"
+	tmp=$RUNDIR/initrd-$KVER.saved.$$
+	mkdir -p "$RUNDIR"
+	build_initrd "$tmp"
+	if ! save_built "$tmp" "$key"; then
+		rm -f "$tmp"
+		die "cannot save $CACHE_IMG"
+	fi
+	rm -f "$tmp"
+	say "built saved crash initrd $CACHE_IMG ($(stat -c %s "$CACHE_IMG") bytes) for $KVER"
+}
+
 preload() {
 	[ "$(id -u)" = 0 ] || die "must run as root"
 	case " $(cat /proc/cmdline 2>/dev/null) " in
@@ -225,24 +319,62 @@ preload() {
 	size=$(cat /sys/kernel/kexec_crash_size 2>/dev/null || echo 0)
 	[ "${size:-0}" -gt 0 ] ||
 		{ say "no crashkernel= memory reserved (kexec_crash_size=0); not preloading"; return 0; }
-	kernel=/boot/vmlinuz-$KVER
-	[ -f "$kernel" ] || die "no $kernel"
+	[ -f "$KERNEL" ] || die "no $KERNEL"
+	key=$(cache_key)
+	cache_paths "$KVER"
 	out=$RUNDIR/initrd.img
-	build_initrd "$out"
+	use_saved=no
+	if [ -s "$CACHE_IMG" ] &&
+		[ "$(cat "$CACHE_KEY" 2>/dev/null || true)" = "$key" ]; then
+		out=$CACHE_IMG
+		use_saved=yes
+		say "using saved crash initrd $CACHE_IMG"
+	else
+		say "saved crash initrd for $KVER is missing or stale; building at boot"
+		build_initrd "$out"
+		if save_built "$out" "$key"; then
+			out=$CACHE_IMG
+			use_saved=yes
+			say "saved crash initrd $CACHE_IMG for next boot"
+		fi
+	fi
 	initrd_size=$(stat -c %s "$out")
 	host=$(cat /proc/sys/kernel/hostname 2>/dev/null || echo localhost)
 	cmdline="rdinit=/init console=ttyS0,115200 quiet loglevel=3 nr_cpus=1 reset_devices irqpoll panic=10 celestial.crash=1 celestial.crash_timeout=$TIMEOUT celestial.hostname=$host celestial.help_url=$HELP_URL"
 	kexec -p -u >/dev/null 2>&1 || true
-	if ! kexec -c -p "$kernel" --initrd="$out" --command-line="$cmdline"; then
-		rm -f "$out"
-		die "kexec -p failed to load the crash kernel"
+	if ! kexec -c -p "$KERNEL" --initrd="$out" --command-line="$cmdline"; then
+		if [ "$use_saved" = yes ]; then
+			rm -f "$CACHE_IMG" "$CACHE_KEY"
+			say "saved crash initrd failed to load; rebuilding at boot"
+			out=$RUNDIR/initrd.img
+			use_saved=no
+			build_initrd "$out"
+			if ! kexec -c -p "$KERNEL" --initrd="$out" --command-line="$cmdline"; then
+				rm -f "$out"
+				die "kexec -p failed to load the crash kernel"
+			fi
+			if save_built "$out" "$key"; then
+				rm -f "$out"
+				out=$CACHE_IMG
+				use_saved=yes
+			fi
+		else
+			rm -f "$out"
+			die "kexec -p failed to load the crash kernel"
+		fi
 	fi
 	loaded=$(cat /sys/kernel/kexec_crash_loaded 2>/dev/null || echo 0)
 	if [ "$loaded" != 1 ]; then
-		rm -f "$out"
+		if [ "$use_saved" = yes ]; then
+			rm -f "$CACHE_IMG" "$CACHE_KEY"
+		else
+			rm -f "$out"
+		fi
 		die "kexec crash kernel not loaded (kexec_crash_loaded=$loaded)"
 	fi
-	rm -f "$out"
+	if [ "$use_saved" != yes ]; then
+		rm -f "$out"
+	fi
 	say "crash kernel preloaded: initrd $initrd_size bytes, reserved $size bytes, timeout ${TIMEOUT}s"
 }
 
@@ -254,7 +386,17 @@ build-initrd)
 	build_initrd "$2"
 	say "built $2 ($(stat -c %s "$2") bytes)"
 	;;
+build-saved)
+	shift
+	build_saved "$@"
+	;;
+cache-key)
+	if [ $# -ge 2 ] && [ -n "$2" ]; then
+		set_kernel "$2"
+	fi
+	cache_key
+	;;
 *)
-	die "usage: celestial-crash-setup [preload|build-initrd OUT]"
+	die "usage: celestial-crash-setup [preload|build-initrd OUT|build-saved [KVER]|cache-key [KVER]]"
 	;;
 esac

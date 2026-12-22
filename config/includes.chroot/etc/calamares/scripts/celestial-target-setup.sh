@@ -215,3 +215,14 @@ rm -rf "$pkgdir"
 #    subvolume copied from the live medium, its /recovery mount and the GRUB
 #    entry wiring. This runs before the bootloader job so update-grub sees it.
 /bin/sh /etc/calamares/scripts/celestial-recovery-install.sh
+
+# 10. Provision Fast Startup now, so the installed system can hibernate on its
+#     first boot: create the @swap swap file sized for this machine's RAM,
+#     write /etc/celestial/resume.conf, the GRUB resume drop-in, and the
+#     dracut initramfs that carries the resume generator and configuration.
+#     The bootloader job runs update-grub again afterwards.
+if [ -x /usr/local/bin/celestial-fast-startup ]; then
+	say "fast-startup: provisioning the hibernation swap file and resume configuration"
+	CELESTIAL_FAST_STARTUP_TARGET=1 /usr/local/bin/celestial-fast-startup setup ||
+		die "fast-startup: cannot provision the hibernation swap file"
+fi
