@@ -58,6 +58,13 @@ for rel in ("boot/vmlinuz", "usr/lib/modules/6.12/k.ko",
             "usr/local/bin/celestial-install"):
     check(mod.denied(rel), f"deny {rel}")
 check(not mod.denied("usr/local/bin/celestial-demo"), "allow Celestial script path")
+check(not mod.denied("etc/default/grub.d/99-celestial-theme.cfg")
+      and not mod.denied("etc/default/grub.d/99-celestial-splash.cfg"),
+      "allow Celestial theme and splash drop-ins")
+check(mod.denied("etc/default/grub.d/99-celestial-console.cfg")
+      and mod.denied("etc/default/grub.d/99-celestial-btrfs.cfg")
+      and mod.denied("etc/default/grub.d/99-celestial-crash.cfg"),
+      "deny installer-written per-system grub.d drop-ins")
 
 # Version parsing and comparison.
 data = mod.parse_os_release('ID=celestial\nVERSION="5.2.2 (Debian 13.8 trixie)"\nVERSION_CODENAME=trixie\n')
@@ -154,6 +161,25 @@ class Target:
     def snapshot_fn(self, desc):
         snap_calls.append(desc)
         return "42"
+
+# A read-only target is refused before the snapshot and before any write.
+orig_readonly = mod.root_is_readonly
+mod.root_is_readonly = lambda path: True
+err_ro = io.StringIO()
+ro_failed = False
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err_ro):
+    try:
+        mod.apply_plan(plan, stage, root, Target(), source, installed)
+    except SystemExit as exc:
+        ro_failed = exc.code == 1
+mod.root_is_readonly = orig_readonly
+check(ro_failed and "read-only" in err_ro.getvalue()
+      and "run the update again" in err_ro.getvalue(),
+      "read-only target is refused with a clear message")
+check(snap_calls == []
+      and open(os.path.join(root, "usr/local/bin/celestial-demo")).read() == "old\n",
+      "read-only refusal takes no snapshot and writes nothing")
+
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     rc = mod.apply_plan(plan, stage, root, Target(), source, installed)

@@ -933,10 +933,23 @@ def rollback_hint(snapshot, file=None):
     )
 
 
+def root_is_readonly(root):
+    try:
+        return bool(os.statvfs(root).f_flag & os.ST_RDONLY)
+    except OSError:
+        return False
+
+
 def apply_plan(plan, stage, root, target, source, installed_info, force=False):
     if not (plan["added"] or plan["replaced"] or plan["deleted"]):
         print("No Celestial file changes to apply.")
         return 0
+
+    if root_is_readonly(root):
+        die(
+            "target root is mounted read-only; change /etc/fstab to mount / "
+            "read-write (or remount it) and run the update again"
+        )
 
     description = (
         f"{SNAPSHOT_PREFIX} {installed_info['version']} to "
