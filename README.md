@@ -4,9 +4,9 @@
 
 Celestial Linux is a live and installable operating system built with [live-build](https://packages.debian.org/trixie/live-build), based on Debian 13.8 "trixie" (amd64) and shipping the KDE Plasma 6 desktop.
 
-Celestial 5.3.0 is a feature release on top of 5.2.2. It adds Celestial Hub, a GRUB theme, a Plymouth boot screen with the L boot log, ISO updates, Refresh Celestial, and the halt safe-to-turn-off screen with the Ctrl+Alt+Delete hint.
+Celestial 5.3.1 is a bug-fix and feature release on top of 5.3.0. It switches the installed desktop to Plasma Wayland, builds the installed initramfs with dracut, fixes hibernation and Fast Startup resume, and fixes bugs found by stress tests across Hub, recovery, snapshots, updates, boot guard and the desktop.
 
-**Download:** [celestial-5.3.0-rootless-amd64.iso](https://archive.org/download/celestial-5.3.0-amd64/celestial-5.3.0-rootless-amd64.iso) — 2.0 GiB
+**Download:** [celestial-5.3.1-rootless-amd64.iso](https://archive.org/download/celestial-5.3.1-amd64/celestial-5.3.1-rootless-amd64.iso) — 2.0 GiB
 
 The documentation on configuring this project can be found here: https://debian-live-config.readthedocs.io/en/latest/custom.html
 
@@ -63,7 +63,7 @@ To compare ownership against the packages themselves, `scripts/audit-ownership.s
 
 ```bash
 sudo apt install -y qemu-system-x86 curl libarchive-tools   # bsdtar
-./scripts/smoke-harness.sh -m 2048 iso/celestial-5.3.0-debian-trixie-amd64.iso
+./scripts/smoke-harness.sh -m 2048 iso/celestial-5.3.1-debian-trixie-amd64.iso
 ```
 
 The guest scripts are served by `scripts/smoke-serve.py` and POST their reports back to it, so a session that hangs still leaves its last samples on the host. The harness prints a PASS/FAIL line per expectation and exits non-zero when one fails; it works only in a temporary directory, and `-k` keeps the reports, screenshots, QEMU log and console transcript, `-o DIR` copies the reports out.
@@ -71,7 +71,7 @@ The guest scripts are served by `scripts/smoke-serve.py` and POST their reports 
 Hibernation is not part of that run: it needs an installed system with a disk swap. `scripts/smoke-fast-startup.sh` is a separate, slow, opt-in check that installs the ISO into a virtual disk with an unattended preseed, boots it, runs `celestial-fast-startup fast-shutdown`, then boots the same disk again and asserts that `dmesg` shows the kernel resuming (`PM: hibernation: hibernation entry` from the attempt plus `hibernation exit` after the restore, which is what survives in the restored dmesg buffer), that the boot loader's entry carries the `resume=` the helper wrote, and that the login screen came back:
 
 ```bash
-./scripts/smoke-fast-startup.sh iso/celestial-5.3.0-debian-trixie-amd64.iso
+./scripts/smoke-fast-startup.sh iso/celestial-5.3.1-debian-trixie-amd64.iso
 ./scripts/smoke-fast-startup.sh --self-test     # the harness itself, no ISO or QEMU
 ```
 
@@ -80,7 +80,7 @@ With `--stock-iso` it installs a plain Debian netinst image instead (mirror on, 
 The ISO image is written to `live-image-amd64.hybrid.iso` in the repository root. To rename it to the Celestial naming scheme, generate checksums and check its size:
 
 ```bash
-make checksums       # -> iso/celestial-5.3.0-debian-trixie-amd64.iso + SHA512SUMS
+make checksums       # -> iso/celestial-5.3.1-debian-trixie-amd64.iso + SHA512SUMS
 make test_imagesize  # fails if the image is larger than 2GB
 ```
 
@@ -123,7 +123,7 @@ make release_assets   # -> iso/SHA512SUMS, one line for the whole image
 Download the image directly, with no reassembly step:
 
 ```bash
-wget https://archive.org/download/celestial-5.3.0-amd64/celestial-5.3.0-rootless-amd64.iso
+wget https://archive.org/download/celestial-5.3.1-amd64/celestial-5.3.1-rootless-amd64.iso
 sha512sum -c SHA512SUMS
 ```
 

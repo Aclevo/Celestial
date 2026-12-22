@@ -24,6 +24,10 @@ LIST=$REPO_ROOT/config/package-lists/calamares.list.chroot
 # build reads every config/package-lists/*.list.chroot itself; this script is
 # what puts the non-Calamares lists into the rootless tree.
 EXTRA_LISTS="$REPO_ROOT/config/package-lists/restart-options.list.chroot"
+# Packages the current image needs that the reference ISO tree does not carry
+# and no package above pulls in. gpgv verifies signed component manifests
+# (celestial-component-apply); apt in trixie uses sqv instead.
+EXTRA_PACKAGES="gpgv"
 CONTAINER_IMAGE=${CELESTIAL_BUILD_IMAGE:-debian:13.8}
 . "$HERE/lib/tool.sh"
 
@@ -38,6 +42,9 @@ list_packages() {
 	for extra in $EXTRA_LISTS; do
 		[ -f "$extra" ] || continue
 		awk '!/^[[:space:]]*#/ && NF { print $1 }' "$extra"
+	done
+	for pkg in $EXTRA_PACKAGES; do
+		printf '%s\n' "$pkg"
 	done
 }
 

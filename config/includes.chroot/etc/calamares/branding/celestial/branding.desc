@@ -2,12 +2,12 @@
 componentName: celestial
 
 strings:
-    productName: Celestial Linux 5.3.0
+    productName: Celestial Linux 5.3.1
     shortProductName: Celestial
-    version: 5.3.0
-    shortVersion: 5.3.0
-    versionedName: Celestial Linux 5.3.0 (Debian 13.8)
-    shortVersionedName: Celestial 5.3.0
+    version: 5.3.1
+    shortVersion: 5.3.1
+    versionedName: Celestial Linux 5.3.1 (Debian 13.8)
+    shortVersionedName: Celestial 5.3.1
     bootloaderEntryName: Celestial
     productUrl: "https://celestial.invalid/"
     supportUrl: "https://celestial.invalid/"

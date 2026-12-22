@@ -30,7 +30,7 @@ terminal-font: "Noto Sans Regular 16"
         top = 4%
         width = 80%
         height = 44
-        text = "Celestial Linux 5.3.0 (Debian 13.8)"
+        text = "Celestial Linux 5.3.1 (Debian 13.8)"
         align = "left"
         color = "#ffffff"
         font = "Noto Sans Bold 32"

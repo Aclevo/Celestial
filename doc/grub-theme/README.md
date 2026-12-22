@@ -10,7 +10,7 @@ crash screen.
 - Dark Celestial background (`#14181d`) with a thin Celestial blue (`#4040d9`)
   bar across the top and a divider under the header.
 - The Celestial moon-and-star logo at the top left, with the title
-  `Celestial Linux 5.3.0 (Debian 13.8)` in Noto Sans Bold 32 and the subtitle
+  `Celestial Linux 5.3.1 (Debian 13.8)` in Noto Sans Bold 32 and the subtitle
   `Boot menu · Choose what to start` in Noto Sans Regular 16.
 - A dark panel (`#1a2027`, border `#33404e`) holding the boot entries in Noto
   Sans Bold 22. Normal entries are `#cfd8e3`; the selected entry is white on a

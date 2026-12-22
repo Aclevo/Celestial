@@ -44,10 +44,10 @@ lb config noauto \
 --firmware-binary true \
 --firmware-chroot true \
 --initramfs live-boot \
---iso-application "Celestial Linux 5.3.0 (Debian 13.8)" \
---iso-preparer "Celestial Linux 5.3.0 (Debian 13.8)" \
---iso-publisher "Celestial Linux 5.3.0 (Debian 13.8)" \
---iso-volume "Celestial-5.3.0" \
+--iso-application "Celestial Linux 5.3.1 (Debian 13.8)" \
+--iso-preparer "Celestial Linux 5.3.1 (Debian 13.8)" \
+--iso-publisher "Celestial Linux 5.3.1 (Debian 13.8)" \
+--iso-volume "Celestial-5.3.1" \
 --linux-packages "linux-image" \
 --bootappend-live "boot=live config splash crashkernel=512M-3G:128M,3G-:128M oops=panic panic=30" \
 --memtest memtest86+

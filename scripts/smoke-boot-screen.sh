@@ -22,7 +22,7 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/.." && pwd)
-ISO=$REPO_ROOT/iso/celestial-5.3.0-rootless-amd64-test.iso
+ISO=$REPO_ROOT/iso/celestial-5.3.1-rootless-amd64-test.iso
 OUT=$REPO_ROOT/doc/boot-screen-verification
 DO_BIOS=0
 DO_UEFI=0

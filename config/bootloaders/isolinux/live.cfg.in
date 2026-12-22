@@ -1,7 +1,7 @@
 menu hshift 0
 menu width 82
 
-menu title Celestial Linux 5.3.0 - Boot menu
+menu title Celestial Linux 5.3.1 - Boot menu
 include stdmenu.cfg
 
 # The menu timeout (isolinux.cfg) boots this entry, so it must be the only

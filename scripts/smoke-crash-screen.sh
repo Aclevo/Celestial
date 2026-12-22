@@ -29,7 +29,7 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/.." && pwd)
-DEFAULT_ISO=$REPO_ROOT/iso/celestial-5.3.0-rootless-amd64.iso
+DEFAULT_ISO=$REPO_ROOT/iso/celestial-5.3.1-rootless-amd64.iso
 
 MODE=live
 UEFI=0

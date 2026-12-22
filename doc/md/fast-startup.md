@@ -166,14 +166,14 @@ harness does what the next power-on does after a user's first `setup` - it
 reboots once, confirms `check` is READY on the new boot, and hibernates there.
 
 ```bash
-make test_fast_startup ISO=iso/celestial-5.3.0-debian-trixie-amd64.iso
+make test_fast_startup ISO=iso/celestial-5.3.1-debian-trixie-amd64.iso
 ./scripts/smoke-fast-startup.sh --stock-iso debian-13-netinst.iso  # plain Debian
-./scripts/smoke-fast-startup.sh --celestial-iso celestial-5.3.0.iso  # released image
+./scripts/smoke-fast-startup.sh --celestial-iso celestial-5.3.1.iso  # released image
 ./scripts/smoke-fast-startup.sh --self-test   # fixtures only, no ISO or QEMU
 
 # every refusal and fallback path, in real guests
 ./scripts/smoke-fast-startup.sh --stock-iso -k -m 1024 -s 32 --scenario all \
-  --live-iso iso/celestial-5.3.0-debian-trixie-amd64.iso debian-13-netinst.iso
+  --live-iso iso/celestial-5.3.1-debian-trixie-amd64.iso debian-13-netinst.iso
 
 # one path at a time, on a disk an earlier run installed (-d skips the install)
 ./scripts/smoke-fast-startup.sh --stock-iso -d /var/tmp/run/disk.img \

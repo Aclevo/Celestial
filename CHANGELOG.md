@@ -3,6 +3,43 @@
 All notable changes to this project will be documented in this file.  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [v5.3.1] - 2026-12-22
+
+Celestial 5.3.1 is a bug-fix and feature release on top of 5.3.0.
+
+### Added
+
+* desktop: the installed desktop defaults to KDE Plasma Wayland with XWayland off; Plasma X11 stays selectable at login. The SDDM greeter runs on Wayland with KWin and layer-shell.
+* initramfs: the installed system builds its initramfs with dracut and zstd; the ISO ships the dracut packages offline in `/usr/share/celestial/install-packages`.
+* hibernation: the dracut module finds the resume target on its own, and Fast Startup provisions the swap file and resume configuration during the install.
+* boot screen: the boot log is fed from the initramfs and redrawn when **L** is pressed; Plymouth starts after the DRM device is ready; the dracut initrd includes the Pango label plugin and fonts.
+* crash screen: saved crash initrd preload cache and early crash counter in the dracut initramfs.
+* recovery: explicit `btrfs check --repair` with typed confirmation, damaged snapshot and root detection, a cross-boot ISO update journal, source checksum verification, and a display guard with a disk-full screen.
+* hub: the window fits small work areas at 150% and 200% scaling, and admin actions show clear authentication errors.
+* update: pre-update snapshot ordering and retention, update without needing extra free space, and component updates validate manifest names, versions and checksums.
+
+### Fixed
+
+* fast startup/hibernate: resume runs before Plymouth, cold-boot when a pending image waits and the initramfs was rebuilt, refusal on too little RAM or a stale/unreadable image, human sessions log out without killing the SDDM greeter, and safe-mode/snapshot entries disable hibernation resume.
+* snapshots/rollback: pair each kernel with its own initrd in GRUB and boot guard, keep `@` until the new root exists, clean stale safety copies, recover interrupted rollbacks, reject partial snapshots and empty kernels/initrds, and mask SDDM on snapshot boot.
+* recovery/repair: find and restore a damaged installed root, refuse bootloader repair without a usable kernel, keep chroot tools away from a missing per-user `TMPDIR`, block keys while a task runs, and serialize mounts and disk scans.
+* installer: drop the duplicate apt `sources.list` and `debian_chroot` marker, and keep the Calamares session log when an install job fails.
+* update/refresh: keep custom `grub.d` kernel options and the Fast Startup swap line, recover interrupted component applies, and serialize manual and automatic actions with a lock.
+* desktop: Wayland session fixes for X11-only Plasma helpers and the Oxygen splash, Hub helper streaming and closed-Hub handling, lock screen password box and errors, and `bumblebeed` starts only on Nvidia hardware.
+* halt screen: restore keyboard mode for Ctrl+Alt+Delete with the serial test console.
+* build: install zstd and gpgv in the rootless installer tree and verify zstd-compressed initrd members.
+
+### Tested in QEMU
+
+* 5.3.1 release ISO: SeaBIOS and UEFI (OVMF) boot show the Celestial boot screen; Escape toggles the text/details view; the plain text fallback works with `plymouth.enable=0`.
+* 5.3.1 release ISO live boot reaches the Plasma desktop; the removals check (11 checks), the admin check (setuid/setgid modes, passwordless sudo, document portal) and the two-minute load and session test passed (`smoke: OK, all checks passed`).
+* 20/20 host test scripts passed after the version bump; `check-stacked-set.sh` passed (7 layers, patched initrd, ordered unpackfs, ten gates).
+
+### Not tested in QEMU
+
+* Full Calamares install and installed system from the 5.3.1 release ISO.
+* Hibernation/Fast Startup resume, crash screen, Restart options, Recovery mode and halt/poweroff on the 5.3.1 release ISO.
+
 ## [v5.3.0] - 2026-12-19
 
 Celestial 5.3.0 is a feature release on top of 5.2.2.

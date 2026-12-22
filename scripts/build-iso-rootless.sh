@@ -144,8 +144,8 @@ TOOL_IMAGE=$(celestial_tool_image)
 [ -n "$REFERENCE" ] || die "no reference ISO: pass --reference ISO or set CELESTIAL_REFERENCE_ISO"
 [ -f "$REFERENCE" ] || die "no ISO at '$REFERENCE'"
 
-VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.3.0)
-VERSION=${VERSION:-5.3.0}
+VERSION=$(grep -oP '(?<=^CELESTIAL_VERSION \?= ).*' Makefile 2>/dev/null || echo 5.3.1)
+VERSION=${VERSION:-5.3.1}
 case $MODE in
 release) ISO_NAME="celestial-${VERSION}-rootless-amd64.iso" ;;
 test) ISO_NAME="celestial-${VERSION}-rootless-amd64-test.iso" ;;
