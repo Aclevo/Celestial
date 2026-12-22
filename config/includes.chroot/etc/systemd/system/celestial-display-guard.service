@@ -1,0 +1,16 @@
+[Unit]
+Description=Celestial: restart SDDM when it has lost its greeter and session
+Documentation=file:///usr/local/sbin/celestial-display-guard
+After=sddm.service graphical.target
+# Keeps running in normal use. It does nothing while SDDM is stopped (recovery
+# mode, crash screen, shutdown), and does nothing while a helper is present.
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/celestial-display-guard
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

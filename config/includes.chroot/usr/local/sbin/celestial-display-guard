@@ -1,0 +1,115 @@
+#!/usr/bin/python3
+"""Restart SDDM when its login screen or desktop session has died.
+
+SDDM 0.21 does not recover from two crashes on its own:
+
+* The Wayland greeter helper reports a killed greeter (or its kwin_wayland
+  compositor) as HELPER_SUCCESS, so the daemon starts no new greeter. The
+  screen stays black while sddm.service is still "active" (sddm/sddm#2211).
+* A killed user systemd leaves the session helper waiting, with no compositor
+  or desktop, and the screen stays black. A helper killed by a signal also
+  exits with code 1, which SDDM reads as an authentication failure and starts
+  no new greeter (sddm/sddm#1908, PR sddm/sddm#2103).
+
+This guard checks the processes SDDM should have running:
+
+* greeter phase: sddm-greeter and the greeter kwin_wayland (started with --drm);
+* session phase: the session kwin_wayland (started with --wayland-fd).
+
+When the expected process is missing for a grace period (normal login and
+logout switch phases in a few seconds), the guard restarts sddm.service.
+"""
+import os
+import subprocess
+import sys
+import time
+
+GRACE = 10.0
+POLL = 1.0
+# Do not restart more often than this, even if SDDM is broken and keeps dying.
+COOLDOWN = 25.0
+
+
+def sddm_active():
+    return subprocess.run(
+        ['/usr/bin/systemctl', 'is-active', '--quiet', 'sddm.service'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def sddm_state():
+    """Return (helpers, session_helper, greeter_proc, user_kwin_pid, greeter_kwin)."""
+    helpers = session_helper = greeter_proc = False
+    user_kwin_pid = 0
+    greeter_kwin = False
+    for name in os.listdir('/proc'):
+        if not name.isdigit():
+            continue
+        try:
+            with open('/proc/%s/cmdline' % name, 'rb') as handle:
+                argv = handle.read().split(b'\0')
+        except OSError:
+            continue
+        argv = [a.decode('utf-8', 'replace') for a in argv if a]
+        if not argv:
+            continue
+        cmd = ' '.join(argv)
+        if 'celestial-display-guard' in cmd:
+            continue
+        if 'sddm-helper-start-wayland' in cmd:
+            helpers = True
+            continue
+        if '/sddm/sddm-helper' in cmd:
+            helpers = True
+            if '--user' in argv:
+                session_helper = True
+            continue
+        if 'sddm-greeter' in cmd:
+            greeter_proc = True
+        elif 'kwin_wayland' in cmd and 'wrapper' not in cmd:
+            if '--wayland-fd' in cmd:
+                user_kwin_pid = int(name)
+            elif '--drm' in cmd:
+                greeter_kwin = True
+    return helpers, session_helper, greeter_proc, user_kwin_pid, greeter_kwin
+
+
+def healthy(state=None):
+    if not sddm_active():
+        return True, 'sddm inactive'
+    helpers, session_helper, greeter_proc, user_kwin_pid, greeter_kwin = \
+        state if state is not None else sddm_state()
+    if not helpers:
+        return False, 'no SDDM helper'
+    if session_helper:
+        if not user_kwin_pid:
+            return False, 'session helper has no kwin_wayland'
+    elif not (greeter_proc and greeter_kwin):
+        return False, 'greeter helper has no greeter window'
+    return True, 'ok'
+
+
+def main():
+    bad_since = None
+    last_restart = 0.0
+    while True:
+        now = time.monotonic()
+        ok, reason = healthy()
+        if ok:
+            bad_since = None
+        else:
+            if bad_since is None:
+                bad_since = now
+            elif now - bad_since >= GRACE and \
+                    now - last_restart >= COOLDOWN:
+                print('celestial-display-guard: %s for %.0f s; '
+                      'restarting sddm' % (reason, now - bad_since),
+                      flush=True)
+                subprocess.run(['/usr/bin/systemctl', 'restart', 'sddm.service'])
+                last_restart = now
+                bad_since = None
+        time.sleep(POLL)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
