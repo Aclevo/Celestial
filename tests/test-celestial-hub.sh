@@ -403,6 +403,16 @@ else:
 rc, out = run_stdout(helper.cmd_recovery_next, SimpleNamespace(yes=True))
 check(rc == 0 and "NEXT_ENTRY=celestial-recovery" in out,
       "recovery-next sets the one-shot GRUB entry")
+# A directory at the grubenv path is refused cleanly, not a traceback.
+os.makedirs(helper.GRUBENV, exist_ok=True)
+try:
+    helper.cmd_recovery_next(SimpleNamespace(yes=True))
+except helper.HelperError as exc:
+    check("not a regular file" in str(exc),
+          "recovery-next refuses a directory at the grubenv path")
+else:
+    check(False, "recovery-next accepted a directory at the grubenv path")
+os.rmdir(helper.GRUBENV)
 
 # ISO plan and apply use celestial-iso-update; paths are validated.
 iso_file = os.path.join(tmp, "celestial-5.3.0.iso")
