@@ -101,7 +101,7 @@ if [ -f "$JOURNAL" ]; then
 	if [ ! -d "$TOP/@" ] && [ -n "$new_name" ] && [ -d "$TOP/$new_name" ]; then
 		if mv "$TOP/$new_name" "$TOP/@"; then
 			sync
-			rm -f "$JOURNAL"
+			rm -f "$JOURNAL" 2>/dev/null || echo "celestial-snapshot-rollback: warning: cannot remove $JOURNAL after the swap; the restored @ is active" >&2
 			sync
 			echo "celestial-snapshot-rollback: completed interrupted rollback from $new_name"
 			# If this was already the snapshot the caller asked for, do not
@@ -258,7 +258,7 @@ if ! mv "$NEW" "$TOP/@"; then
 	exit 1
 fi
 sync
-rm -f "$JOURNAL"
+rm -f "$JOURNAL" 2>/dev/null || echo "celestial-snapshot-rollback: warning: cannot remove $JOURNAL after the swap; the restored @ is active" >&2
 sync
 
 cat <<EOF

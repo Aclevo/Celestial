@@ -31,6 +31,18 @@ cat >"$bin/logger" <<'EOF'
 #!/bin/sh
 exit 0
 EOF
+cat >"$bin/rm" <<'EOF'
+#!/bin/sh
+case " $* " in
+*@.rollback-journal*)
+	if [ "${RM_FAIL_JOURNAL:-0}" = 1 ]; then
+		echo "rm: cannot remove '$*': Input/output error" >&2
+		exit 1
+	fi
+	;;
+esac
+exec /bin/rm "$@"
+EOF
 cat >"$bin/grub-editenv" <<'EOF'
 #!/bin/sh
 file=$1
@@ -186,6 +198,28 @@ if ls -d "$top2"/@.before-rollback-* >/dev/null 2>&1 ||
 else
 	ok "interrupted rollback did not redo the swap for the same snapshot"
 fi
+
+# If removing the journal fails after the swap (an I/O error), the restored
+# @ is already active: report a warning and success, not a failed rollback.
+top3=$T/top3
+mkdir -p "$top3/@/etc" "$top3/@/boot" "$top3/@snapshots/7/snapshot/etc" \
+	"$top3/@snapshots/7/snapshot/boot"
+: >"$top3/@snapshots/7/snapshot/boot/vmlinuz-6.12.0"
+: >"$top3/@snapshots/7/snapshot/boot/initrd.img-6.12.0"
+echo OLD >"$top3/@/etc/stress-marker"
+echo TARGET >"$top3/@snapshots/7/snapshot/etc/stress-marker"
+export BTRFS_LOG=$T/btrfs-rmfail.log
+if RM_FAIL_JOURNAL=1 "$ROLLBACK" --top "$top3" 7 >"$T/rb-rmfail.out" 2>&1; then
+	ok "rollback succeeds when the post-swap journal removal fails"
+else
+	bad "rollback failed when the post-swap journal removal failed: $(cat "$T/rb-rmfail.out")"
+fi
+[ "$(cat "$top3/@/etc/stress-marker" 2>/dev/null)" = TARGET ] &&
+	ok "post-swap journal removal failure kept the restored @ active" ||
+	bad "post-swap journal removal failure lost the restored @"
+grep -q 'warning: cannot remove .*@.rollback-journal' "$T/rb-rmfail.out" &&
+	ok "post-swap journal removal failure prints a warning" ||
+	bad "post-swap journal removal failure did not warn: $(cat "$T/rb-rmfail.out")"
 
 # Target discovery must still find a top level that crashed between the two
 # rollback renames: @ is missing, the prepared target and journal remain.
