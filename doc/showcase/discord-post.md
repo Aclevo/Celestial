@@ -11,7 +11,7 @@ order: `desktop.png`, `app-launcher.png`, `artcraft-launcher.png`, `dolphin.png`
 Celestial is my live-and-installable distro, forked from `debian-live-config` and built with `live-build`. 5.0.0 moves to Debian 13.8 "trixie" and replaces the old XFCE/LightDM session with KDE Plasma 6.3.6 on SDDM — the biggest change the project has had so far.
 
 **What's in the image**
-• Plasma 6.3.6 with the Oxygen look-and-feel and the Celestial wallpaper (X11 session by default, Wayland selectable at login)
+• Plasma 6.3.6 with the Oxygen look-and-feel and the Celestial wallpaper (Wayland session by default, X11 selectable at login)
 • Dolphin, Konsole, Kate, Ark, Spectacle, Gwenview
 • All 17 ArtCraft Craft apps — PhotoCraft, VectorCraft, FilmCraft, SoundCraft, WordCraft, DeckCraft, PdfCraft, CADCraft… — from ArtCraft's signed APT repo, so LibreOffice, Audacity and pdfchain are gone
 • PipeWire audio, zram swap, and a session that runs entirely from RAM: your disks are only ever read

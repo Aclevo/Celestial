@@ -165,19 +165,26 @@ class Recovery:
         self.win.show_all()
         self.stack.set_visible_child_name('home')
         self.configure_display()
+        # On a Plasma Wayland desktop the update screen runs as a native
+        # Wayland window (the recovery boot entry still uses its own X server).
+        if os.environ.get('WAYLAND_DISPLAY'):
+            self.win.fullscreen()
         GLib.timeout_add(300, self.discover)
 
     def configure_display(self):
-        # Recovery has no window manager or screensaver. Stop the X server
-        # from blanking the screen and hiding the pointer after 10 minutes,
-        # and set the default arrow cursor explicitly so widgets never fall
-        # back to the bare X root cursor.
-        try:
-            subprocess.run(['/usr/bin/xset', 's', 'off', 's', 'noblank',
-                            '-dpms'], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=10)
-        except Exception:
-            pass
+        # Recovery has no window manager or screensaver. On its own X server
+        # (the recovery boot entry), stop X from blanking the screen and hiding
+        # the pointer after 10 minutes, and set the default arrow cursor
+        # explicitly so widgets never fall back to the bare X root cursor. On
+        # Plasma Wayland xset does not apply: the compositor owns the cursor
+        # and DPMS, so skip the X-only call.
+        if os.environ.get('DISPLAY') and not os.environ.get('WAYLAND_DISPLAY'):
+            try:
+                subprocess.run(['/usr/bin/xset', 's', 'off', 's', 'noblank',
+                                '-dpms'], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=10)
+            except Exception:
+                pass
         try:
             display = Gdk.Display.get_default()
             cursor = Gdk.Cursor.new_from_name(display, 'left_ptr')

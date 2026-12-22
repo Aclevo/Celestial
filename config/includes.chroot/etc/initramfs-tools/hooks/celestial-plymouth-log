@@ -1,0 +1,23 @@
+#!/bin/sh
+# Copy the Celestial Plymouth log helper into the live initramfs
+# (initramfs-tools).  The early boot script in
+# /etc/initramfs-tools/scripts/init-premount starts it after Plymouth.
+PREREQ="plymouth"
+prereqs()
+{
+	echo "$PREREQ"
+}
+case $1 in
+prereqs)
+	prereqs
+	exit 0
+	;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+if [ ! -f /usr/local/sbin/celestial-plymouth-log ]; then
+	exit 0
+fi
+mkdir -p "${DESTDIR}/usr/local/sbin"
+copy_exec /usr/local/sbin/celestial-plymouth-log /usr/local/sbin

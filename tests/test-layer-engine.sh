@@ -98,4 +98,15 @@ python3 "$REPO/scripts/layer-tools.py" extract-stacked "$T/view" "$T/one.sq" "$T
 	[ "$(cat "$T/view/b")" = two ] || fail "stacked extraction order wrong"
 ok "stacked extraction order"
 
+# verify-initrd reads a zstd-compressed cpio initrd, as the installed system
+# initrd is compressed with zstd.
+mkdir -p "$T/ird/usr/lib/live/boot"
+echo '# celestial: stack every read-only image' \
+	>"$T/ird/usr/lib/live/boot/9990-overlay.sh"
+(cd "$T/ird" && find . | cpio -o -H newc 2>/dev/null | zstd -q -c) >"$T/initrd.zst"
+python3 "$REPO/scripts/layer-tools.py" verify-initrd "$T/initrd.zst" \
+	'celestial: stack every read-only image' >/dev/null ||
+	fail "verify-initrd did not find the marker in a zstd initrd"
+ok "verify-initrd reads a zstd-compressed cpio initrd"
+
 echo "test-layer-engine: all checks passed"

@@ -395,7 +395,8 @@ case ${1:-} in
 	TMP=$(mktemp -d)
 	trap 'rm -rf "$TMP"' EXIT
 	unsquashfs -d "$TMP/root" "$SQUASHFS" \
-		usr/local/bin/celestial-fast-startup etc \
+		usr/local/bin/celestial-fast-startup \
+		usr/local/sbin/celestial-initramfs etc \
 		usr/share/applications usr/lib/systemd/system-sleep \
 		usr/lib/dracut/modules.d/90celestial-resume \
 		var/lib/celestial >/dev/null 2>&1 ||

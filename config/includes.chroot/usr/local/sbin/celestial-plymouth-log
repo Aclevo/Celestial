@@ -14,10 +14,22 @@ export PATH
 
 ROWS=${CELESTIAL_PLYMOUTH_LOG_ROWS:-24}
 WIDTH=${CELESTIAL_PLYMOUTH_LOG_WIDTH:-112}
+INITRD=0
 
-# Started by a plymouth-halt/reboot/poweroff ExecStartPost: detach and return.
+# The initramfs feed uses dmesg until the root filesystem takes over.
+if [ "${1:-}" = "--initrd" ]; then
+	INITRD=1
+	shift
+fi
+
+# Started by a plymouth ExecStartPost: detach and return.  Keep --initrd so
+# the initramfs feed exits after the root switch.
 if [ "${1:-}" = "--detach" ]; then
-	"$0" </dev/null >/dev/null 2>&1 &
+	if [ "$INITRD" = 1 ]; then
+		"$0" --initrd </dev/null >/dev/null 2>&1 &
+	else
+		"$0" </dev/null >/dev/null 2>&1 &
+	fi
 	exit 0
 fi
 
@@ -107,6 +119,11 @@ send_snapshot () {
 prev=""
 fails=0
 while :; do
+	# A live initramfs feed survives the root switch; stop once the initramfs
+	# is gone and the root helper has taken over.
+	if [ "$INITRD" = 1 ] && [ ! -e /etc/initrd-release ] && [ ! -e /init ]; then
+		exit 0
+	fi
 	if ! plymouth --ping >/dev/null 2>&1; then
 		fails=$((fails + 1))
 		[ "$fails" -ge 8 ] && exit 0

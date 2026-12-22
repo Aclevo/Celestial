@@ -166,9 +166,10 @@ guest only to read state over the serial console after each reboot.
   KVM has no Secure Boot or lockdown). The helper reports a refused kexec load
   and restarts nothing; the login-screen and userspace-crash options use the
   same helper as the desktop menu.
-- **Wayland session login** was not tested; the installed default is Plasma
-  X11 and the normal password login was verified on Plasma X11. The extra
-  Restart options button is in the shared theme, so it is present for both.
+- **Wayland session login**: the installed default switched to Plasma Wayland
+  later (see `doc/wayland/README.md`). This original run verified the normal
+  password login on Plasma X11; the extra Restart options button is in the
+  shared theme, so it is present on both sessions.
 - **Kernel panic crash screen**: the **Power off** choice was not selected in
   QEMU (it powers the VM off) and the crash screen does not offer userspace or
   kexec levels by design (documented above). Its options page and the countdown

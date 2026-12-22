@@ -20,6 +20,18 @@ fi
 # directories or files the live account may not list, but root can read them.
 # The shell started from the console has none of the session variables, so look
 # for the file instead of trusting the environment.
+# Plasma Wayland: pass the user's Wayland socket to root instead of an X
+# display. Calamares is Qt6 and runs natively on Wayland; no XWayland is used.
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+	case $WAYLAND_DISPLAY in
+	/*) _wl=$WAYLAND_DISPLAY ;;
+	*) _wl=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ;;
+	esac
+	exec sudo -n env XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" WAYLAND_DISPLAY="$_wl" \
+		XDG_SESSION_TYPE=wayland QT_QPA_PLATFORM=wayland \
+		/usr/bin/calamares
+fi
+
 auth=${XAUTHORITY:-}
 if [ -z "$auth" ] || [ ! -r "$auth" ]; then
 	for _f in "/run/user/$(id -u)"/xauth_* /tmp/xauth_* /run/sddm/xauth_* \

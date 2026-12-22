@@ -215,8 +215,10 @@ fun apply_log_visibility ()
         }
         global.log_dirty = 1;
     } else {
-        for (i = 0; i < LOG_ROWS; i++)
+        for (i = 0; i < LOG_ROWS; i++) {
             global.log_sprites[i].SetOpacity(0);
+            global.log_drawn[i] = "";
+        }
         if (global.halt_screen) {
             if (global.halt_drawn) {
                 global.halt_sprite.SetOpacity(1);

@@ -114,6 +114,7 @@ for needle in \
 	'Image.Text(line, 0.82, 0.86, 0.90, 1.0' \
 	'global.dots[i].SetOpacity(0)' \
 	'global.log_sprites[i].SetOpacity(0)' \
+	'global.log_drawn[i] = "";' \
 	'if (global.log_visible && global.log_dirty)' \
 	'fun toggle_log ()'; do
 	printf '%s' "$script" | grep -Fq -- "$needle" &&
@@ -225,6 +226,7 @@ for needle in 'journalctl -b -o cat' 'dmesg' \
 	'@clog|%02d|%s' '--halt-screen' \
 	'/run/celestial/plymouth-halt' \
 	'Ctrl+Alt+Delete' 'ctrl-alt-del.target' \
+	'--initrd' 'INITRD=1' '/etc/initrd-release' '! -e /init' \
 	'plymouth update --status="@chalt"'; do
 	grep -Fq -- "$needle" "$HELPER" &&
 		ok "celestial-plymouth-log has: $needle" ||
@@ -261,6 +263,34 @@ for svc in plymouth-halt plymouth-reboot plymouth-poweroff; do
 	grep -Fq 'ExecStartPost=/usr/local/sbin/celestial-plymouth-log --detach' "$dropin" &&
 		ok "$svc has the Celestial log drop-in" ||
 		bad "$svc has no Celestial log drop-in"
+done
+# The initramfs feed starts with plymouth-start so L shows rows before the
+# root filesystem and local-fs.target are ready.
+START_DROPIN=$REPO/config/includes.chroot/etc/systemd/system/plymouth-start.service.d/20-celestial-plymouth-log.conf
+if grep -Fq 'ExecStartPost=/usr/local/sbin/celestial-plymouth-log --initrd --detach' "$START_DROPIN" 2>/dev/null; then
+	ok "plymouth-start has the initramfs log drop-in"
+else
+	bad "plymouth-start has no initramfs log drop-in"
+fi
+HOOK=$REPO/config/includes.chroot/etc/initramfs-tools/hooks/celestial-plymouth-log
+[ -x "$HOOK" ] && ok "initramfs-tools log hook is executable" ||
+	bad "initramfs-tools log hook is missing or not executable"
+sh -n "$HOOK" && ok "initramfs-tools log hook parses" ||
+	bad "initramfs-tools log hook has a syntax error"
+for needle in '/usr/local/sbin/celestial-plymouth-log' 'copy_exec'; do
+	grep -Fq -- "$needle" "$HOOK" &&
+		ok "initramfs-tools log hook has: $needle" ||
+		bad "initramfs-tools log hook missing: $needle"
+done
+BOOT_SCRIPT=$REPO/config/includes.chroot/etc/initramfs-tools/scripts/init-premount/celestial-plymouth-log
+[ -x "$BOOT_SCRIPT" ] && ok "initramfs-tools log boot script is executable" ||
+	bad "initramfs-tools log boot script is missing or not executable"
+sh -n "$BOOT_SCRIPT" && ok "initramfs-tools log boot script parses" ||
+	bad "initramfs-tools log boot script has a syntax error"
+for needle in 'PREREQ="plymouth"' '/usr/local/sbin/celestial-plymouth-log --initrd --detach'; do
+	grep -Fq -- "$needle" "$BOOT_SCRIPT" &&
+		ok "initramfs-tools log boot script has: $needle" ||
+		bad "initramfs-tools log boot script missing: $needle"
 done
 halt_dropin=$REPO/config/includes.chroot/etc/systemd/system/plymouth-halt.service.d/10-celestial-plymouth-log.conf
 for needle in 'ExecStartPre=/bin/mkdir -p /run/celestial' \
@@ -327,7 +357,10 @@ for needle in \
 	'libgraphite2.so.3' 'libatomic.so.1' 'libgio-2.0.so.0' \
 	'libgmodule-2.0.so.0' 'libXau.so.6' 'libXdmcp.so.6' 'libXext.so.6' \
 	'/etc/fonts/fonts.conf' '/etc/fonts/conf.d/60-latin.conf' \
-	'/etc/systemd/system/plymouth-start.service.d/10-celestial-wait-drm.conf'; do
+	'/etc/systemd/system/plymouth-start.service.d/10-celestial-wait-drm.conf' \
+	'/usr/local/sbin/celestial-plymouth-log' \
+	'/etc/systemd/system/plymouth-start.service.d/20-celestial-plymouth-log.conf' \
+	'/usr/bin/fold' '/usr/bin/tail' '/usr/bin/wc' '/usr/bin/cat'; do
 	grep -Fq -- "$needle" "$DRACUT_CONF" &&
 		ok "dracut config installs $needle" ||
 		bad "dracut config misses $needle"
@@ -399,6 +432,10 @@ for needle in 'refresh_initrd_splash' 'SPLASH_STAMP' 'splash_key' \
 	'usr/share/plymouth/themes/celestial' \
 	'etc/plymouth/plymouthd.conf' \
 	'usr/share/plymouth/plymouthd.defaults' \
+	'usr/local/sbin/celestial-plymouth-log' \
+	'etc/initramfs-tools/hooks/celestial-plymouth-log' \
+	'etc/initramfs-tools/scripts/init-premount/celestial-plymouth-log' \
+	'etc/systemd/system/plymouth-start.service.d/20-celestial-plymouth-log.conf' \
 	'prepare_initrd "$tree" "$BASEINITRD.new"'; do
 	grep -Fq -- "$needle" "$LAYERS" &&
 		ok "build-iso-layers has: $needle" ||
@@ -437,6 +474,9 @@ paths = ["etc/plymouth/plymouthd.conf",
          "etc/systemd/system/plymouth-poweroff.service.d/10-celestial-plymouth-log.conf",
          "etc/systemd/system/celestial-halt-screen.service",
          "etc/systemd/system/halt.target.wants/celestial-halt-screen.service",
+         "etc/systemd/system/plymouth-start.service.d/20-celestial-plymouth-log.conf",
+         "etc/initramfs-tools/hooks/celestial-plymouth-log",
+         "etc/initramfs-tools/scripts/init-premount/celestial-plymouth-log",
          "usr/local/sbin/celestial-plymouth-log"]
 for name in sorted(os.listdir(theme)):
     paths.append("usr/share/plymouth/themes/celestial/" + name)

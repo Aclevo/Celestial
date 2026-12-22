@@ -17,7 +17,7 @@ PATH=/usr/sbin:/sbin:$PATH
 export PATH
 HOST=${SMOKE_HOST:-http://10.0.2.2:8099}
 R=/tmp/verify-removals.txt
-export DISPLAY=${DISPLAY:-:0}
+[ -n "${WAYLAND_DISPLAY:-}" ] || export DISPLAY=${DISPLAY:-:0}
 : >"$R"
 exec >>"$R" 2>&1
 post() { curl -s --max-time 20 -X POST --data-binary @"$1" "$HOST/up/$2" >/dev/null 2>&1; }
