@@ -54,7 +54,7 @@ snap() { # snap DIR VERSION [--no-initrd] [--rw]
 	local dir=$1 ver=$2
 	shift 2
 	mkdir -p "$dir/snapshot/etc" "$dir/snapshot/boot"
-	: >"$dir/snapshot/boot/vmlinuz-$ver"
+	printf 'kernel %s\n' "$ver" >"$dir/snapshot/boot/vmlinuz-$ver"
 	for arg in "$@"; do
 		case $arg in
 		--no-initrd) ;;
@@ -63,7 +63,7 @@ snap() { # snap DIR VERSION [--no-initrd] [--rw]
 	done
 	case " $* " in
 	*" --no-initrd "*) ;;
-	*) : >"$dir/snapshot/boot/initrd.img-$ver" ;;
+	*) printf 'initrd %s\n' "$ver" >"$dir/snapshot/boot/initrd.img-$ver" ;;
 	esac
 }
 
@@ -83,8 +83,8 @@ snap "$snaps/2" 6.12.2
 # 3: incomplete: kernel has no matching initrd.
 info "$snaps/3" "pre-update-20261218-110000"
 mkdir -p "$snaps/3/snapshot/etc" "$snaps/3/snapshot/boot"
-: >"$snaps/3/snapshot/boot/vmlinuz-6.13.0"
-: >"$snaps/3/snapshot/boot/initrd.img-6.12.2"
+printf 'kernel 6.13.0\n' >"$snaps/3/snapshot/boot/vmlinuz-6.13.0"
+printf 'initrd 6.12.2\n' >"$snaps/3/snapshot/boot/initrd.img-6.12.2"
 
 # 5: valid but marked bad by the boot guard.
 info "$snaps/5" "pre-update-20261218-120000"
@@ -124,7 +124,7 @@ grep -qx 'SNAPSHOT=5' <<<"$out" ||
 # Matching initrd on the newest kernel wins; an older pair still works.
 info "$snaps/7" "pre-update-20261218-130000"
 snap "$snaps/7" 6.12.2
-: >"$snaps/7/snapshot/boot/vmlinuz-6.14.0"
+printf 'kernel 6.14.0\n' >"$snaps/7/snapshot/boot/vmlinuz-6.14.0"
 # no initrd.img-6.14.0: the picker must use the 6.12.2 pair.
 out=$(CELESTIAL_SNAPSHOTS_DIR=$snaps CELESTIAL_BOOTGUARD_STATE=$state "$HELPER")
 grep -qx 'SNAPSHOT=7' <<<"$out" && grep -qx 'VERSION=6.12.2' <<<"$out" &&
