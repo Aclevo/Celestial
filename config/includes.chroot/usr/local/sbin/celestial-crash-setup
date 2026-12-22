@@ -164,6 +164,7 @@ cache_paths() { # cache_paths KVER
 # sha256 recorded when it was saved. The old one-line key format is rejected
 # so an image from an older build is rebuilt once.
 cache_valid() { # cache_valid EXPECTED_KEY
+	[ ! -L "$CACHEDIR" ] || return 1
 	[ -s "$CACHE_IMG" ] || return 1
 	[ -r "$CACHE_KEY" ] || return 1
 	saved_key=
@@ -300,6 +301,10 @@ save_built() { # save_built BUILT KEY
 	built=$1
 	key=$2
 	cache_paths "$KVER"
+	if [ -L "$CACHEDIR" ]; then
+		echo "celestial-crash: warning: cache directory $CACHEDIR is a symlink; not using it" >&2
+		return 1
+	fi
 	if ! mkdir -p "$CACHEDIR" 2>/dev/null; then
 		return 1
 	fi

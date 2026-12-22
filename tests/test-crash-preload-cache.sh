@@ -178,6 +178,36 @@ rm -f "$CACHE/initrd-other.img" "$CACHE/initrd-other.key" "$BOOT/vmlinuz-other" 
 	ok "check-saved accepts the restored cache" ||
 	bad "check-saved rejects the restored cache"
 
+# ---- a symlinked cache directory is refused --------------------------------
+mv "$CACHE" "$T/cache-real"
+mkdir -p "$T/other"
+printf 'keep\n' >"$T/other/sentinel"
+ln -s "$T/other" "$CACHE"
+if "$SCRIPT" build-saved "$KVER" >"$T/sym.out" 2>"$T/sym.err"; then
+	bad "build-saved wrote through a symlinked cache directory"
+else
+	ok "build-saved refuses a symlinked cache directory"
+fi
+grep -q 'is a symlink' "$T/sym.err" &&
+	ok "build-saved warns about a symlinked cache directory" ||
+	bad "build-saved has no symlink warning"
+[ "$(cat "$T/other/sentinel" 2>/dev/null)" = keep ] &&
+	ok "symlink target sentinel file is unchanged" ||
+	bad "symlinked cache target was changed"
+[ -z "$(find "$T/other" -name 'initrd-*' -print -quit)" ] &&
+	ok "no cache files were written into the symlink target" ||
+	bad "cache files were written through the symlink"
+if "$SCRIPT" check-saved "$KVER" >/dev/null 2>&1; then
+	bad "check-saved accepted a symlinked cache directory"
+else
+	ok "check-saved rejects a symlinked cache directory"
+fi
+rm -f "$CACHE"
+mv "$T/cache-real" "$CACHE"
+"$SCRIPT" check-saved "$KVER" >/dev/null 2>&1 &&
+	ok "check-saved works again after the symlink is removed" ||
+	bad "check-saved broke after the symlink was removed"
+
 # ---- the release does not depend on the test temp dir ----------------------
 grep -q '/var/cache/celestial/crash' "$SRC" &&
 	ok "default saved cache directory is /var/cache/celestial/crash" ||
