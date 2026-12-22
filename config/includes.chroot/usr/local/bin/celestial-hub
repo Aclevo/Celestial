@@ -296,6 +296,20 @@ def auth_failure_text():
             'authentication prompt is available. No changes were made.')
 
 
+def helper_available(path=None):
+    """True when the root helper exists and can run."""
+    path = HELPER if path is None else path
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def missing_helper_text(path=None):
+    """Clear message when the root helper is missing or not executable."""
+    path = HELPER if path is None else path
+    return ('The Celestial Hub helper is missing or cannot run: %s. '
+            'Reinstall Celestial or repair the system, then try again. '
+            'No changes were made.' % path)
+
+
 def update_confirm_text(packages):
     names = [p['name'] for p in packages]
     shown = ', '.join(names[:10])
@@ -735,6 +749,11 @@ class Hub:
     def _run_capture_privileged(self, extra, callback, lock=False):
         if lock and self.busy:
             return False
+        if not helper_available():
+            self._set_busy(False)
+            self.show_message('Celestial Hub helper missing',
+                              missing_helper_text())
+            return False
         argv = self._priv_argv(extra)
         if argv is None:
             self._set_busy(False)
@@ -928,6 +947,10 @@ class Hub:
 
     def do_install(self):
         if self.busy:
+            return
+        if not helper_available():
+            self.show_message('Celestial Hub helper missing',
+                              missing_helper_text())
             return
         argv = self._priv_argv(['update', '--yes'])
         if argv is None:
@@ -1199,6 +1222,12 @@ class Hub:
 
     def do_rollback(self, snap):
         if self.busy:
+            return
+        if not helper_available():
+            self._set_snap_result('Celestial Hub helper is missing; the '
+                                      'system was not changed.')
+            self.show_message('Celestial Hub helper missing',
+                              missing_helper_text())
             return
         self._set_snap_result('Rolling back to snapshot #%d...' %
                                   snap['num'])
@@ -1529,6 +1558,12 @@ class Hub:
 
     def do_iso_apply(self, path):
         if self.busy:
+            return
+        if not helper_available():
+            self.recovery_result.set_text('Celestial Hub helper is missing; '
+                                          'nothing was changed.')
+            self.show_message('Celestial Hub helper missing',
+                              missing_helper_text())
             return
         argv = self._priv_argv(['iso-apply', path, '--yes'])
         if argv is None:
