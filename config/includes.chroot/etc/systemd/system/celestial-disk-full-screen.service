@@ -1,0 +1,28 @@
+[Unit]
+Description=Celestial disk-full screen
+Documentation=file:///usr/local/sbin/celestial-display-guard
+# Started by celestial-display-guard when the desktop or login screen is dead
+# and the root filesystem has no free space. It takes the display away from
+# SDDM (which cannot draw a new framebuffer without disk space) and draws a
+# plain message on the framebuffer. Press Esc for a text console to free
+# space, then R to restart.
+DefaultDependencies=no
+After=plymouth-quit-wait.service systemd-user-sessions.service sddm.service
+Conflicts=shutdown.target
+Conflicts=sddm.service
+Conflicts=getty@tty2.service
+Before=shutdown.target getty@tty2.service
+
+[Service]
+Type=simple
+Environment=HOME=/root
+Environment=TERM=linux
+ExecStartPre=-/usr/bin/plymouth quit
+ExecStart=/usr/local/libexec/celestial-crash-screen-start --save-report --vt 2 --stop-code DISK_FULL --message "The disk is full." --reason "Celestial cannot draw the desktop or login screen while the root filesystem has no free space. Free some space (as root, for example: rm /var/tmp/fill.bin), then press Esc for a console and R to restart." --unit disk-full
+Restart=no
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

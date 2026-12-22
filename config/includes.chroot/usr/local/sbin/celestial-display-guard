@@ -1,0 +1,170 @@
+#!/usr/bin/python3
+"""Restart SDDM when its login screen or desktop session has died, and show a
+clear disk-full screen when the display cannot recover because the disk is full.
+
+SDDM 0.21 does not recover from two crashes on its own:
+
+* The Wayland greeter helper reports a killed greeter (or its kwin_wayland
+  compositor) as HELPER_SUCCESS, so the daemon starts no new greeter. The
+  screen stays black while sddm.service is still "active" (sddm/sddm#2211).
+* A killed user systemd leaves the session helper waiting, with no compositor
+  or desktop, and the screen stays black. A helper killed by a signal also
+  exits with code 1, which SDDM reads as an authentication failure and starts
+  no new greeter (sddm/sddm#1908, PR sddm/sddm#2103).
+
+This guard checks the processes SDDM should have running:
+
+* greeter phase: sddm-greeter and the greeter kwin_wayland (started with --drm);
+* session phase: the session kwin_wayland (started with --wayland-fd).
+
+When the expected process is missing for a grace period (normal login and
+logout switch phases in a few seconds), the guard restarts sddm.service.
+
+A full root filesystem is different. KWin logs "Failed to create framebuffer:
+Invalid argument", exits and is started again, but cannot draw on the new
+framebuffer: the screen stays frozen on the last picture. When the disk has
+less than LOW_DISK free and KWin is missing or has just restarted, the guard
+starts celestial-disk-full-screen.service instead of restarting SDDM into
+another dead framebuffer. That screen says the disk is full and how to free
+space.
+"""
+import os
+import subprocess
+import sys
+import time
+
+GRACE = 10.0
+POLL = 1.0
+# Do not restart more often than this, even if SDDM is broken and keeps dying.
+COOLDOWN = 25.0
+# Below this many free bytes on /, a dead display is a disk-full failure, not a
+# crash to retry: drawing a new framebuffer needs disk space.
+LOW_DISK = 32 * 1024 * 1024
+DISK_SCREEN = 'celestial-disk-full-screen.service'
+
+
+def sddm_active():
+    return subprocess.run(
+        ['/usr/bin/systemctl', 'is-active', '--quiet', 'sddm.service'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def sddm_state():
+    """Return (helpers, session_helper, greeter_proc, user_kwin_pid, greeter_kwin)."""
+    helpers = session_helper = greeter_proc = False
+    user_kwin_pid = 0
+    greeter_kwin = False
+    for name in os.listdir('/proc'):
+        if not name.isdigit():
+            continue
+        try:
+            with open('/proc/%s/cmdline' % name, 'rb') as handle:
+                argv = handle.read().split(b'\0')
+        except OSError:
+            continue
+        argv = [a.decode('utf-8', 'replace') for a in argv if a]
+        if not argv:
+            continue
+        cmd = ' '.join(argv)
+        if 'celestial-display-guard' in cmd:
+            continue
+        if 'sddm-helper-start-wayland' in cmd:
+            helpers = True
+            continue
+        if '/sddm/sddm-helper' in cmd:
+            helpers = True
+            if '--user' in argv:
+                session_helper = True
+            continue
+        if 'sddm-greeter' in cmd:
+            greeter_proc = True
+        elif 'kwin_wayland' in cmd and 'wrapper' not in cmd:
+            if '--wayland-fd' in cmd:
+                user_kwin_pid = int(name)
+            elif '--drm' in cmd:
+                greeter_kwin = True
+    return helpers, session_helper, greeter_proc, user_kwin_pid, greeter_kwin
+
+
+def healthy(state=None):
+    if not sddm_active():
+        return True, 'sddm inactive'
+    helpers, session_helper, greeter_proc, user_kwin_pid, greeter_kwin = \
+        state if state is not None else sddm_state()
+    if not helpers:
+        return False, 'no SDDM helper'
+    if session_helper:
+        if not user_kwin_pid:
+            return False, 'session helper has no kwin_wayland'
+    elif not (greeter_proc and greeter_kwin):
+        return False, 'greeter helper has no greeter window'
+    return True, 'ok'
+
+
+def free_bytes(path='/'):
+    try:
+        st = os.statvfs(path)
+        return st.f_bavail * st.f_frsize
+    except OSError:
+        return -1
+
+
+def unit_active(unit):
+    return subprocess.run(
+        ['/usr/bin/systemctl', 'is-active', '--quiet', unit],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def show_disk_full(reason, seconds):
+    free = free_bytes()
+    print('celestial-display-guard: %s for %.0f s and only %d MiB free; '
+          'showing the disk-full screen'
+          % (reason, seconds, free // (1024 * 1024)), flush=True)
+    subprocess.run(['/usr/bin/systemctl', 'start', '--no-block', DISK_SCREEN])
+
+
+def main():
+    bad_since = None
+    last_restart = 0.0
+    last_kwin_pid = 0
+    while True:
+        now = time.monotonic()
+        state = sddm_state()
+        kwin_pid = state[3]
+        kwin_restarted = bool(last_kwin_pid and kwin_pid and
+                              kwin_pid != last_kwin_pid)
+        if kwin_pid:
+            last_kwin_pid = kwin_pid
+        ok, reason = healthy(state)
+        if kwin_restarted and 0 <= free_bytes() < LOW_DISK:
+            # KWin died and came back while the disk is nearly full: the new
+            # framebuffer cannot be drawn. Show the reason instead of freezing.
+            if not unit_active(DISK_SCREEN):
+                show_disk_full('kwin_wayland restarted', 0)
+            bad_since = None
+            last_restart = now
+        elif ok:
+            bad_since = None
+        else:
+            if bad_since is None:
+                bad_since = now
+            elif now - bad_since >= GRACE and \
+                    now - last_restart >= COOLDOWN:
+                free = free_bytes()
+                if 0 <= free < LOW_DISK:
+                    if not unit_active(DISK_SCREEN):
+                        show_disk_full(reason, now - bad_since)
+                else:
+                    print('celestial-display-guard: %s for %.0f s; '
+                          'restarting sddm' % (reason, now - bad_since),
+                          flush=True)
+                    subprocess.run(['/usr/bin/systemctl', 'restart',
+                                    'sddm.service'])
+                last_restart = now
+                bad_since = None
+        time.sleep(POLL)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

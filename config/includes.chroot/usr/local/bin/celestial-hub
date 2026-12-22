@@ -47,7 +47,9 @@ STATE_FILE = os.environ.get('CELESTIAL_BOOTGUARD_STATE',
 ICON_PATH = '/usr/share/icons/hicolor/scalable/apps/celestial-hub.svg'
 
 CSS = b"""
-window, dialog { background-color: #14181d; color: #cfd8e3; }
+window, dialog, dialog > box, dialog .dialog-vbox,
+dialog .dialog-action-area, .background {
+    background-color: #14181d; color: #cfd8e3; }
 label { color: #cfd8e3; }
 label.h1 { color: #ffffff; font-size: 24px; font-weight: bold; }
 label.page-title { color: #ffffff; font-size: 20px; font-weight: bold; }
@@ -63,7 +65,13 @@ label.detail { color: #a9b5c2; font-size: 12px; font-family: monospace; }
 box.topbar { background-color: #4040d9; min-height: 6px; }
 box.header { background-color: #1a2027; border-bottom: 1px solid #33404e;
          padding: 12px 18px; }
-notebook { background-color: #14181d; }
+box.header.compact { padding: 4px 12px; }
+label.h1.compact-title { font-size: 18px; }
+notebook.compact tab { padding: 4px 12px; }
+notebook, notebook > stack, notebook > stack > scrolledwindow,
+notebook > stack > scrolledwindow > viewport,
+scrolledwindow, viewport { background-color: #14181d; }
+notebook header, notebook > header { background-color: #1a2027; }
 notebook tab { background-color: #1a2027; color: #93a0ae;
                border: 1px solid #33404e; border-bottom: none;
                border-radius: 4px 4px 0 0; padding: 8px 18px; }
@@ -282,6 +290,26 @@ def _findmnt_value(field, target='/'):
     return done.stdout.strip() if done.returncode == 0 else ''
 
 
+def auth_failure_text():
+    """Clear message for a cancelled, failed or unavailable admin prompt."""
+    return ('Administrator authentication was cancelled, failed, or no '
+            'authentication prompt is available. No changes were made.')
+
+
+def helper_available(path=None):
+    """True when the root helper exists and can run."""
+    path = HELPER if path is None else path
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def missing_helper_text(path=None):
+    """Clear message when the root helper is missing or not executable."""
+    path = HELPER if path is None else path
+    return ('The Celestial Hub helper is missing or cannot run: %s. '
+            'Reinstall Celestial or repair the system, then try again. '
+            'No changes were made.' % path)
+
+
 def update_confirm_text(packages):
     names = [p['name'] for p in packages]
     shown = ', '.join(names[:10])
@@ -374,6 +402,7 @@ def iso_confirm_text(iso_path, plan_text):
 class Hub:
     def __init__(self, page='updates'):
         self.busy = False
+        self._task_running = False
         self.pending = []
         self.snapshots = []
         self.health_report = ''
@@ -384,12 +413,62 @@ class Hub:
         self.win.show_all()
         self._select_page(page)
         self.win.connect('key-press-event', self._on_key)
+        self.win.connect('delete-event', self._on_delete)
         self.reload_all()
+
+    # -- single-action guard and window closing ------------------------------
+    def _set_busy(self, busy):
+        self.busy = bool(busy)
+        for name in ('pending_btn', 'refresh_lists_btn', 'install_btn',
+                     'snap_reload_btn', 'snap_create_btn', 'rollback_btn',
+                     'health_again_btn', 'health_admin_btn',
+                     'recovery_btn', 'iso_btn'):
+            btn = getattr(self, name, None)
+            if btn is not None:
+                btn.set_sensitive(not self.busy)
+        if not self.busy:
+            if hasattr(self, 'install_btn'):
+                self.install_btn.set_sensitive(bool(self.pending))
+            if hasattr(self, 'rollback_btn'):
+                self._update_snap_buttons()
+        self.win.set_title(APP_NAME if not self.busy else
+                           APP_NAME + ' - action running, please wait')
+
+    def _on_delete(self, *_args):
+        # Closing the window must not orphan a running root action or cut its
+        # output pipe. The root helper also drains its child's output if the
+        # app disappears, but the normal path is to wait for the result.
+        if self.busy or self._task_running:
+            return True
+        return False
 
     # -- window chrome ------------------------------------------------------
     def _build_window(self):
         self.win = Gtk.Window(title=APP_NAME)
-        self.win.set_default_size(1120, 800)
+        width, height = 1120, 800
+        self.compact = False
+        self.narrow = False
+        try:
+            display = Gdk.Display.get_default()
+            monitor = None
+            if display is not None:
+                monitor = (display.get_primary_monitor() or
+                           display.get_monitor(0))
+            if monitor is not None:
+                work = monitor.get_workarea()
+                # Fit inside the screen work area (minus the KWin titlebar and
+                # the panel, which GTK's work area does not always exclude) so
+                # the bottom action buttons are never hidden. On small or
+                # high-scale screens (for example 1024x768 at 200%) keep the
+                # window no larger than the logical screen and switch to a
+                # compact layout that hides the long help paragraphs.
+                width = min(1120, max(320, work.width - 40))
+                height = min(800, max(300, work.height - 70))
+                self.compact = work.height < 560
+                self.narrow = work.width < 600
+        except Exception:
+            pass
+        self.win.set_default_size(width, height)
         self.win.set_icon_name(APP_ID)
         icon = ICON_PATH
         if not os.path.isfile(icon):
@@ -416,9 +495,11 @@ class Hub:
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         header.get_style_context().add_class('header')
         logo = Gtk.Image()
+        logo_size = 32 if self.compact else 48
         if os.path.isfile(icon):
             try:
-                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(icon, 48, 48)
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(
+                    icon, logo_size, logo_size)
                 logo.set_from_pixbuf(pixbuf)
             except Exception:
                 logo.set_from_icon_name('system-software-update',
@@ -427,16 +508,24 @@ class Hub:
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         title = Gtk.Label(label=APP_NAME)
         title.get_style_context().add_class('h1')
+        if self.compact:
+            header.get_style_context().add_class('compact')
+            title.get_style_context().add_class('compact-title')
         title.set_xalign(0)
         sub = Gtk.Label(label='Updates, snapshots and recovery in one place')
         sub.get_style_context().add_class('sub')
         sub.set_xalign(0)
         titles.pack_start(title, False, False, 0)
         titles.pack_start(sub, False, False, 0)
+        if self.compact:
+            sub.set_no_show_all(True)
+            sub.hide()
         header.pack_start(titles, True, True, 0)
         outer.pack_start(header, False, False, 0)
 
         self.notebook = Gtk.Notebook()
+        if self.compact:
+            self.notebook.get_style_context().add_class('compact')
         self.notebook.set_tab_pos(Gtk.PositionType.TOP)
         outer.pack_start(self.notebook, True, True, 0)
         self.win.add(outer)
@@ -473,6 +562,13 @@ class Hub:
         self.notebook.append_page(scroll, tab)
 
     def _page_box(self):
+        if self.compact:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            box.set_margin_start(12)
+            box.set_margin_end(12)
+            box.set_margin_top(8)
+            box.set_margin_bottom(10)
+            return box
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.set_margin_start(18)
         box.set_margin_end(18)
@@ -582,6 +678,8 @@ class Hub:
             on_yes()
 
     def _run_task_dialog(self, title, intro, argv, on_done):
+        self._task_running = True
+        self._set_busy(True)
         dialog = Gtk.Dialog(title=title, transient_for=self.win, modal=True)
         dialog.set_default_size(820, 560)
         area = dialog.get_content_area()
@@ -632,26 +730,40 @@ class Hub:
         def finished(rc, output):
             close.set_sensitive(True)
             dialog.set_default_response(Gtk.ResponseType.CLOSE)
+            if rc in (126, 127):
+                output = auth_failure_text()
             summary, cls = on_done(rc, output, dialog)
             status.set_text(summary)
             ctx = status.get_style_context()
             for name in ('warn', 'good', 'problem'):
                 ctx.remove_class(name)
             ctx.add_class(cls)
+            self._task_running = False
+            self._set_busy(False)
             return False
 
         dialog.show_all()
         threading.Thread(target=worker, daemon=True).start()
         return dialog
 
-    def _run_capture_privileged(self, extra, callback):
+    def _run_capture_privileged(self, extra, callback, lock=False):
+        if lock and self.busy:
+            return False
+        if not helper_available():
+            self._set_busy(False)
+            self.show_message('Celestial Hub helper missing',
+                              missing_helper_text())
+            return False
         argv = self._priv_argv(extra)
         if argv is None:
+            self._set_busy(False)
             self.show_message(
                 'Administrator rights needed',
                 'pkexec is missing. Run Celestial Hub from an administrator '
                 'terminal, or install polkit.')
-            return
+            return False
+        if lock:
+            self._set_busy(True)
 
         def worker():
             try:
@@ -662,9 +774,12 @@ class Hub:
             except Exception as exc:
                 out = 'cannot run %s: %s' % (argv[0], exc)
                 rc = 1
+            if rc in (126, 127):
+                out = auth_failure_text()
             GLib.idle_add(lambda: callback(rc, out) and False)
 
         threading.Thread(target=worker, daemon=True).start()
+        return True
 
     def _priv_argv(self, extra):
         if os.geteuid() == 0:
@@ -722,6 +837,8 @@ class Hub:
         self.add_tab(box, '_Updates')
 
     def load_pending(self):
+        if self.busy:
+            return
         self.pending_btn.set_sensitive(False)
         self.pending_status.set_text('Reading pending updates...')
         self.pending_status.get_style_context().remove_class('problem')
@@ -774,6 +891,8 @@ class Hub:
         return False
 
     def confirm_refresh_lists(self):
+        if self.busy:
+            return
         self.show_confirm(
             'Refresh package lists?',
             'Run apt-get update to fetch the newest package lists from the '
@@ -784,18 +903,24 @@ class Hub:
             'Yes, refresh lists', self.do_refresh_lists)
 
     def do_refresh_lists(self):
-        self.busy = True
+        if self.busy:
+            return
+        self._set_busy(True)
         self._view_set(self.progress_view, 'Refreshing package lists...\n')
         self.progress_status_set('Refreshing package lists...', 'warn')
 
         def on_result(rc, out):
-            self.busy = False
+            self._set_busy(False)
             self._view_append(self.progress_view, out)
             if rc == 0:
                 self.progress_status_set(
                     'Package lists refreshed. Reloading pending updates.',
                     'good')
                 self.load_pending()
+            elif rc in (126, 127):
+                self.progress_status_set(
+                    'Administrator authentication was cancelled or is not '
+                    'available. Package lists were not refreshed.', 'warn')
             else:
                 self.progress_status_set(
                     'Refreshing package lists failed (exit %d).' % rc,
@@ -821,13 +946,19 @@ class Hub:
             self.do_install)
 
     def do_install(self):
+        if self.busy:
+            return
+        if not helper_available():
+            self.show_message('Celestial Hub helper missing',
+                              missing_helper_text())
+            return
         argv = self._priv_argv(['update', '--yes'])
         if argv is None:
             self.show_message('Administrator rights needed',
                               'pkexec is missing; install polkit or run from '
                               'an administrator terminal.')
             return
-        self.busy = True
+        self._set_busy(True)
         self.install_btn.set_sensitive(False)
         self._view_set(self.progress_view, '')
         self.progress_status_set('Installing updates...', 'warn')
@@ -849,12 +980,17 @@ class Hub:
         threading.Thread(target=worker, daemon=True).start()
 
     def _install_done(self, rc):
-        self.busy = False
         text = self._view_text(self.progress_view)
         snap = ''
         match = re.search(r'^SNAPSHOT_TAKEN=(\d+|none)\s*$', text, re.M)
         if match:
             snap = match.group(1)
+        self._set_busy(False)
+        if rc in (126, 127):
+            self.progress_status_set(
+                'Administrator authentication was cancelled or is not '
+                'available. No packages were changed.', 'warn')
+            return False
         if rc == 0:
             if snap and snap != 'none':
                 self.progress_status_set(
@@ -875,8 +1011,9 @@ class Hub:
                     'problem')
             else:
                 self.progress_status_set(
-                    'Update failed (exit %d). No new pre-update snapshot '
-                    'was taken; read the log above.' % rc, 'problem')
+                    'Update failed (exit %d). Read the log above; if a '
+                    'package was half-installed, restore the pre-update '
+                    'snapshot.' % rc, 'problem')
             self.install_btn.set_sensitive(bool(self.pending))
         return False
 
@@ -884,16 +1021,19 @@ class Hub:
     def _build_snapshots(self):
         box = self._page_box()
         box.pack_start(self._label('Snapshots', 'page-title'), False, False, 0)
-        box.pack_start(self._label(
+        intro = self._label(
             'GRUB last-good boot entry: the GRUB boot menu has '
             "'Celestial (last good snapshot)'. Pick it to boot the newest "
             'usable snapshot read-only, even when the normal system does not '
-            'start.', 'body', 96), False, False, 0)
+            'start.', 'body', 96)
+        if not self.compact:
+            box.pack_start(intro, False, False, 0)
         self.snap_note = self._label(
             'A snapshot is usable when it is read-only and holds /etc and a '
             'kernel. Snapshots marked bad by the boot guard are not used.',
             'sub', 96)
-        box.pack_start(self.snap_note, False, False, 0)
+        if not self.compact:
+            box.pack_start(self.snap_note, False, False, 0)
         self.snap_status = self._label('Reading snapshots...', 'status')
         box.pack_start(self.snap_status, False, False, 0)
 
@@ -917,7 +1057,10 @@ class Hub:
         self.tree.connect('row-activated', self._on_snap_activated)
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        sw.set_size_request(-1, 340)
+        # Keep the minimum height small enough for fractional scaling and
+        # small screens (down to 1024x768 at 200%). The list still grows to
+        # fill the window at 100% scale, and the outer page scrolls if needed.
+        sw.set_size_request(-1, 26 if self.compact else 70)
         sw.add(self.tree)
         box.pack_start(sw, True, True, 0)
 
@@ -926,8 +1069,9 @@ class Hub:
         self.snap_reload_btn.connect('clicked', lambda *_: self.load_snapshots())
         self.snap_create_btn = self._button('Create snapshot...')
         self.snap_create_btn.connect('clicked', lambda *_: self.confirm_create())
-        self.rollback_btn = self._button('Roll back to selected snapshot...',
-                                         'primary')
+        self.rollback_btn = self._button(
+            'Roll back...' if self.narrow else
+            'Roll back to selected snapshot...', 'primary')
         self.rollback_btn.set_sensitive(False)
         self.rollback_btn.connect('clicked', lambda *_: self.confirm_rollback())
         buttons.pack_start(self.snap_reload_btn, False, False, 0)
@@ -936,10 +1080,20 @@ class Hub:
         box.pack_start(buttons, False, False, 0)
 
         self.snap_result = self._label(
-            'Snapshots are listed from %s. Creating and rolling back need '
-            'administrator rights.' % SNAPSHOT_DIR, 'status', 96)
+            ('Snapshots from %s. Changes need administrator rights.'
+             % SNAPSHOT_DIR) if self.compact else
+            ('Snapshots are listed from %s. Creating and rolling back need '
+             'administrator rights.' % SNAPSHOT_DIR), 'status', 96)
+        if self.compact:
+            self.snap_result.set_no_show_all(True)
+            self.snap_result.hide()
         box.pack_start(self.snap_result, False, False, 0)
         self.add_tab(box, '_Snapshots')
+
+    def _set_snap_result(self, text):
+        self.snap_result.set_text(text)
+        if self.compact and text:
+            self.snap_result.show()
 
     def _usable_color(self, _column, renderer, model, tree_iter, _data):
         text = model[tree_iter][3]
@@ -947,6 +1101,8 @@ class Hub:
                               if text == 'yes' else '#f0a674')
 
     def load_snapshots(self):
+        if self.busy:
+            return
         self.snap_status.set_text('Reading snapshots...')
 
         def worker():
@@ -1017,6 +1173,8 @@ class Hub:
             self.confirm_rollback()
 
     def confirm_create(self):
+        if self.busy:
+            return
         self.show_confirm(
             'Create a snapshot?',
             'Create a manual Btrfs snapshot of the system root @ now?\n\n'
@@ -1029,20 +1187,27 @@ class Hub:
             'Yes, create snapshot', self.do_create_snapshot)
 
     def do_create_snapshot(self):
-        self.snap_result.set_text('Creating snapshot...')
-        self.snap_create_btn.set_sensitive(False)
+        if self.busy:
+            return
+        self._set_snap_result('Creating snapshot...')
+        self._set_busy(True)
 
         def done(rc, out):
-            self.snap_create_btn.set_sensitive(True)
+            self._set_busy(False)
             match = re.search(r'^SNAPSHOT_TAKEN=(\d+)\s*$', out, re.M)
             desc = re.search(r'^DESCRIPTION=(.*)$', out, re.M)
             if rc == 0 and match:
-                self.snap_result.set_text(
+                self._set_snap_result(
                     'Snapshot #%s created: %s' %
                     (match.group(1),
                      desc.group(1).strip() if desc else 'manual'))
+            elif rc in (126, 127):
+                self._set_snap_result(
+                    'Administrator authentication was cancelled or is not '
+                    'available. No snapshot was created.')
+                self.show_message('Snapshot cancelled', auth_failure_text())
             else:
-                self.snap_result.set_text(
+                self._set_snap_result(
                     'Creating the snapshot failed (exit %d).' % rc)
                 self.show_message('Snapshot failed',
                                   (out or 'The helper returned no output.')
@@ -1064,23 +1229,26 @@ class Hub:
             lambda: self.do_rollback(snap))
 
     def do_rollback(self, snap):
-        self.busy = True
-        self._update_snap_buttons()
-        self.snap_result.set_text('Rolling back to snapshot #%d...' %
+        if self.busy:
+            return
+        if not helper_available():
+            self._set_snap_result('Celestial Hub helper is missing; the '
+                                      'system was not changed.')
+            self.show_message('Celestial Hub helper missing',
+                              missing_helper_text())
+            return
+        self._set_snap_result('Rolling back to snapshot #%d...' %
                                   snap['num'])
         argv = self._priv_argv(['rollback', str(snap['num']), '--yes'])
         if argv is None:
-            self.busy = False
             self.show_message('Administrator rights needed',
                               'pkexec is missing; install polkit or run from '
                               'an administrator terminal.')
             return
 
         def on_done(rc, output, dialog):
-            self.busy = False
-            self._update_snap_buttons()
             if rc == 0:
-                self.snap_result.set_text(
+                self._set_snap_result(
                     'Rolled back to snapshot #%d. Reboot to use it. Undo: '
                     'the old root is kept at @.rolledback-<time>; restore '
                     'another snapshot from Celestial Recovery.' % snap['num'])
@@ -1088,7 +1256,13 @@ class Hub:
                 return ('Rollback finished. Reboot to use snapshot #%d. The '
                         'old root and a safety copy stay available.' %
                         snap['num'], 'good')
-            self.snap_result.set_text(
+            if rc in (126, 127):
+                self._set_snap_result(
+                    'Administrator authentication was cancelled or is not '
+                    'available. The system was not changed.')
+                return ('Administrator authentication was cancelled or is not '
+                        'available. The system was not changed.', 'warn')
+            self._set_snap_result(
                 'Rollback failed (exit %d).' % rc)
             return ('Rollback failed (exit %d). The system was not changed '
                     'when the helper refused before the swap; read the log '
@@ -1120,11 +1294,11 @@ class Hub:
             "application menu under System > Celestial Hub, and on the "
             "desktop as the Celestial Hub launcher.", 'body', 100),
             False, False, 0)
-        recovery_btn = self._button(
+        self.recovery_btn = self._button(
             'Set next boot to Celestial Recovery...')
-        recovery_btn.connect('clicked',
-                             lambda *_: self.confirm_recovery_next())
-        box.pack_start(recovery_btn, False, False, 0)
+        self.recovery_btn.connect('clicked',
+                                  lambda *_: self.confirm_recovery_next())
+        box.pack_start(self.recovery_btn, False, False, 0)
 
         box.pack_start(self._label('System health', 'section'),
                        False, False, 6)
@@ -1135,12 +1309,15 @@ class Hub:
             'sub', 100), False, False, 0)
         health_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
                                  spacing=10)
-        health_again = self._button('Check again')
-        health_again.connect('clicked', lambda *_: self.load_health())
-        health_admin = self._button('Run full check as administrator...')
-        health_admin.connect('clicked', lambda *_: self.load_health_admin())
-        health_buttons.pack_start(health_again, False, False, 0)
-        health_buttons.pack_start(health_admin, False, False, 0)
+        self.health_again_btn = self._button('Check again')
+        self.health_again_btn.connect('clicked',
+                                      lambda *_: self.load_health())
+        self.health_admin_btn = self._button(
+            'Run full check as administrator...')
+        self.health_admin_btn.connect('clicked',
+                                      lambda *_: self.load_health_admin())
+        health_buttons.pack_start(self.health_again_btn, False, False, 0)
+        health_buttons.pack_start(self.health_admin_btn, False, False, 0)
         box.pack_start(health_buttons, False, False, 0)
         self.health_summary = self._label('Reading the health report...',
                                           'warn', 96)
@@ -1187,14 +1364,16 @@ class Hub:
             'firmware, the boot loader or packages. After a successful '
             'update, run sudo update-grub and sudo celestial-initramfs, '
             'then reboot.', 'body', 100), False, False, 0)
-        iso_btn = self._button('Choose ISO and update...')
-        iso_btn.connect('clicked', lambda *_: self.choose_iso())
-        box.pack_start(iso_btn, False, False, 0)
+        self.iso_btn = self._button('Choose ISO and update...')
+        self.iso_btn.connect('clicked', lambda *_: self.choose_iso())
+        box.pack_start(self.iso_btn, False, False, 0)
         self.recovery_result = self._label('', 'status', 100)
         box.pack_start(self.recovery_result, False, False, 0)
         self.add_tab(box, '_Recovery')
 
     def confirm_recovery_next(self):
+        if self.busy:
+            return
         self.show_confirm(
             'Restart to Celestial Recovery on next boot?',
             recovery_confirm_text(),
@@ -1202,9 +1381,12 @@ class Hub:
             self.do_recovery_next)
 
     def do_recovery_next(self):
+        if self.busy:
+            return
         self.recovery_result.set_text('Setting next boot entry...')
 
         def done(rc, out):
+            self._set_busy(False)
             if rc == 0:
                 self.recovery_result.set_text(
                     "Next boot will open Celestial Recovery. Reboot when "
@@ -1218,6 +1400,12 @@ class Hub:
                     '  sudo grub-editenv /boot/grub/grubenv unset next_entry\n\n'
                     'On the next boot, choose Continue to start Celestial '
                     'normally.')
+            elif rc in (126, 127):
+                self.recovery_result.set_text(
+                    'Administrator authentication was cancelled or is not '
+                    'available. Next boot was not changed.')
+                self.show_message('Recovery boot entry not set',
+                                  auth_failure_text())
             else:
                 self.recovery_result.set_text(
                     'Could not set the next boot entry (exit %d).' % rc)
@@ -1226,10 +1414,13 @@ class Hub:
                                   .strip())
             return False
 
-        self._run_capture_privileged(['recovery-next', '--yes'], done)
+        self._run_capture_privileged(['recovery-next', '--yes'], done,
+                                     lock=True)
 
     # -- health report ------------------------------------------------------
     def load_health(self):
+        if self.busy:
+            return
         self.health_summary.set_text('Checking the system...')
         self.health_summary.get_style_context().remove_class('good')
         self.health_summary.get_style_context().remove_class('problem')
@@ -1249,14 +1440,19 @@ class Hub:
         threading.Thread(target=worker, daemon=True).start()
 
     def load_health_admin(self):
+        if self.busy:
+            return
         self.health_summary.set_text('Running the full health check as '
                                      'administrator...')
         self.health_summary.get_style_context().remove_class('good')
         self.health_summary.get_style_context().remove_class('problem')
         self.health_summary.get_style_context().add_class('warn')
-        self._run_capture_privileged(
-            ['health'],
-            lambda rc, out: self._health_loaded(rc, out))
+        def done(rc, out):
+            self._set_busy(False)
+            self._health_loaded(rc, out)
+            return False
+
+        self._run_capture_privileged(['health'], done, lock=True)
 
     def _health_loaded(self, rc, text):
         self.health_report = text
@@ -1302,6 +1498,8 @@ class Hub:
 
     # -- ISO update ---------------------------------------------------------
     def choose_iso(self):
+        if self.busy:
+            return
         chooser = Gtk.FileChooserDialog(
             title='Choose a Celestial ISO', transient_for=self.win,
             action=Gtk.FileChooserAction.OPEN)
@@ -1327,6 +1525,8 @@ class Hub:
         chooser.show_all()
 
     def plan_iso(self, path):
+        if self.busy:
+            return
         if not os.path.isabs(path) or not os.path.isfile(path) or \
                 not path.lower().endswith('.iso'):
             self.show_message(
@@ -1338,9 +1538,16 @@ class Hub:
                                       % path)
         self._run_capture_privileged(
             ['iso-plan', path],
-            lambda rc, out: self._iso_plan_ready(rc, out, path))
+            lambda rc, out: self._iso_plan_ready(rc, out, path), lock=True)
 
     def _iso_plan_ready(self, rc, out, path):
+        self._set_busy(False)
+        if rc in (126, 127):
+            self.recovery_result.set_text(
+                'Administrator authentication was cancelled or is not '
+                'available.')
+            self.show_message('Update from ISO cancelled', auth_failure_text())
+            return False
         if rc != 0 or 'ISO_PLAN_RESULT=ok' not in out:
             self.recovery_result.set_text('The ISO update plan failed.')
             self.show_message('Update from ISO cannot run',
@@ -1358,6 +1565,14 @@ class Hub:
         return False
 
     def do_iso_apply(self, path):
+        if self.busy:
+            return
+        if not helper_available():
+            self.recovery_result.set_text('Celestial Hub helper is missing; '
+                                          'nothing was changed.')
+            self.show_message('Celestial Hub helper missing',
+                              missing_helper_text())
+            return
         argv = self._priv_argv(['iso-apply', path, '--yes'])
         if argv is None:
             self.show_message('Administrator rights needed',
@@ -1368,6 +1583,12 @@ class Hub:
 
         def on_done(rc, output, dialog):
             snap = re.search(r'snapshot:\s*(\d+)', output)
+            if rc in (126, 127):
+                self.recovery_result.set_text(
+                    'Administrator authentication was cancelled or is not '
+                    'available. Nothing was changed.')
+                return ('Administrator authentication was cancelled or is not '
+                        'available. Nothing was changed.', 'warn')
             if rc == 0:
                 num = snap.group(1) if snap else '?'
                 self.recovery_result.set_text(

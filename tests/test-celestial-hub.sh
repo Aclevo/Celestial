@@ -156,6 +156,42 @@ check(parsed["sections"][1]["details"] ==
 empty = app.parse_health("")
 check(empty["sections"] == [] and empty["summary"], "empty report is safe")
 
+# ---- Hub page colours, auth message and close guard -----------------------
+hub_src = open(os.path.join(tree, "usr/local/bin/celestial-hub")).read()
+for needle in ("notebook > stack", "scrolledwindow, viewport",
+               "workarea", "max(320, work.width", "self.compact",
+               "self.narrow", "set_size_request(-1, 26 if self.compact",
+               "Roll back..."):
+    check(needle in hub_src, "Hub styles and sizes itself (%r)" % needle)
+auth = app.auth_failure_text()
+check("cancelled" in auth and "No changes were made" in auth,
+      "cancelled admin prompt has a clear message")
+check(app.helper_available(helper_path := os.path.join(tmp, "no-helper")) is False,
+      "a missing Hub helper is detected")
+missing_text = app.missing_helper_text(helper_path)
+check(helper_path in missing_text and "No changes were made" in missing_text,
+      "a missing Hub helper has a clear message")
+with open(os.path.join(tmp, "hub-helper-test"), "w") as fh:
+    fh.write("#!/bin/sh\n")
+check(app.helper_available(os.path.join(tmp, "hub-helper-test")) is False,
+      "a non-executable Hub helper is detected")
+os.chmod(os.path.join(tmp, "hub-helper-test"), 0o755)
+check(app.helper_available(os.path.join(tmp, "hub-helper-test")) is True,
+      "an executable Hub helper is accepted")
+check("Celestial Hub helper missing" in hub_src,
+      "Hub checks for the helper before asking for a password")
+check("automatic rollback point" not in hub_src,
+      "update failure text does not promise a rollback point that does not exist")
+
+fake_win = SimpleNamespace(set_title=lambda title: None)
+guard_hub = app.Hub.__new__(app.Hub)
+guard_hub.win = fake_win
+guard_hub.busy = True
+guard_hub._task_running = False
+check(guard_hub._on_delete() is True, "closing the Hub window is blocked while busy")
+guard_hub.busy = False
+check(guard_hub._on_delete() is False, "the Hub window closes when idle")
+
 # ---- pending update parsing ------------------------------------------------
 apt_out = (
     "Listing...\n"
@@ -281,6 +317,7 @@ helper.ISO_UPDATE = iso_script
 helper.HEALTH_HELPER = health_script
 helper.GRUBENV = os.path.join(tmp, "grubenv")
 helper.UPDATE_LOCK = os.path.join(tmp, "celestial-updates.lock")
+helper.LOCK_FILE = os.path.join(tmp, "helper.lock")
 
 
 def run_stdout(fn, *a):
@@ -465,6 +502,40 @@ rc, out = run_stdout(helper.cmd_health, SimpleNamespace())
 check(rc == 0 and "Summary: No problems found" in out,
       "health action returns the report")
 
+# Only one mutating action can run at a time.
+check(helper._take_action_lock() is False, "first action takes the lock")
+first_lock = helper._lock_fd
+check(helper._take_action_lock() is True,
+      "second action sees the lock and is refused")
+first_lock.close()
+check(helper._take_action_lock() is False,
+      "lock is free again after the first action ends")
+helper._lock_fd.close()
+helper._lock_fd = None
+
+# A closed Hub stdout must not kill the helper or its apt child.
+real_stdout = sys.stdout
+
+
+class BrokenStdout:
+    def __init__(self):
+        self.calls = 0
+
+    def write(self, _text):
+        self.calls += 1
+        raise BrokenPipeError()
+
+    def flush(self):
+        pass
+
+
+sys.stdout = BrokenStdout()
+try:
+    rc = helper.run_stream(['/bin/sh', '-c', 'echo kept-going; exit 0'])
+finally:
+    sys.stdout = real_stdout
+check(rc == 0, "run_stream finishes even when stdout is closed")
+
 # ---- packaging and discovery ----------------------------------------------
 desktop = open(os.path.join(
     tree, "usr/share/applications/celestial-hub.desktop")).read()
@@ -495,10 +566,13 @@ spec = importlib.util.spec_from_loader("iso_update", loader)
 iso = importlib.util.module_from_spec(spec)
 loader.exec_module(iso)
 for rel in ("usr/local/bin/celestial-hub",
+            "usr/local/bin/celestial-ksplash",
             "usr/local/sbin/celestial-hub-helper",
             "usr/share/applications/celestial-hub.desktop",
             "etc/skel/Desktop/celestial-hub.desktop",
-            "usr/share/icons/hicolor/scalable/apps/celestial-hub.svg"):
+            "usr/share/icons/hicolor/scalable/apps/celestial-hub.svg",
+            "etc/systemd/user/plasma-ksplash.service.d/10-celestial-wayland.conf",
+            "usr/share/plasma/look-and-feel/org.kde.oxygen/contents/splash/Splash.qml"):
     check(not iso.denied(rel), "ISO update delivers /%s" % rel)
 PY
 
