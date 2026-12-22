@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Restart SDDM when its login screen or desktop session has died.
+"""Restart SDDM when its login screen or desktop session has died, and show a
+clear disk-full screen when the display cannot recover because the disk is full.
 
 SDDM 0.21 does not recover from two crashes on its own:
 
@@ -18,6 +19,14 @@ This guard checks the processes SDDM should have running:
 
 When the expected process is missing for a grace period (normal login and
 logout switch phases in a few seconds), the guard restarts sddm.service.
+
+A full root filesystem is different. KWin logs "Failed to create framebuffer:
+Invalid argument", exits and is started again, but cannot draw on the new
+framebuffer: the screen stays frozen on the last picture. When the disk has
+less than LOW_DISK free and KWin is missing or has just restarted, the guard
+starts celestial-disk-full-screen.service instead of restarting SDDM into
+another dead framebuffer. That screen says the disk is full and how to free
+space.
 """
 import os
 import subprocess
@@ -28,6 +37,10 @@ GRACE = 10.0
 POLL = 1.0
 # Do not restart more often than this, even if SDDM is broken and keeps dying.
 COOLDOWN = 25.0
+# Below this many free bytes on /, a dead display is a disk-full failure, not a
+# crash to retry: drawing a new framebuffer needs disk space.
+LOW_DISK = 32 * 1024 * 1024
+DISK_SCREEN = 'celestial-disk-full-screen.service'
 
 
 def sddm_active():
@@ -88,23 +101,65 @@ def healthy(state=None):
     return True, 'ok'
 
 
+def free_bytes(path='/'):
+    try:
+        st = os.statvfs(path)
+        return st.f_bavail * st.f_frsize
+    except OSError:
+        return -1
+
+
+def unit_active(unit):
+    return subprocess.run(
+        ['/usr/bin/systemctl', 'is-active', '--quiet', unit],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def show_disk_full(reason, seconds):
+    free = free_bytes()
+    print('celestial-display-guard: %s for %.0f s and only %d MiB free; '
+          'showing the disk-full screen'
+          % (reason, seconds, free // (1024 * 1024)), flush=True)
+    subprocess.run(['/usr/bin/systemctl', 'start', '--no-block', DISK_SCREEN])
+
+
 def main():
     bad_since = None
     last_restart = 0.0
+    last_kwin_pid = 0
     while True:
         now = time.monotonic()
-        ok, reason = healthy()
-        if ok:
+        state = sddm_state()
+        kwin_pid = state[3]
+        kwin_restarted = bool(last_kwin_pid and kwin_pid and
+                              kwin_pid != last_kwin_pid)
+        if kwin_pid:
+            last_kwin_pid = kwin_pid
+        ok, reason = healthy(state)
+        if kwin_restarted and 0 <= free_bytes() < LOW_DISK:
+            # KWin died and came back while the disk is nearly full: the new
+            # framebuffer cannot be drawn. Show the reason instead of freezing.
+            if not unit_active(DISK_SCREEN):
+                show_disk_full('kwin_wayland restarted', 0)
+            bad_since = None
+            last_restart = now
+        elif ok:
             bad_since = None
         else:
             if bad_since is None:
                 bad_since = now
             elif now - bad_since >= GRACE and \
                     now - last_restart >= COOLDOWN:
-                print('celestial-display-guard: %s for %.0f s; '
-                      'restarting sddm' % (reason, now - bad_since),
-                      flush=True)
-                subprocess.run(['/usr/bin/systemctl', 'restart', 'sddm.service'])
+                free = free_bytes()
+                if 0 <= free < LOW_DISK:
+                    if not unit_active(DISK_SCREEN):
+                        show_disk_full(reason, now - bad_since)
+                else:
+                    print('celestial-display-guard: %s for %.0f s; '
+                          'restarting sddm' % (reason, now - bad_since),
+                          flush=True)
+                    subprocess.run(['/usr/bin/systemctl', 'restart',
+                                    'sddm.service'])
                 last_restart = now
                 bad_since = None
         time.sleep(POLL)
