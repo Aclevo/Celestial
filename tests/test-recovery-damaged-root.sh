@@ -120,6 +120,12 @@ found=$(printf 'UUID=x /var/log btrfs subvol=/@log,compress=zstd:3 0 0\n' |
 grep -Fq 'cannot remove the safety copy @.before-rollback-$STAMP' "$ROLLBACK" &&
 	ok "failed rollback removes its safety copy after the old @ returns" ||
 	bad "failed rollback can leave a safety copy behind"
+grep -Fq 'clean_stale_safety "$TOP"' "$ROLLBACK" &&
+	ok "rollback cleans stale safety copies before a new snapshot" ||
+	bad "rollback never cleans stale safety copies"
+grep -Fq '@.rolledback-$_stamp' "$ROLLBACK" &&
+	ok "rollback keeps a safety copy that has its @.rolledback pair" ||
+	bad "rollback does not check for a matching rolled-back root"
 
 # 10. The explicit repair path warns, checks kernel readability, and the screen
 # requires a typed confirmation word.

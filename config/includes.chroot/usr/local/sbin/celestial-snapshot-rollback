@@ -71,6 +71,24 @@ ensure_data_subvolumes() { # ensure_data_subvolumes TOP SNAP
 	done
 	return 0
 }
+clean_stale_safety() { # clean_stale_safety TOP
+	# A power cut between the read-only safety snapshot and the rename of @
+	# can leave @.before-rollback-<stamp> without its @.rolledback-<stamp>:
+	# the snapshot was committed, but the rename was not. The old @ is still
+	# in place and is about to be snapshotted again, so that copy is stale.
+	# Keep every safety copy that has its @.rolledback-<stamp> pair; it belongs
+	# to a half-done rollback whose old root is still at @.rolledback-<stamp>.
+	for _s in "$1"/@.before-rollback-*; do
+		[ -e "$_s" ] || continue
+		_stamp=${_s##*/@.before-rollback-}
+		has_top_name "$1" "@.rolledback-$_stamp" && continue
+		if btrfs subvolume delete "$_s" >/dev/null 2>&1; then
+			echo "celestial-snapshot-rollback: removed stale safety copy @.before-rollback-$_stamp" >&2
+		else
+			echo "celestial-snapshot-rollback: warning: cannot remove stale safety copy @.before-rollback-$_stamp" >&2
+		fi
+	done
+}
 rename_path() { # rename_path SRC DST (rename syscall does not read SRC tree)
 	if command -v python3 >/dev/null 2>&1; then
 		python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' \
@@ -226,6 +244,7 @@ if [ "$HAD_OLD" = 1 ]; then
 	# Keep the current root and a read-only copy before changing anything.
 	# A damaged @ can fail the read-only snapshot; the old subvolume is
 	# still kept (moved aside) and the chosen snapshot can replace it.
+	clean_stale_safety "$TOP"
 	if btrfs subvolume snapshot -r "$TOP/@" "$TOP/@.before-rollback-$STAMP"; then
 		SAFETY_MADE=1
 	else
