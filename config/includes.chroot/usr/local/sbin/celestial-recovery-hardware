@@ -43,6 +43,14 @@ cmd_smart() {
 	model=$(lsblk -ndo MODEL "$disk" 2>/dev/null | head -1 | sed 's/[[:space:]]*$//' || true)
 	size=$(lsblk -ndo SIZE "$disk" 2>/dev/null | head -1 || true)
 	say "disk: $disk  ${model:-unknown model}  ${size:-unknown size}"
+	if [ ! -b "$disk" ]; then
+		say "the target disk $disk is missing; the disk health check cannot run"
+		exit 1
+	fi
+	if ! command -v smartctl >/dev/null 2>&1; then
+		say "smartctl is not installed; the disk health check cannot run"
+		exit 1
+	fi
 	say "running smartctl -H -A $disk (read-only, no test, no setting)"
 	rc=0
 	smartctl -H -A "$disk" 2>&1 || rc=$?
@@ -66,6 +74,26 @@ cmd_memtest() {
 	[ -f "$ROOT/boot/grub/grub.cfg" ] || die "the installed GRUB menu is missing"
 	grep -q 'celestial-memtest' "$ROOT/boot/grub/grub.cfg" ||
 		die "the installed GRUB menu has no celestial-memtest entry"
+	# The menu entry is useless when its image is gone from @recovery. Check
+	# the image for this firmware before changing grubenv.
+	memdir=$(mktemp -d /run/celestial-recovery/memtest.XXXXXX 2>/dev/null) ||
+		die "cannot make a temporary mount point"
+	if ! mount -o ro,subvol=@recovery "$dev" "$memdir" 2>/dev/null; then
+		rmdir "$memdir" 2>/dev/null || true
+		die "cannot mount @recovery to check the memtest86+ image"
+	fi
+	if [ -d /sys/firmware/efi ]; then
+		mimg=$memdir/memtest.efi
+	else
+		mimg=$memdir/memtest.bin
+	fi
+	if [ ! -s "$mimg" ]; then
+		umount "$memdir" 2>/dev/null || umount -l "$memdir" 2>/dev/null || true
+		rmdir "$memdir" 2>/dev/null || true
+		die "the memtest86+ image ${mimg##*/} is missing from @recovery; the memory test cannot start. Restore @recovery by refreshing or reinstalling Celestial."
+	fi
+	umount "$memdir" 2>/dev/null || umount -l "$memdir" 2>/dev/null || true
+	rmdir "$memdir" 2>/dev/null || true
 	# Recreate the environment block instead of editing it in place: a fresh
 	# file is not a compressed/fragmented btrfs extent, so GRUB can read it
 	# without the "sparse file not allowed" pause. Keep other variables.

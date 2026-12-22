@@ -110,6 +110,7 @@ ui=$(cat_of /usr/bin/celestial-restart-options)
 helper=$(cat_of /usr/libexec/celestial-restart-helper)
 
 for needle in 'plasma-plasmashell.service' 'kquitapp6 plasmashell' 'kstart plasmashell' \
+	'old_pids=' 'pkill -9' 'The Plasma shell did not restart' \
 	'pkexec' '/usr/libexec/celestial-restart-helper' 'kdialog'; do
 	if printf '%s' "$ui" | grep -Fq -- "$needle"; then
 		pass "the menu handles '$needle'"
@@ -137,6 +138,16 @@ if printf '%s' "$ui" | grep -q 'HOOK: Celestial Recovery'; then
 else
 	fail "the recovery hook is not marked"
 fi
+# --dry-run must be checked before the root shortcut, or a root caller runs
+# the real restart instead of printing the plan.
+root_fn=$(printf '%s\n' "$ui" | sed -n '/^root_action()/,/^}/p')
+dry_line=$(printf '%s\n' "$root_fn" | grep -n 'DRY" = 1' | head -1 | cut -d: -f1)
+id_line=$(printf '%s\n' "$root_fn" | grep -n 'id -u' | head -1 | cut -d: -f1)
+if [ -n "$dry_line" ] && [ -n "$id_line" ] && [ "$dry_line" -lt "$id_line" ]; then
+	pass "root_action checks --dry-run before the root shortcut"
+else
+	fail "root_action runs root actions without checking --dry-run"
+fi
 
 for needle in 'systemctl restart sddm' 'systemctl soft-reboot' \
 	'systemctl reboot' 'kexec_bin' ' -l "$kimage"' ' -e' 'BOOT_IMAGE=' \
@@ -146,6 +157,16 @@ for needle in 'systemctl restart sddm' 'systemctl soft-reboot' \
 		pass "the helper handles '$needle'"
 	else
 		fail "the helper does not handle '$needle'"
+	fi
+done
+# A bad initrd must be rejected before kexec -l/-e can jump into it.
+for needle in 'initrd_image_ok' 'is not an initramfs image' \
+	'28b52ffd' '303730373031' 'CELESTIAL_RESTART_INITRD:-' \
+	'if [ -n "${CELESTIAL_RESTART_KERNEL_IMAGE:-}" ] || [ -n "${CELESTIAL_RESTART_INITRD:-}" ]'; do
+	if printf '%s' "$helper" | grep -Fq -- "$needle"; then
+		pass "the helper rejects a bad initrd ('$needle')"
+	else
+		fail "the helper does not reject a bad initrd ('$needle')"
 	fi
 done
 # The load must be guarded: -e may only be reached after -l succeeds.

@@ -241,6 +241,14 @@ if printf '%s' "$halt_loop" | grep -Fq 'plymouth update --status="@chalt"' &&
 else
 	bad "halt screen helper does not resend @chalt"
 fi
+# Leaving Plymouth's details view can put the VT back in K_OFF. The loop must
+# restore the keyboard mode again so Ctrl+Alt+Delete still works after Esc.
+loop_body=$(printf '%s\n' "$halt_loop" | sed -n '/while :; do/,/done/p')
+if printf '%s' "$loop_body" | grep -Fq 'kbd_mode -f -u -C "/dev/$tty"'; then
+	ok "halt screen loop restores the keyboard mode after the details view"
+else
+	bad "halt screen loop does not restore the keyboard mode after the details view"
+fi
 # Plymouth leaves the active VT in K_OFF, where the kernel suppresses
 # Ctrl+Alt+Delete.  The halt helper must restore a normal keyboard mode on
 # the active console (-f is required to leave K_OFF).

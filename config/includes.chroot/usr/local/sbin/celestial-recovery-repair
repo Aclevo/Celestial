@@ -3,6 +3,7 @@
 #
 # usage: celestial-recovery-repair bootloader DEVICE
 #        celestial-recovery-repair filesystem DEVICE
+#        celestial-recovery-repair repair-filesystem DEVICE
 #        celestial-recovery-repair initramfs DEVICE
 #
 # The screen shows the device that celestial-recovery-target found and asks for
@@ -19,6 +20,12 @@ export PATH
 # The live session may export TMPDIR=/tmp/user/0, which does not exist inside
 # the installed target; update-grub and dracut then fail on mktemp.
 unset TMPDIR TMP TEMP
+
+# A user terminal or sudo can pass a per-user TMPDIR such as /tmp/user/0.
+# That directory does not exist inside the installed chroot, so update-grub
+# and dracut fail in mktemp. Use the plain /tmp for the helper and the chroot.
+TMPDIR=/tmp
+export TMPDIR
 
 TARGET=/usr/local/sbin/celestial-recovery-target
 ROOT=/run/celestial-recovery/target
@@ -99,6 +106,12 @@ cmd_bootloader() {
 	run chroot "$ROOT" update-grub || die "update-grub failed"
 	run chroot "$ROOT" grub-script-check /boot/grub/grub.cfg ||
 		die "the new grub.cfg does not parse"
+	# Check the entry for @ itself, not a snapshot or recovery entry that
+	# happens to mention a kernel.
+	if ! grep -Eq '^[[:space:]]*linux[[:space:]].*vmlinuz-.*rootflags=subvol=@([[:space:]]|$)' \
+		"$ROOT/boot/grub/grub.cfg"; then
+		die "the new grub.cfg has no Linux kernel boot entry; the system is still not bootable. Restore a snapshot or reinstall Celestial."
+	fi
 	ls -l "$ROOT/boot/grub/grub.cfg" || true
 	say "boot loader repaired"
 }
@@ -130,14 +143,61 @@ cmd_filesystem() {
 	fi
 }
 
+cmd_repair_filesystem() {
+	dev=$1
+	ensure_target "$dev"
+	"$TARGET" umount >/dev/null 2>&1 || true
+	say "target: installed system on $dev"
+	say "warning: btrfs check --repair can move files into lost+found"
+	say "running btrfs check --repair $dev (may take minutes; do not power off)"
+	repair_rc=0
+	run btrfs check --repair "$dev" || repair_rc=$?
+	if [ "$repair_rc" -ne 0 ]; then
+		# A nonzero exit can mean the tree was fixed but errors remain (for
+		# example unreadable checksum ranges). Check the kernel before saying
+		# @ is still unreadable.
+		say "btrfs check --repair reported errors (rc=$repair_rc); checking whether the kernel can read @"
+		out=$("$TARGET" top "$dev" ro) ||
+			die "btrfs check --repair failed and the disk cannot be mounted; @ may still be unreadable"
+		TOP=$(printf '%s\n' "$out" | sed -n 's/^TOP=//p' | head -1)
+		if [ -z "$TOP" ] || ! ls -1 "$TOP/@/etc" >/dev/null 2>&1 ||
+			! ls -1 "$TOP/@/boot" >/dev/null 2>&1; then
+			"$TARGET" umount >/dev/null 2>&1 || true
+			die "btrfs check --repair failed; @ may still be unreadable"
+		fi
+		"$TARGET" umount >/dev/null 2>&1 || true
+		die "btrfs check --repair reported errors (rc=$repair_rc), but the kernel can read @; check /lost+found and restore a snapshot if needed"
+	fi
+	# btrfs check can exit 0 while the kernel still returns EIO for @ when it
+	# could not fix a damaged tree block. Check readability through the kernel
+	# before reporting success.
+	say "checking that the kernel can read @"
+	out=$("$TARGET" top "$dev" ro) ||
+		die "btrfs check --repair ran, but the disk cannot be mounted; no repair confirmed"
+	TOP=$(printf '%s\n' "$out" | sed -n 's/^TOP=//p' | head -1)
+	if [ -z "$TOP" ] || ! ls -1 "$TOP/@/etc" >/dev/null 2>&1 ||
+		! ls -1 "$TOP/@/boot" >/dev/null 2>&1; then
+		"$TARGET" umount >/dev/null 2>&1 || true
+		die "btrfs check --repair returned 0, but the kernel still cannot read @ (I/O error); no repair confirmed"
+	fi
+	"$TARGET" umount >/dev/null 2>&1 || true
+	say "btrfs check --repair finished and the kernel can read @"
+	say "check /lost+found for files that moved there"
+}
+
 cmd_initramfs() {
 	dev=$1
 	mount_root "$dev"
 	trap unmount_root EXIT
+	# With no kernel there is nothing to rebuild; do not print "rebuilt".
+	if ! ls "$ROOT"/boot/vmlinuz-* >/dev/null 2>&1; then
+		die "no kernel image under /boot in $dev; nothing to rebuild. Restore a snapshot with a kernel or reinstall Celestial."
+	fi
 	say "rebuilding the initramfs for every installed kernel with dracut"
 	if [ -x "$ROOT/usr/local/sbin/celestial-initramfs" ]; then
 		run chroot "$ROOT" /usr/local/sbin/celestial-initramfs || die "celestial-initramfs failed"
 	elif chroot "$ROOT" sh -c 'command -v dracut >/dev/null 2>&1'; then
+		built=0
 		for dir in "$ROOT"/lib/modules/*; do
 			[ -d "$dir" ] || continue
 			kver=${dir##*/}
@@ -151,6 +211,7 @@ cmd_initramfs() {
 			chmod 0600 "$ROOT$tmp"
 			mv -f "$ROOT$tmp" "$ROOT/boot/initrd.img-$kver"
 		done
+		[ "$built" -gt 0 ] || die "no installed kernel matches /lib/modules; nothing was rebuilt"
 	elif chroot "$ROOT" sh -c 'command -v update-initramfs >/dev/null 2>&1'; then
 		# Older 5.3.0 installs predate dracut and carry initramfs-tools.
 		run chroot "$ROOT" update-initramfs -u -k all || die "update-initramfs failed"
@@ -164,6 +225,7 @@ cmd_initramfs() {
 case ${1:-} in
 bootloader) shift; cmd_bootloader "${1:?usage: repair bootloader DEVICE}" ;;
 filesystem) shift; cmd_filesystem "${1:?usage: repair filesystem DEVICE}" ;;
+repair-filesystem) shift; cmd_repair_filesystem "${1:?usage: repair repair-filesystem DEVICE}" ;;
 initramfs) shift; cmd_initramfs "${1:?usage: repair initramfs DEVICE}" ;;
-*) die "usage: $0 bootloader|filesystem|initramfs DEVICE" ;;
+*) die "usage: $0 bootloader|filesystem|repair-filesystem|initramfs DEVICE" ;;
 esac

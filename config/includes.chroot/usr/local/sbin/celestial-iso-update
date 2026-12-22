@@ -1071,6 +1071,46 @@ def _write_json_durable(path, data):
     _fsync_dir(os.path.dirname(path))
 
 
+def read_journal(root):
+    """Return the update journal, or None when there is none or it is unreadable."""
+    path = os.path.join(root, JOURNAL_REL)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_journal(root, source, installed_info, snapshot, state_path, **extra):
+    """Write a durable in-progress journal for the update."""
+    path = os.path.join(root, JOURNAL_REL)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    payload = {
+        "format": 1,
+        "status": "in-progress",
+        "from_version": installed_info.get("version", "?"),
+        "to_version": source["version"]["version"],
+        "source": source.get("display", ""),
+        "snapshot": str(snapshot),
+        "state_file": os.path.relpath(state_path, root),
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    payload.update(extra)
+    _write_json_durable(path, payload)
+    return payload
+
+
+def clear_journal(root):
+    """Remove the update journal durably."""
+    path = os.path.join(root, JOURNAL_REL)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return
+    _fsync_dir(os.path.dirname(path))
+
+
 def recover_interrupted_update(root):
     """Undo an ISO update that was killed before it finished."""
     journal_path = os.path.join(root, JOURNAL_REL)
@@ -1081,7 +1121,13 @@ def recover_interrupted_update(root):
             data = json.load(fh)
     except (OSError, json.JSONDecodeError) as exc:
         die(f"cannot read interrupted-update journal {journal_path}: {exc}")
-    if not isinstance(data, dict) or not isinstance(data.get("changes"), list):
+    if not isinstance(data, dict):
+        die(f"bad interrupted-update journal: {journal_path}")
+    if "changes" not in data:
+        # A status-only journal records no file changes; there is nothing to undo.
+        clear_journal(root)
+        return
+    if not isinstance(data.get("changes"), list):
         die(f"bad interrupted-update journal: {journal_path}")
     snapshot = data.get("snapshot", "?")
     prev_ver = data.get("previous_version", "?")
@@ -1242,15 +1288,18 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
         # Backups must be durable before the journal points at them.
         _fsync_dir(backup_dir)
         _fsync_dir(state_dir)
-        _write_json_durable(journal_path, {
-            "format": 1,
-            "previous_version": installed_info["version"],
-            "version": source["version"]["version"],
-            "snapshot": snapshot,
-            "backup_dir": backup_dir,
-            "changes": changes,
-            "temps": temps,
-        })
+        write_journal(
+            root,
+            source,
+            installed_info,
+            snapshot,
+            os.path.join(root, STATE_REL),
+            previous_version=installed_info["version"],
+            version=source["version"]["version"],
+            backup_dir=backup_dir,
+            changes=changes,
+            temps=temps,
+        )
 
         dirty_dirs = set()
         for rel in plan["added"] + plan["replaced"]:
@@ -1301,9 +1350,9 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
             os.fsync(fh.fileno())
         os.replace(tmp_state, state_path)
         _fsync_dir(state_dir)
-        os.unlink(journal_path)
-        _fsync_dir(state_dir)
+        clear_journal(root)
         shutil.rmtree(backup_dir, ignore_errors=True)
+        _fsync_dir(state_dir)
     except BaseException as exc:
         restored = True
         try:
@@ -1318,9 +1367,7 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
                 tmp_path = os.path.join(root, tmp_rel)
                 if os.path.isfile(tmp_path) or os.path.islink(tmp_path):
                     os.unlink(tmp_path)
-            if os.path.exists(journal_path):
-                os.unlink(journal_path)
-                _fsync_dir(state_dir)
+            clear_journal(root)
             shutil.rmtree(backup_dir, ignore_errors=True)
             _fsync_dir(state_dir)
         print(
@@ -1328,11 +1375,13 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
             file=sys.stderr,
         )
         if restored:
+            clear_journal(root)
             print("celestial-iso-update: changed files were restored from backup",
                   file=sys.stderr)
         else:
             print("celestial-iso-update: WARNING: backup restore was incomplete; "
-                  f"journal kept at /{JOURNAL_REL}", file=sys.stderr)
+                  f"journal kept at /{JOURNAL_REL}; the journal is kept for the next boot",
+                  file=sys.stderr)
             print(
                 f"celestial-iso-update: backup copies are kept at {backup_dir}",
                 file=sys.stderr,
@@ -1345,7 +1394,6 @@ def apply_plan(plan, stage, root, target, source, installed_info, force=False):
         if restored:
             shutil.rmtree(backup_dir, ignore_errors=True)
         raise SystemExit(1)
-        shutil.rmtree(backup_dir, ignore_errors=True)
     finally:
         for sig, handler in old_handlers.items():
             try:

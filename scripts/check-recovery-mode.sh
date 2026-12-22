@@ -252,6 +252,9 @@ f = Fake()
 mod.Recovery.start_installer(f)
 assert not os.path.exists(marker)
 assert f.page == 'progress'
+assert f.busy is True
+mod.Recovery.installer_done(f, 1)
+assert f.busy is False
 PY
 then
 	pass "the reinstall cancelled path returns to Recovery Options without a reboot"
@@ -405,6 +408,124 @@ else
 	fail "Refresh Celestial screen flow is not handled"
 	cat "$tmp/refresh-test.err" 2>/dev/null
 fi
+# Drive key handling and the busy guards without a display: an empty key
+# name used to crash on the numeric shortcut test, and Escape could hide a
+# running task while its helper kept writing to the disk.
+if python3 - "$tmp/celestial-recovery" <<'PY' 2>"$tmp/keys-test.err"
+import importlib.machinery
+import importlib.util
+import sys
+import types
+
+gi = types.ModuleType('gi')
+gi.require_version = lambda *a, **k: None
+repo = types.ModuleType('gi.repository')
+
+class Stub:
+    def __getattr__(self, name):
+        return Stub()
+    def __call__(self, *a, **k):
+        return Stub()
+
+for name in ('Gtk', 'Gdk', 'Gio', 'GLib', 'Pango', 'Vte'):
+    setattr(repo, name, Stub())
+gi.repository = repo
+sys.modules['gi'] = gi
+sys.modules['gi.repository'] = repo
+
+loader = importlib.machinery.SourceFileLoader('rec', sys.argv[1])
+spec = importlib.util.spec_from_loader('rec', loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+mod.Gdk.keyval_name = lambda v: v or ''
+
+class Event:
+    def __init__(self, keyval):
+        self.keyval = keyval
+
+class Stack:
+    def __init__(self, page):
+        self.page = page
+    def get_visible_child_name(self):
+        return self.page
+
+class Fake:
+    def __init__(self, page='home'):
+        self.page = page
+        self.stack = Stack(page)
+        self.busy = False
+        self.tiles = []
+        self.powered = []
+        self.progs = []
+        self.reboot_after = False
+        self.prog_back_page = 'trouble'
+    def show(self, name):
+        self.page = name
+        self.stack.page = name
+    def on_tile(self, btn, key):
+        self.tiles.append(key)
+    def power(self, what):
+        self.powered.append(what)
+
+# Empty key names are not numeric shortcuts and must not raise.
+f = Fake('home')
+assert mod.Recovery.on_key(f, None, Event('')) is False
+assert f.tiles == [], f.tiles
+f = Fake('trouble')
+assert mod.Recovery.on_key(f, None, Event('')) is False
+assert f.tiles == [], f.tiles
+# Valid number keys still choose the tile.
+f = Fake('home')
+assert mod.Recovery.on_key(f, None, Event('2')) is True
+assert f.tiles == ['device'], f.tiles
+f = Fake('trouble')
+assert mod.Recovery.on_key(f, None, Event('9')) is True
+assert f.tiles == ['health'], f.tiles
+
+# Escape and all other keys are ignored while a task runs.
+f = Fake('progress')
+f.busy = True
+for key in ('Escape', '1', 'r', ''):
+    assert mod.Recovery.on_key(f, None, Event(key)) is True
+    assert f.page == 'progress', (key, f.page)
+assert f.tiles == []
+
+# Restart and close are refused while a task runs.
+calls = []
+mod.child_proc = lambda argv, timeout=0: calls.append(argv) or ''
+mod.Recovery.on_tile(f, None, 'restart')
+assert f.powered == [], f.powered
+f.powered = []
+f.busy = False
+mod.Recovery.on_tile(f, None, 'restart')
+assert f.powered == ['reboot'], f.powered
+f.busy = True
+mod.Recovery.power(f, 'reboot')
+assert calls == [], calls
+assert mod.Recovery.on_close(f) is True
+assert calls == [], calls
+f.busy = False
+assert mod.Recovery.on_close(f) is False
+assert len(calls) == 1, calls
+
+# The progress button does nothing while a task is still running.
+f = Fake('progress')
+f.busy = True
+f.reboot_after = True
+f.powered = []
+mod.Recovery.progress_clicked(f)
+assert f.powered == [], f.powered
+assert f.page == 'progress', f.page
+f.busy = False
+mod.Recovery.progress_clicked(f)
+assert f.powered == ['reboot'], f.powered
+PY
+then
+	pass "keys, Escape and the buttons are blocked while a task runs"
+else
+	fail "keys or buttons while a task runs are not handled"
+	cat "$tmp/keys-test.err" 2>/dev/null
+fi
 for helper in /usr/local/bin/celestial-health-report \
 	/usr/local/sbin/celestial-recovery-target \
 	/usr/local/sbin/celestial-recovery-repair \
@@ -434,6 +555,17 @@ if python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys
 else
 	fail "celestial-refresh does not compile"
 fi
+repair=$(cat_of /usr/local/sbin/celestial-recovery-repair)
+for needle in 'TMPDIR=/tmp' 'no kernel image under /boot' \
+	'has no Linux kernel boot entry' 'no installed kernel matches /lib/modules'; do
+	printf '%s' "$repair" | grep -Fq -- "$needle" &&
+		pass "the repair helper handles '$needle'" ||
+		fail "the repair helper does not handle '$needle'"
+done
+initramfs=$(cat_of /usr/local/sbin/celestial-initramfs)
+printf '%s' "$initramfs" | grep -Fq 'export TMPDIR=/tmp' &&
+	pass "the initramfs helper falls back from a missing TMPDIR" ||
+	fail "the initramfs helper does not guard TMPDIR"
 refresh=$(cat_of /usr/local/sbin/celestial-refresh)
 for needle in \
 	'@.refresh-new-' "'btrfs', 'subvolume', 'snapshot'" 'before refresh' \
@@ -515,11 +647,20 @@ for needle in 'grub-install' 'update-grub' 'dracut' 'celestial-initramfs' \
 		pass "the repair helper handles '$needle'" ||
 		fail "the repair helper does not handle '$needle'"
 done
-# The words "btrfs check --repair" appear in a comment on purpose; what must
-# not exist is a line that runs it.
-printf '%s' "$repair" | grep -qE '^[[:space:]]*(run )?btrfs check --repair' &&
-	fail "the repair helper runs btrfs check --repair" ||
-	pass "the repair helper runs no destructive btrfs check --repair"
+# btrfs check --repair is only in the explicit repair-filesystem command, has
+# a strong lost+found warning, and must confirm that the kernel can read @.
+printf '%s' "$repair" | grep -Fq -- 'repair-filesystem)' &&
+	pass "the repair helper has an explicit repair-filesystem command" ||
+	fail "the repair helper has no explicit repair-filesystem command"
+printf '%s' "$repair" | grep -Fq -- 'can move files into lost+found' &&
+	pass "the repair helper warns that files can move to lost+found" ||
+	fail "the repair helper has no lost+found warning"
+printf '%s' "$repair" | grep -Fq -- 'kernel still cannot read @' &&
+	pass "the repair helper refuses to claim success on kernel EIO" ||
+	fail "the repair helper can claim success when the kernel still returns EIO"
+printf '%s' "$ui" | grep -Fq -- "== 'REPAIR'" &&
+	pass "the recovery screen requires the typed word REPAIR" ||
+	fail "the recovery screen does not require a typed confirmation word"
 
 rollback=$(cat_of /usr/local/sbin/celestial-snapshot-rollback)
 printf '%s' "$rollback" | grep -q -- '--top' &&
@@ -596,6 +737,16 @@ printf '%s' "$hardware" | grep -Fq -- 'celestial-memtest' &&
 printf '%s' "$target" | grep -Fq -- '@recovery' &&
 	pass "the target helper allows recovery on the installed disk" ||
 	fail "the target helper does not handle @recovery boot"
+printf '%s' "$target" | grep -Fq -- 'usr/local/sbin/celestial-recovery-target' &&
+	pass "the target helper finds a Celestial root without /etc" ||
+	fail "the target helper requires /etc to find a Celestial root"
+printf '%s' "$target" | grep -Fq -- 'has_celestial_snapshot' &&
+	pass "the target helper accepts a top level with @ missing and a snapshot present" ||
+	fail "the target helper cannot accept a top level with @ missing"
+rollback=$(cat_of /usr/local/sbin/celestial-snapshot-rollback)
+printf '%s' "$rollback" | grep -Fq -- 'HAD_OLD=0' &&
+	pass "rollback can create a missing @ from a snapshot" ||
+	fail "rollback refuses when @ is missing"
 
 # ---- the boot entries -----------------------------------------------------
 entries=$(grep -cE '^[[:space:]]*append[[:space:]].*celestial\.recovery=1' \

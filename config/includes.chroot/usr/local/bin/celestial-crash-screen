@@ -135,6 +135,19 @@ def system_state():
     return "unknown"
 
 
+EARLY_COUNT = "/var/log/celestial-bootguard/early-crash-count"
+
+
+def early_crash_count():
+    """Count from the dracut early-boot counter; 0 when it is absent."""
+    try:
+        with open(EARLY_COUNT, encoding="ascii", errors="ignore") as fh:
+            raw = fh.read().strip()
+        return int(raw) if raw.isdigit() else 0
+    except OSError:
+        return 0
+
+
 def failed_units():
     _, out = run_cmd(["/usr/bin/systemctl", "--failed", "--no-legend",
                       "--plain"], timeout=5)
@@ -230,6 +243,7 @@ def build_state(args):
     url = cr.help_url(stop_code, args.help_url)
     journal = journal_tail(40) if not args.no_journal else []
 
+    early = early_crash_count()
     lines = []
     if args.details:
         lines.extend(args.details.splitlines())
@@ -243,6 +257,7 @@ def build_state(args):
         "Kernel: %s" % kernel,
         "Hostname: %s" % hostname,
         "Help: %s" % url,
+        "Early crashes before userspace: %d" % early,
         "",
         "Failed units:",
     ])
@@ -270,6 +285,7 @@ def build_state(args):
         "timestamp": now,
         "kernel": kernel,
         "hostname": hostname,
+        "early_crash_count": early,
         "details_lines": lines,
         "details_text": "\n".join(lines),
         "scroll": 0,
@@ -282,6 +298,13 @@ def build_state(args):
         if saved:
             print("celestial-crash-screen: report saved to %s" % saved,
                   flush=True)
+        elif not cr.is_live():
+            # A silent failure hides a full or broken log file system from the
+            # person who needs the report. Say it on stderr; the service keeps
+            # stderr in the journal.
+            print("celestial-crash-screen: warning: cannot write the crash "
+                  "report to %s" % cr.REPORT_DIR,
+                  file=sys.stderr, flush=True)
     return state
 
 
@@ -481,6 +504,10 @@ def render_main(state, width, height):
     meta = "%s  ·  kernel %s" % (state["hostname"], state["kernel"])
     d.text((p.x(1208), p.y(56)), meta, font=p.font("regular", 12),
            fill=MUTED, anchor="ra")
+    if state.get("early_crash_count", 0) > 0:
+        d.text((p.x(1208), p.y(78)),
+               "Early crashes: %d" % state["early_crash_count"],
+               font=p.font("regular", 12), fill=YELLOW, anchor="ra")
 
     draw_sad_face(img, d, p, p.x(176), p.y(278), p.S(76))
 

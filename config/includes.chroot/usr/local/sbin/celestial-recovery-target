@@ -79,47 +79,63 @@ on_live_disk() { # on_live_disk DEVICE
 }
 
 is_celestial_root() { # is_celestial_root PATH-TO-ROOT-OF-@
-	# A damaged root can have no /etc/fstab (it may be the fault this disk
-	# needs recovery for). The Celestial os-release ID plus one of the
-	# Celestial markers is enough to tell it from another system. The ID is
-	# read from /usr/lib/os-release too, because /etc/os-release is a symlink
-	# into it and /etc may be damaged.
-	grep -q '^ID=celestial' "$1/etc/os-release" 2>/dev/null ||
-		grep -q '^ID=celestial' "$1/usr/lib/os-release" 2>/dev/null ||
-		return 1
-	[ -f "$1/etc/fstab" ] || [ -d "$1/etc/celestial" ] || return 1
-	return 0
+	# A Celestial root is recognised by its os-release ID plus a marker, even
+	# when /etc is damaged. The recovery tools in /usr are a second marker that
+	# does not depend on /etc.
+	if grep -q '^ID=celestial' "$1/etc/os-release" 2>/dev/null ||
+		grep -q '^ID=celestial' "$1/usr/lib/os-release" 2>/dev/null; then
+		if [ -f "$1/etc/fstab" ] || [ -d "$1/etc/celestial" ]; then
+			return 0
+		fi
+	fi
+	[ -x "$1/usr/local/sbin/celestial-recovery-target" ] &&
+		[ -d "$1/usr/lib/celestial" ]
 }
 
-is_celestial_top() { # is_celestial_top PATH-TO-BTRFS-TOP-LEVEL
-	# A normal disk carries the Celestial marker on @.
-	is_celestial_root "$1/@" && return 0
-	# A damaged disk whose @ was removed, or whose /etc was destroyed, still
-	# keeps its snapshots or its installed @recovery copy. Either one proves
-	# this is a Celestial disk and lets recovery restore the root.
-	for _snap in "$1"/@snapshots/[0-9]*/snapshot; do
-		[ -d "$_snap" ] || continue
-		is_celestial_root "$_snap" && return 0
-	done
-	if [ -f "$1/@recovery/vmlinuz" ] && [ -f "$1/@recovery/initrd.img" ] &&
-		[ -d "$1/@recovery/live" ]; then
-		return 0
-	fi
-	# A crash between the two rollback renames can leave @ missing, with the
-	# completed target at @.rollback-new-* and the rollback journal present.
-	# The target must still be found so recovery can finish that swap.
-	_j="$1/@.rollback-journal"
-	[ -f "$_j" ] || return 1
-	_n=$(sed -n 's/^new=//p' "$_j" | head -1)
-	case $_n in '' | */* | *..*) return 1 ;; @.rollback-new-*) ;; *) return 1 ;; esac
-	is_celestial_root "$1/$_n"
-}
 has_boot_pair() { # has_boot_pair SNAPSHOT_DIR - one non-empty kernel with its own initrd
 	for _k in "$1"/boot/vmlinuz-*; do
 		[ -s "$_k" ] || continue
 		_v=${_k##*/vmlinuz-}
 		[ -s "$1/boot/initrd.img-$_v" ] && return 0
 	done
+	return 1
+}
+
+has_celestial_snapshot() { # has_celestial_snapshot TOP
+	[ -d "$1/@snapshots" ] || return 1
+	for _s in "$1"/@snapshots/[0-9]*/snapshot; do
+		[ -d "$_s" ] || continue
+		[ -d "$_s/etc/celestial" ] || continue
+		[ -x "$_s/usr/local/sbin/celestial-recovery-target" ] && return 0
+	done
+	return 1
+}
+
+is_celestial_top() { # is_celestial_top PATH-TO-BTRFS-TOP-LEVEL
+	# A normal disk carries the Celestial marker on @.
+	is_celestial_root "$1/@" && return 0
+	# A damaged disk whose @ was removed or destroyed can still be identified
+	# by its marked snapshots or its installed @recovery image.
+	for _snap in "$1"/@snapshots/[0-9]*/snapshot; do
+		[ -d "$_snap" ] || continue
+		is_celestial_root "$_snap" && return 0
+	done
+	# A crash between the two rollback renames can leave @ missing, with the
+	# completed target at @.rollback-new-* and the rollback journal present.
+	_j="$1/@.rollback-journal"
+	if [ -f "$_j" ]; then
+		_n=$(sed -n 's/^new=//p' "$_j" | head -1)
+		case $_n in '' | */* | *..*) return 1 ;; @.rollback-new-*) ;; *) return 1 ;; esac
+		is_celestial_root "$1/$_n" && return 0
+	fi
+	if [ -f "$1/@recovery/vmlinuz" ] && [ -f "$1/@recovery/initrd.img" ] &&
+		[ -d "$1/@recovery/live" ]; then
+		return 0
+	fi
+	if [ -e "$1/@recovery/vmlinuz" ] && command -v has_celestial_snapshot >/dev/null 2>&1 &&
+		has_celestial_snapshot "$1"; then
+		return 0
+	fi
 	return 1
 }
 
@@ -158,7 +174,13 @@ ensure_target() { # ensure_target DEVICE - refuse anything "find" would not offe
 }
 
 cmd_find() {
-	mkdir -p "$BASE"
+	mkdir -p "$BASE" /run/lock
+	# A second scan (another screen or a repeated "Check again") would remove
+	# the other scan's probe mounts and could report the disk as missing.
+	exec 9>/run/lock/celestial-recovery-find.lock
+	if command -v flock >/dev/null 2>&1; then
+		flock -w 300 9 || die "another disk scan is still running"
+	fi
 	clean_probes
 	live=$(live_device)
 	if [ -n "$live" ]; then
@@ -202,6 +224,16 @@ cmd_find() {
 			fi
 			continue
 		fi
+		if ls -1 "$tmp" 2>/dev/null | grep -qx '@' &&
+			! is_celestial_root "$tmp/@"; then
+			say "warning: @ on $dev is damaged or incomplete; restore a snapshot to fix it"
+		elif [ -d "$tmp/@/boot" ] && ! ls -1 "$tmp/@/boot" >/dev/null 2>&1; then
+			say "warning: @ on $dev has damaged metadata; restore a snapshot if needed"
+		fi
+		if ls -1 "$tmp" 2>/dev/null | grep -qx '@snapshots' &&
+			! ls -1 "$tmp/@snapshots" >/dev/null 2>&1; then
+			say "warning: @snapshots on $dev has damaged metadata; snapshots cannot be listed; use file-system repair"
+		fi
 		if [ -d "$tmp/@" ]; then
 			_root="$tmp/@"
 		else
@@ -214,11 +246,21 @@ cmd_find() {
 		for d in "$tmp"/@snapshots/[0-9]*; do
 			[ -f "$d/info.xml" ] && snaps=$((snaps + 1))
 		done
+		early=0
+		_early_file=$tmp/@log/celestial-bootguard/early-crash-count
+		if [ -r "$_early_file" ]; then
+			_e=$(cat "$_early_file" 2>/dev/null || true)
+			case $_e in '' | *[!0-9]*) ;; *) early=$_e ;; esac
+		fi
+		if [ "$early" -gt 0 ]; then
+			say "early crash counter on $dev: $early boot(s) did not reach a good boot"
+		fi
 		printf 'TARGET=%s\n' "$dev"
 		printf 'UUID=%s\n' "$(lsblk -no UUID "$dev" 2>/dev/null | head -1)"
 		printf 'DISK=%s\n' "$(disk_of "$dev")"
 		printf 'KERNEL=%s\n' "${kernel:-unknown}"
 		printf 'SNAPSHOTS=%s\n' "$snaps"
+		printf 'EARLY_CRASHES=%s\n' "$early"
 		printf 'AVAIL=%s\n' "$(df -h --output=avail "$tmp" 2>/dev/null | tail -1 | tr -d ' ')"
 		printf 'END\n'
 		if [ "$own" = 1 ]; then
@@ -243,6 +285,16 @@ cmd_snapshots() {
 	trap 'umount "$tmp" 2>/dev/null || umount -l "$tmp" 2>/dev/null || true; rmdir "$tmp" 2>/dev/null || true' EXIT
 	mount -o ro,subvolid=5 "$dev" "$tmp" || die "cannot mount $dev read-only"
 	is_celestial_top "$tmp" || die "$dev does not hold a Celestial system"
+	if ls -1 "$tmp" 2>/dev/null | grep -qx '@' &&
+		! is_celestial_root "$tmp/@"; then
+		say "warning: @ on $dev is damaged or incomplete; restore a snapshot to fix it"
+	elif [ -d "$tmp/@/boot" ] && ! ls -1 "$tmp/@/boot" >/dev/null 2>&1; then
+		say "warning: @ on $dev has damaged metadata; restore a snapshot if needed"
+	fi
+	if ls -1 "$tmp" 2>/dev/null | grep -qx '@snapshots' &&
+		! ls -1 "$tmp/@snapshots" >/dev/null 2>&1; then
+		die "$dev has a damaged @snapshots subvolume; snapshots cannot be listed; use file-system repair"
+	fi
 	[ -d "$tmp/@snapshots" ] || die "$dev has no @snapshots subvolume"
 	for num in $(ls -1 "$tmp/@snapshots" 2>/dev/null | grep -E '^[0-9]+$' | sort -n); do
 		dir=$tmp/@snapshots/$num
@@ -258,7 +310,14 @@ cmd_snapshots() {
 		restorable=no
 		if [ -d "$snap/etc" ] && has_boot_pair "$snap" &&
 			[ "$(btrfs property get -t s "$snap" ro 2>/dev/null || true)" = "ro=true" ]; then
-			restorable=yes
+			for k in "$snap"/boot/vmlinuz-*; do
+				[ -f "$k" ] || continue
+				kver=${k##*/vmlinuz-}
+				if [ -f "$snap/boot/initrd.img-$kver" ]; then
+					restorable=yes
+					break
+				fi
+			done
 		fi
 		printf 'NUM=%s\n' "$num"
 		printf 'DATE=%s\n' "${date:-unknown}"
@@ -349,6 +408,10 @@ cmd_rollback() {
 		else
 			say "warning: cannot clear the one-shot boot entry"
 		fi
+		for v in recordfail celestial_recordfail_count celestial_prev_fail_count; do
+			grub-editenv "$TOP/@/boot/grub/grubenv" unset "$v" \
+				>/dev/null 2>&1 || true
+		done
 	fi
 	printf 'ROLLBACK=%s\n' "$num"
 }

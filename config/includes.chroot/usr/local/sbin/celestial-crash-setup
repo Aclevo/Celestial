@@ -57,9 +57,10 @@ set_kernel() { # set_kernel KVER
 
 # The modules the crash kernel needs to find the disk, save the log and read
 # the keyboard. Paths are as modules.dep names them (under $MODDIR).
-MODULES_BASE="
 # libcrc32c has a soft dependency on the crc32c crypto algorithm, which the
-# kernel cannot request_module() in the crash initrd.
+# kernel cannot request_module() in the crash initrd. Keep comments outside
+# MODULES_BASE: the list is word-split on the command line.
+MODULES_BASE="
 kernel/crypto/crc32c_generic.ko.xz
 kernel/arch/x86/crypto/crc32c-intel.ko.xz
 kernel/fs/btrfs/btrfs.ko.xz
@@ -156,6 +157,31 @@ lib_paths() {
 cache_paths() { # cache_paths KVER
 	CACHE_IMG=$CACHEDIR/initrd-$1.img
 	CACHE_KEY=$CACHEDIR/initrd-$1.key
+}
+
+# A saved image is usable only when its key matches the current build inputs,
+# it was built for this kernel version, and the file bytes still match the
+# sha256 recorded when it was saved. The old one-line key format is rejected
+# so an image from an older build is rebuilt once.
+cache_valid() { # cache_valid EXPECTED_KEY
+	[ ! -L "$CACHEDIR" ] || return 1
+	[ -s "$CACHE_IMG" ] || return 1
+	[ -r "$CACHE_KEY" ] || return 1
+	saved_key=
+	saved_kver=
+	saved_img=
+	while IFS='=' read -r k v; do
+		case $k in
+		key) saved_key=$v ;;
+		kver) saved_kver=$v ;;
+		img) saved_img=$v ;;
+		esac
+	done <"$CACHE_KEY"
+	[ "$saved_key" = "$1" ] || return 1
+	[ "$saved_kver" = "$KVER" ] || return 1
+	[ -n "$saved_img" ] || return 1
+	actual_img=$(sha256sum "$CACHE_IMG" 2>/dev/null | cut -d' ' -f1)
+	[ -n "$actual_img" ] && [ "$saved_img" = "$actual_img" ]
 }
 
 # Hash of everything the saved initrd and its load depend on. The key changes
@@ -275,6 +301,10 @@ save_built() { # save_built BUILT KEY
 	built=$1
 	key=$2
 	cache_paths "$KVER"
+	if [ -L "$CACHEDIR" ]; then
+		echo "celestial-crash: warning: cache directory $CACHEDIR is a symlink; not using it" >&2
+		return 1
+	fi
 	if ! mkdir -p "$CACHEDIR" 2>/dev/null; then
 		return 1
 	fi
@@ -284,8 +314,14 @@ save_built() { # save_built BUILT KEY
 		rm -f "$tmp"
 		return 1
 	fi
+	imgsig=$(sha256sum "$CACHE_IMG" 2>/dev/null | cut -d' ' -f1)
+	if [ -z "$imgsig" ]; then
+		rm -f "$CACHE_IMG"
+		return 1
+	fi
 	ktmp=$CACHEDIR/.initrd-$KVER.key.tmp.$$
-	if ! printf '%s\n' "$key" >"$ktmp" || ! mv -f "$ktmp" "$CACHE_KEY"; then
+	if ! printf 'key=%s\nkver=%s\nimg=%s\n' "$key" "$KVER" "$imgsig" >"$ktmp" ||
+		! mv -f "$ktmp" "$CACHE_KEY"; then
 		rm -f "$ktmp"
 		return 1
 	fi
@@ -324,8 +360,7 @@ preload() {
 	cache_paths "$KVER"
 	out=$RUNDIR/initrd.img
 	use_saved=no
-	if [ -s "$CACHE_IMG" ] &&
-		[ "$(cat "$CACHE_KEY" 2>/dev/null || true)" = "$key" ]; then
+	if cache_valid "$key"; then
 		out=$CACHE_IMG
 		use_saved=yes
 		say "using saved crash initrd $CACHE_IMG"
@@ -396,7 +431,20 @@ cache-key)
 	fi
 	cache_key
 	;;
+check-saved)
+	if [ $# -ge 2 ] && [ -n "$2" ]; then
+		set_kernel "$2"
+	fi
+	[ -f "$KERNEL" ] || die "no $KERNEL"
+	key=$(cache_key)
+	cache_paths "$KVER"
+	if cache_valid "$key"; then
+		say "saved crash initrd for $KVER is current and intact"
+	else
+		die "saved crash initrd for $KVER is missing, stale or damaged"
+	fi
+	;;
 *)
-	die "usage: celestial-crash-setup [preload|build-initrd OUT|build-saved [KVER]|cache-key [KVER]]"
+	die "usage: celestial-crash-setup [preload|build-initrd OUT|build-saved [KVER]|cache-key [KVER]|check-saved [KVER]]"
 	;;
 esac

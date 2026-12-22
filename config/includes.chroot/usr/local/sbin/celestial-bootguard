@@ -27,6 +27,9 @@ STATE=${CELESTIAL_BOOTGUARD_STATE:-/var/log/celestial-bootguard/state}
 STATE_DIR=${STATE%/*}
 GRUBENV=${CELESTIAL_GRUBENV:-/boot/grub/grubenv}
 GRUBCFG=${CELESTIAL_GRUBCFG:-/boot/grub/grub.cfg}
+ISO_JOURNAL=/var/lib/celestial/iso-update.journal.json
+EARLY_COUNT=/var/log/celestial-bootguard/early-crash-count
+EARLY_BOOT=/var/log/celestial-bootguard/early-crash-boot-id
 SNAPSHOTS=${CELESTIAL_SNAPSHOTS_DIR:-/.snapshots}
 RECOVERY_ID=celestial-recovery
 MAX_FAILED=2
@@ -125,6 +128,22 @@ EOF
 		rm -f "$tmp"
 		return 1
 	}
+}
+
+early_crash_count() {
+	n=0
+	if [ -r "$EARLY_COUNT" ]; then
+		raw=$(cat "$EARLY_COUNT" 2>/dev/null || true)
+		case $raw in
+		'' | *[!0-9]*) n=0 ;;
+		*) n=$raw ;;
+		esac
+	fi
+	printf '%s\n' "$n"
+}
+
+clear_early_count() {
+	rm -f "$EARLY_COUNT" "$EARLY_BOOT" 2>/dev/null || true
 }
 
 in_list() { # in_list ITEM "LIST"
@@ -392,6 +411,16 @@ write_notice() {
 
 # ---------------------------------------------------------------- commands
 
+check_iso_journal() {
+	[ -r "$ISO_JOURNAL" ] || return 0
+	_snap=$(sed -n 's/.*"snapshot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ISO_JOURNAL" | head -1)
+	_from=$(sed -n 's/.*"from_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ISO_JOURNAL" | head -1)
+	_to=$(sed -n 's/.*"to_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ISO_JOURNAL" | head -1)
+	_msg="Incomplete ISO update${_from:+ $_from}${_to:+ to $_to} was interrupted. Snapshot ${_snap:-unknown} is the rollback point. Restore it from Celestial Recovery, or run celestial-iso-update again."
+	log "$_msg"
+	write_notice "$_msg"
+}
+
 cmd_record() {
 	ROOT_SUBVOL=$(root_subvol)
 	ROOT_SNAP=$(snapshot_number_of_root "$ROOT_SUBVOL")
@@ -400,6 +429,7 @@ cmd_record() {
 	if is_live || is_recovery; then
 		exit 0
 	fi
+	check_iso_journal
 	if [ "$ROOT_SUBVOL" != "@" ] && [ -z "$ROOT_SNAP" ]; then
 		log "root is '${ROOT_SUBVOL:-unknown}', not @ or a snapshot; skipping"
 		exit 0
@@ -425,6 +455,7 @@ cmd_record() {
 		S_ARMED=0
 		S_BOOT_ID=$cur_boot_id
 		save_state || true
+		clear_early_count
 		log "safe mode boot: boot counter reset, next_entry cleared"
 		exit 0
 	fi
@@ -517,7 +548,11 @@ cmd_record() {
 	S_PENDING_ROOT="@"
 	S_BOOT_ID=$cur_boot_id
 	save_state || log "cannot write $STATE"
-	log "boot recorded on @: attempt=$S_ATTEMPTS last_good_snapshot=${S_LAST_GOOD:-none}"
+	early=$(early_crash_count)
+	log "boot recorded on @: attempt=$S_ATTEMPTS last_good_snapshot=${S_LAST_GOOD:-none} early_crash_count=$early"
+	if [ "$early" -gt 1 ]; then
+		log "$((early - 1)) earlier boot(s) did not reach userspace"
+	fi
 }
 
 has_live_session() {
@@ -536,6 +571,25 @@ has_live_session() {
 	return 1
 }
 
+has_login_screen() {
+	# Reaching the display manager's greeter is a successful boot too.
+	# Installed Celestial does not log in automatically: a machine that
+	# waits at the login screen until the next reboot must not be counted
+	# as a failed boot and sent to recovery.
+	if ! systemctl is-active --quiet sddm.service 2>/dev/null &&
+		! systemctl is-active --quiet display-manager.service 2>/dev/null; then
+		return 1
+	fi
+	command -v loginctl >/dev/null 2>&1 || return 1
+	for sid in $(loginctl list-sessions --no-legend --no-pager 2>/dev/null |
+		awk '{ print $1 }'); do
+		class=$(loginctl show-session "$sid" -p Class --value 2>/dev/null || true)
+		state=$(loginctl show-session "$sid" -p State --value 2>/dev/null || true)
+		[ "$class" = greeter ] && [ "$state" = active ] && return 0
+	done
+	return 1
+}
+
 cmd_wait_good() {
 	if is_live || is_recovery || is_safe_mode; then
 		exit 0
@@ -545,7 +599,7 @@ cmd_wait_good() {
 	@snapshots/*/snapshot) exit 0 ;;
 	esac
 	while :; do
-		if has_live_session; then
+		if has_live_session || has_login_screen; then
 			cmd_mark_good
 			exit 0
 		fi
@@ -574,6 +628,7 @@ cmd_mark_good() {
 		S_ARMED=0
 		S_BOOT_ID=$cur_boot_id
 		clear_next_entry
+		clear_early_count
 		save_state || log "cannot write $STATE"
 		log "snapshot $ROOT_SNAP boot marked good"
 		exit 0
@@ -600,6 +655,7 @@ cmd_mark_good() {
 		grubenv_unset_next || true
 	fi
 	S_ARMED=0
+	clear_early_count
 	save_state || log "cannot write $STATE"
 	log "boot marked good: last_good_snapshot=${S_LAST_GOOD:-none}"
 }
@@ -644,10 +700,17 @@ cmd_status() {
 	printf 'good_snapshots=%s\n' "${S_GOOD:-none}"
 	printf 'bad_snapshots=%s\n' "${S_BAD:-none}"
 	printf 'armed_fallback=%s\n' "$S_ARMED"
+	printf 'early_crash_count=%s\n' "$(early_crash_count)"
 	printf 'next_entry=%s\n' "$(grubenv_get_next || true)"
 	printf 'newest_good_snapshot=%s\n' "$(newest_good_snapshot || echo none)"
 	printf 'fallback_entry=%s\n' "$(choose_fallback 2>/dev/null || echo none)"
 	printf 'state_file=%s\n' "$STATE"
+	if [ -r "$ISO_JOURNAL" ]; then
+		printf 'iso_update_pending=yes\n'
+		printf 'iso_update_snapshot=%s\n' "$(sed -n 's/.*"snapshot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ISO_JOURNAL" | head -1)"
+	else
+		printf 'iso_update_pending=no\n'
+	fi
 }
 
 case ${1:-} in

@@ -1,0 +1,77 @@
+#!/bin/sh
+# Runs in the dracut initramfs just before switch-root.
+#
+# Every boot increments one small counter on the installed @log subvolume.
+# Celestial boot guard clears it in mark-good after a boot reaches the login
+# screen or desktop. A boot that crashes before userspace keeps the count, so
+# the crash screen, recovery and boot guard can see it.
+#
+# This helper never blocks the boot: any error ends with exit 0. It uses only
+# shell built-ins and the few tools the dracut module installs explicitly.
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+mnt=/run/celestial-early-crash
+# @log is mounted at /var/log on the installed system, so the root of the
+# @log subvolume is the /var/log directory itself.
+count_file=$mnt/celestial-bootguard/early-crash-count
+boot_file=$mnt/celestial-bootguard/early-crash-boot-id
+
+# The root file system is mounted at /sysroot when this unit runs. Read the
+# device from mountinfo; fall back to root= on the kernel command line.
+src=
+while read -r mi_id mi_parent mi_dev mi_root mi_mnt mi_rest; do
+	[ "$mi_mnt" = "/sysroot" ] || continue
+	set -- $mi_rest
+	while [ "$#" -gt 0 ] && [ "$1" != "-" ]; do
+		shift
+	done
+	[ "$#" -ge 3 ] || continue
+	# after "-": fstype source super-options
+	src=$3
+	break
+done </proc/self/mountinfo 2>/dev/null
+
+if [ -z "$src" ]; then
+	rootarg=
+	for arg in $(cat /proc/cmdline 2>/dev/null); do
+		case $arg in
+		root=*) rootarg=${arg#root=} ;;
+		esac
+	done
+	case $rootarg in
+	UUID=*) src=/dev/disk/by-uuid/${rootarg#UUID=} ;;
+	PARTUUID=*) src=/dev/disk/by-partuuid/${rootarg#PARTUUID=} ;;
+	LABEL=*) src=/dev/disk/by-label/${rootarg#LABEL=} ;;
+	/dev/*) src=$rootarg ;;
+	*) src= ;;
+	esac
+fi
+[ -n "$src" ] && [ -b "$src" ] || exit 0
+
+mkdir -p "$mnt" 2>/dev/null || exit 0
+if ! mount -o subvol=@log,rw "$src" "$mnt" 2>/dev/null; then
+	rmdir "$mnt" 2>/dev/null || true
+	exit 0
+fi
+mkdir -p "$mnt/celestial-bootguard" 2>/dev/null || true
+
+n=0
+if [ -r "$count_file" ]; then
+	raw=$(cat "$count_file" 2>/dev/null || true)
+	case $raw in
+	'' | *[!0-9]*) n=0 ;;
+	*) n=$raw ;;
+	esac
+fi
+n=$((n + 1))
+if printf '%s\n' "$n" >"$count_file" 2>/dev/null; then
+	cat /proc/sys/kernel/random/boot_id >"$boot_file" 2>/dev/null || true
+	sync
+fi
+
+umount "$mnt" 2>/dev/null || true
+rmdir "$mnt" 2>/dev/null || true
+exit 0

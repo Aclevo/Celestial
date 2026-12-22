@@ -120,6 +120,12 @@ def child_proc(argv, timeout=120):
         return 'i: %s failed: %s' % (argv[0], exc)
 
 
+def locked_child(argv, timeout=120):
+    """Run a helper that uses the shared mounts under the task lock."""
+    return child_proc(['/usr/bin/flock', '-w', '300', LOCK] + argv,
+                      timeout=timeout)
+
+
 class Recovery:
     def __init__(self):
         os.makedirs('/run/celestial-recovery', exist_ok=True)
@@ -159,6 +165,7 @@ class Recovery:
         self.build_dialog()
         self.build_progress()
         self.build_repair()
+        self.build_repairfs()
         self.build_logs()
         self.build_crashes()
         self.build_terminal()
@@ -248,7 +255,7 @@ class Recovery:
                           'installed disk is never written without a yes.',
                           'status', 900), 82, 700)
         restart = button('Restart')
-        restart.connect('clicked', lambda *_: self.power('reboot'))
+        restart.connect('clicked', lambda *_: self.on_tile(None, 'restart'))
         put(f, restart, 1040, 680, 200, 52)
         self.stack.add_named(f, 'home')
 
@@ -407,10 +414,12 @@ class Recovery:
              'Run grub-install and update-grub on the installed disk.'),
             ('filesystem', 'Check the file system',
              'Scrub the btrfs file system, then check it read-only.'),
+            ('repairfs', 'Repair file-system metadata (advanced)',
+             'Run btrfs check --repair. Files can move to lost+found.'),
             ('initramfs', 'Rebuild the initramfs',
              'Run dracut for every installed kernel.'),
         ]
-        y = 176
+        y = 160
         for key, title, sub in items:
             btn = Gtk.Button()
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -426,12 +435,40 @@ class Recovery:
             btn.add(box)
             btn.get_style_context().add_class('tile')
             btn.connect('clicked', self.on_repair, key)
-            put(f, btn, 80, y, 1120, 120)
-            y += 150
+            put(f, btn, 80, y, 1120, 110)
+            y += 125
         back = button('Back')
         back.connect('clicked', lambda *_: self.show('trouble'))
         put(f, back, 80, 690, 160, 52)
         self.stack.add_named(f, 'repair')
+
+    def build_repairfs(self):
+        f = page()
+        put(f, text_label('Repair file-system metadata', 'page-title'), 80, 36)
+        self.repairfs_target = text_label('', 'sub', 1120)
+        put(f, self.repairfs_target, 80, 86)
+        warning = (
+            'Strong warning: this runs btrfs check --repair on the installed '
+            'file system.\n\n'
+            'Files can move to /lost+found and file names can be lost. '
+            'A damaged file can be removed. This is the accepted last step '
+            'when read-only checks find errors or @ cannot be read.\n\n'
+            'Use Restore to a snapshot first when a good snapshot exists. '
+            'Do not power off the computer while the repair runs.\n\n'
+            'Type REPAIR to enable the button.')
+        put(f, text_label(warning, 'warn', 1120), 80, 140)
+        self.repairfs_entry = Gtk.Entry()
+        self.repairfs_entry.set_width_chars(24)
+        self.repairfs_entry.connect('changed', self.on_repairfs_changed)
+        put(f, self.repairfs_entry, 80, 500, 360, 52)
+        self.repairfs_btn = button('Yes, repair file-system metadata', 'yes')
+        self.repairfs_btn.set_sensitive(False)
+        self.repairfs_btn.connect('clicked', self.do_repair_filesystem)
+        put(f, self.repairfs_btn, 720, 690, 480, 52)
+        back = button('Back')
+        back.connect('clicked', lambda *_: self.show('repair'))
+        put(f, back, 80, 690, 160, 52)
+        self.stack.add_named(f, 'repairfs')
 
     def build_logs(self):
         f = page()
@@ -587,7 +624,7 @@ class Recovery:
                 continue
             key, value = line.split('=', 1)
             if key in ('TARGET', 'UUID', 'DISK', 'KERNEL', 'SNAPSHOTS',
-                       'AVAIL'):
+                       'EARLY_CRASHES', 'AVAIL'):
                 cur[key] = value
         self.candidates = cands
         if len(cands) == 1:
@@ -596,6 +633,8 @@ class Recovery:
                     '%s snapshots  ·  %s free' %
                     (t['TARGET'], t['DISK'], t['KERNEL'], t['SNAPSHOTS'],
                      t['AVAIL']))
+            if int(t.get('EARLY_CRASHES', '0') or 0) > 0:
+                line += '  ·  early crashes: %s' % t['EARLY_CRASHES']
             self.target = t
         elif not cands:
             line = ('No installed Celestial system found. Disk tasks are off; '
@@ -647,13 +686,18 @@ class Recovery:
     def on_key(self, _widget, event):
         name = self.stack.get_visible_child_name()
         key = Gdk.keyval_name(event.keyval) or ''
+        if self.busy:
+            # A task (or the installer) is using the disk. Escape must not
+            # hide the progress page or start another action while it runs.
+            return True
         top = ['continue', 'device', 'trouble', 'off']
         trouble = ['restore', 'repair', 'terminal', 'rootshell', 'logs',
                    'reinstall', 'memtest', 'smart', 'health']
-        if name == 'home' and key in '1234':
+        if name == 'home' and key in ('1', '2', '3', '4'):
             self.on_tile(None, top[int(key) - 1])
             return True
-        if name == 'trouble' and key in '123456789':
+        if name == 'trouble' and key in ('1', '2', '3', '4', '5', '6', '7',
+                                         '8', '9'):
             self.on_tile(None, trouble[int(key) - 1])
             return True
         if name == 'trouble' and key.lower() == 'u':
@@ -669,7 +713,7 @@ class Recovery:
             if name in ('device', 'trouble'):
                 self.show('home')
                 return True
-            if name in ('snapshots', 'repair', 'logs', 'crashes',
+            if name in ('snapshots', 'repair', 'repairfs', 'logs', 'crashes',
                         'terminal', 'health'):
                 self.show('trouble')
                 return True
@@ -689,6 +733,8 @@ class Recovery:
             self.open_trouble()
         elif key == 'off':
             self.power('poweroff')
+        elif key == 'restart':
+            self.power('reboot')
         elif key == 'restore':
             self.open_restore()
         elif key == 'repair':
@@ -791,7 +837,7 @@ class Recovery:
                          'Yes, restart now', self.reboot_to_firmware)
 
     def reboot_to_firmware(self):
-        child_proc([TARGET_HELPER, 'umount'], timeout=60)
+        locked_child([TARGET_HELPER, 'umount'], timeout=60)
         argv = ['/usr/bin/systemctl', '--no-block', 'reboot']
         if os.path.isdir('/sys/firmware/efi'):
             argv.append('--firmware-setup')
@@ -1036,13 +1082,17 @@ class Recovery:
         self.snap_target.set_text(
             'Target: %s on %s  ·  kernel %s  ·  %s snapshots  ·  %s free' %
             (t['TARGET'], t['DISK'], t['KERNEL'], t['SNAPSHOTS'], t['AVAIL']))
+        if int(t.get('EARLY_CRASHES', '0') or 0) > 0:
+            self.snap_target.set_text(
+                self.snap_target.get_text() +
+                '  ·  early crashes: %s' % t['EARLY_CRASHES'])
         self.snap_note.set_text('Reading the snapshot list (read-only)...')
         self.show('snapshots')
         threading.Thread(target=self.load_snapshots, daemon=True).start()
 
     def load_snapshots(self):
-        out = child_proc([TARGET_HELPER, 'snapshots', self.target['TARGET']],
-                         timeout=300)
+        out = locked_child([TARGET_HELPER, 'snapshots', self.target['TARGET']],
+                           timeout=300)
         GLib.idle_add(self.snapshots_loaded, out)
 
     def snapshots_loaded(self, text):
@@ -1066,12 +1116,12 @@ class Recovery:
             self.snap_note.set_text('No snapshot found on that file system.')
             return False
         self.snap_note.set_text('%d snapshots. The newest is selected. A '
-                                'snapshot needs /etc and a kernel to be '
-                                'restorable.' % len(snaps))
+                                'snapshot needs /etc and a kernel with its initrd '
+                                'to be restorable.' % len(snaps))
         # Newest first, the way the boot menu lists them last.
         for snap in sorted(snaps, key=lambda s: int(s['NUM']), reverse=True):
             ok = snap.get('RESTORABLE') == 'yes'
-            note = '' if ok else '   ·   cannot restore (no /etc or kernel)'
+            note = '' if ok else '   ·   cannot restore (no /etc or bootable kernel)'
             row = Gtk.ListBoxRow()
             lab = Gtk.Label()
             lab.set_xalign(0)
@@ -1133,6 +1183,10 @@ class Recovery:
         self.rep_target.set_text(
             'Target: %s on %s  ·  kernel %s  ·  %s snapshots' %
             (t['TARGET'], t['DISK'], t['KERNEL'], t['SNAPSHOTS']))
+        if int(t.get('EARLY_CRASHES', '0') or 0) > 0:
+            self.rep_target.set_text(
+                self.rep_target.get_text() +
+                '  ·  early crashes: %s' % t['EARLY_CRASHES'])
         self.show('repair')
 
     def on_repair(self, _btn, key):
@@ -1162,6 +1216,13 @@ class Recovery:
             self.show_dialog('Check the file system?', body,
                              'Yes, check the file system',
                              lambda: self.run_repair('filesystem'))
+        elif key == 'repairfs':
+            self.repairfs_target.set_text(
+                'Target: %s on %s  ·  kernel %s' %
+                (t, disk, self.target['KERNEL']))
+            self.repairfs_entry.set_text('')
+            self.repairfs_btn.set_sensitive(False)
+            self.show('repairfs')
         else:
             body = ('Target: %s on %s.\n\n'
                     'This rebuilds the initramfs for every installed kernel '
@@ -1171,9 +1232,25 @@ class Recovery:
                              'Yes, rebuild the initramfs',
                              lambda: self.run_repair('initramfs'))
 
+    def on_repairfs_changed(self, entry):
+        self.repairfs_btn.set_sensitive(entry.get_text() == 'REPAIR')
+
+    def do_repair_filesystem(self, *_):
+        if self.busy or not self.target:
+            return
+        if self.repairfs_entry.get_text() != 'REPAIR':
+            return
+        self.run_task('Repairing file-system metadata',
+                      [REPAIR_HELPER, 'repair-filesystem',
+                       self.target['TARGET']],
+                      'btrfs check --repair finished, and the kernel can read '
+                      '@. Read the text above, then reboot.',
+                      reboot=False, back_page='repair')
+
     def run_repair(self, key):
         titles = {'bootloader': 'Repairing the boot loader',
                   'filesystem': 'Checking the file system',
+                  'repairfs': 'Repairing file-system metadata',
                   'initramfs': 'Rebuilding the initramfs'}
         self.run_task(titles[key],
                       [REPAIR_HELPER, key, self.target['TARGET']],
@@ -1282,6 +1359,8 @@ class Recovery:
         return False
 
     def progress_clicked(self, *_):
+        if self.busy:
+            return
         if self.reboot_after:
             self.power('reboot')
         else:
@@ -1391,7 +1470,7 @@ class Recovery:
         if len(self.candidates) == 1:
             dev = self.candidates[0]['TARGET']
         if dev:
-            out = child_proc([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
+            out = locked_child([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
             top = None
             for line in out.splitlines():
                 if line.startswith('TOP='):
@@ -1424,7 +1503,7 @@ class Recovery:
                                  'It keeps one after its first boot.'))
             else:
                 rows.append(('Installed system', out))
-            child_proc([TARGET_HELPER, 'umount'], timeout=120)
+            locked_child([TARGET_HELPER, 'umount'], timeout=120)
         GLib.idle_add(self.logs_loaded, rows)
 
     def logs_loaded(self, rows):
@@ -1483,7 +1562,7 @@ class Recovery:
                     '/var/log/celestial-crash/ are not available.')
             GLib.idle_add(self.crashes_loaded, rows, note)
             return
-        out = child_proc([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
+        out = locked_child([TARGET_HELPER, 'top', dev, 'ro'], timeout=180)
         top = None
         for line in out.splitlines():
             if line.startswith('TOP='):
@@ -1551,7 +1630,7 @@ class Recovery:
                         '/var/log/celestial-crash/. Read from a read-only '
                         'mount.' % (len(reports),
                                     'a meta file' if meta else 'no meta file'))
-        child_proc([TARGET_HELPER, 'umount'], timeout=120)
+        locked_child([TARGET_HELPER, 'umount'], timeout=120)
         GLib.idle_add(self.crashes_loaded, rows, note)
 
     def crashes_loaded(self, rows, note):
@@ -1593,6 +1672,7 @@ class Recovery:
             os.unlink(INSTALL_COMPLETE)
         except OSError:
             pass
+        self.busy = True
         self.show('progress')
         self.prog_title.set_text('The installer is running')
         self.prog_status.set_text('Finish or cancel the installer. This screen '
@@ -1610,6 +1690,7 @@ class Recovery:
         GLib.idle_add(self.installer_done, rc)
 
     def installer_done(self, rc):
+        self.busy = False
         self.append('i: the installer exited with status %s' % rc)
         if rc == 0 and os.path.exists(INSTALL_COMPLETE):
             # Calamares exits 0 on cancel too, so the marker is the proof
@@ -1642,7 +1723,9 @@ class Recovery:
 
     # ---- power and exit ---------------------------------------------------
     def power(self, what):
-        child_proc([TARGET_HELPER, 'umount'], timeout=60)
+        if self.busy:
+            return
+        locked_child([TARGET_HELPER, 'umount'], timeout=60)
         # A normal reboot uses the Restart options root helper when it is
         # installed (this screen already runs as root); poweroff has no
         # helper action and stays on systemctl.
@@ -1657,7 +1740,10 @@ class Recovery:
             pass
 
     def on_close(self, *_):
-        child_proc([TARGET_HELPER, 'umount'], timeout=60)
+        if self.busy:
+            # Keep the window open until the running task finishes.
+            return True
+        locked_child([TARGET_HELPER, 'umount'], timeout=60)
         return False
 
     def run(self):

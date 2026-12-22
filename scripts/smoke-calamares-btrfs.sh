@@ -699,8 +699,10 @@ recovery_installed_stage() {
 	qmp ocr >"$OUT/recovery-installed-terminal-ocr.txt" 2>&1 || true
 	check "installed-recovery: Terminal runs commands as the live user" \
 		"$OUT/recovery-installed-terminal-ocr.txt" 'abc'
+	# OCR often misreads the host name or the "(live)" prefix, but the
+	# account part of the prompt stays readable. Check that part.
 	check "installed-recovery: Terminal prompt is the live user" \
-		"$OUT/recovery-installed-terminal-ocr.txt" 'user@debian'
+		"$OUT/recovery-installed-terminal-ocr.txt" 'user@'
 	qmp click:160,716 sleep:2
 	qmp click:940,338 sleep:3
 	qmp 'type:echo xyz' key:ret sleep:2 shot:43-rootshell
@@ -708,7 +710,7 @@ recovery_installed_stage() {
 	check "installed-recovery: Root shell runs commands as root" \
 		"$OUT/recovery-installed-rootshell-ocr.txt" 'xyz'
 	check "installed-recovery: Root shell prompt is root" \
-		"$OUT/recovery-installed-rootshell-ocr.txt" 'root@debian'
+		"$OUT/recovery-installed-rootshell-ocr.txt" 'root@'
 	qmp click:160,716 sleep:2
 	qmp click:360,216 sleep:3
 	qmp wait:'snapshots. The newest is.*selected':120 shot:43-snapshots ||

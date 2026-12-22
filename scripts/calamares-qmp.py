@@ -41,7 +41,10 @@ class QMP:
     def __init__(self, path):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(30)
-        self.sock.connect(path)
+        try:
+            self.sock.connect(path)
+        except OSError as exc:
+            raise SystemExit(f'qmp: cannot connect to {path}: {exc}')
         self.f = self.sock.makefile('rwb')
         self._line()  # greeting
         self.cmd('qmp_capabilities')

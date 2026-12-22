@@ -19,6 +19,11 @@ die() { echo "celestial-initramfs: $*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 command -v dracut >/dev/null 2>&1 || die "dracut is not installed"
+# dracut rejects a TMPDIR that does not exist, such as /tmp/user/0 left by a
+# user session. Fall back to /tmp.
+if [ -n "${TMPDIR:-}" ] && [ ! -d "$TMPDIR" ]; then
+	export TMPDIR=/tmp
+fi
 [ -f /etc/dracut.conf.d/99-celestial.conf ] ||
 	die "/etc/dracut.conf.d/99-celestial.conf is missing"
 

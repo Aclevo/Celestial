@@ -415,5 +415,35 @@ try:
 except BaseException as exc:
     check(isinstance(exc, SystemExit), "directory conflict gives a clean error")
 print("ok: interrupted apply recovery and bad component trees handled")
+# A crash after the new state was written leaves the journal and backups.
+# The next apply must restore the old file and the old state first.
+journal_backup = os.path.join(tmp, "crash-stage", ".backup")
+os.makedirs(journal_backup)
+with open(os.path.join(journal_backup, "0"), "w") as fh:
+    fh.write("old2\n")
+with open(os.path.join(journal_backup, "state.old"), "w") as fh:
+    json.dump({"name": "demo", "version": "2", "files": built["files"]}, fh)
+with open(os.path.join(bin_dir, "celestial-demo"), "w") as fh:
+    fh.write("half-new\n")
+state_file = os.path.join(root, "var/lib/celestial/components/demo.json")
+with open(state_file, "w") as fh:
+    json.dump({"name": "demo", "version": "99", "files": built["files"]}, fh)
+journal = {
+    "name": "demo", "version": "99", "snapshot": "42",
+    "state_file": "demo.json", "state_existed": True,
+    "backup_dir": journal_backup,
+    "changes": [{"path": "usr/local/bin/celestial-demo", "action": "write",
+                 "index": 0, "existed": True}],
+}
+with open(os.path.join(root, "var/lib/celestial/components/demo.journal.json"), "w") as fh:
+    json.dump(journal, fh)
+mod.recover_pending(root)
+check(open(os.path.join(bin_dir, "celestial-demo")).read() == "old2\n",
+      "pending journal restores the old file")
+check(json.load(open(state_file))["version"] == "2",
+      "pending journal restores the old state")
+check(not os.path.exists(os.path.join(root, "var/lib/celestial/components/demo.journal.json")),
+      "pending journal is removed after recovery")
+print("ok: interrupted update journal recovery restores files and state")
 PY
 echo "test-component-update: all checks passed"

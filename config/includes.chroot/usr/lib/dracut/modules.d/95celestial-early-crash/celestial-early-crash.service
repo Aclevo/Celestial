@@ -1,0 +1,15 @@
+[Unit]
+Description=Celestial early boot crash counter
+DefaultDependencies=no
+Documentation=file:///usr/local/sbin/celestial-bootguard
+After=sysroot.mount initrd-root-fs.target
+Before=dracut-pre-pivot.service initrd-switch-root.service
+Wants=initrd-root-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/celestial-early-crash
+RemainAfterExit=yes
+
+[Install]
+WantedBy=initrd-switch-root.target

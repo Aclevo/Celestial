@@ -284,7 +284,7 @@ check_space() {
 		return
 	fi
 	out=$(timeout 15 df -Pl -x tmpfs -x devtmpfs -x squashfs \
-		-x overlay -x efivarfs 2>/dev/null || true)
+		-x overlay -x efivarfs -x iso9660 -x udf 2>/dev/null || true)
 	[ -n "$out" ] || out=$(timeout 15 df -Pl 2>/dev/null || true)
 	data=$(printf '%s\n' "$out" | awk 'NR > 1 && NF >= 6')
 	if [ -z "$data" ]; then
@@ -293,6 +293,10 @@ check_space() {
 	fi
 	rows=$(printf '%s\n' "$out" | awk '
 		NR > 1 && NF >= 6 {
+			# The live medium is read-only and is not a system disk that
+			# can fill up. ISO images also report odd free-space numbers.
+			if ($6 == "/run/live/medium" || $6 ~ /^\/run\/live\//)
+				next
 			pct = $5
 			gsub(/%/, "", pct)
 			if (pct ~ /^[0-9]+$/ && pct + 0 >= 90 && !seen[$1]++) {
