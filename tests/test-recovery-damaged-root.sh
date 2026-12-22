@@ -133,7 +133,7 @@ REPAIR=$TREE/usr/local/sbin/celestial-recovery-repair
 UI=$TREE/usr/local/bin/celestial-recovery
 sh -n "$REPAIR" && ok "repair helper parses" || bad "repair helper has a syntax error"
 for needle in 'repair-filesystem' 'btrfs check --repair' 'lost+found' \
-	'kernel still cannot read @'; do
+	'kernel still cannot read @' 'reported errors (rc=$repair_rc), but the kernel can read @'; do
 	grep -Fq -- "$needle" "$REPAIR" &&
 		ok "repair helper has: $needle" || bad "repair helper is missing: $needle"
 done

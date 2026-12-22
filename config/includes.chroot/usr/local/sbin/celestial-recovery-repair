@@ -143,8 +143,23 @@ cmd_repair_filesystem() {
 	say "target: installed system on $dev"
 	say "warning: btrfs check --repair can move files into lost+found"
 	say "running btrfs check --repair $dev (may take minutes; do not power off)"
-	if ! run btrfs check --repair "$dev"; then
-		die "btrfs check --repair failed; @ may still be unreadable"
+	repair_rc=0
+	run btrfs check --repair "$dev" || repair_rc=$?
+	if [ "$repair_rc" -ne 0 ]; then
+		# A nonzero exit can mean the tree was fixed but errors remain (for
+		# example unreadable checksum ranges). Check the kernel before saying
+		# @ is still unreadable.
+		say "btrfs check --repair reported errors (rc=$repair_rc); checking whether the kernel can read @"
+		out=$("$TARGET" top "$dev" ro) ||
+			die "btrfs check --repair failed and the disk cannot be mounted; @ may still be unreadable"
+		TOP=$(printf '%s\n' "$out" | sed -n 's/^TOP=//p' | head -1)
+		if [ -z "$TOP" ] || ! ls -1 "$TOP/@/etc" >/dev/null 2>&1 ||
+			! ls -1 "$TOP/@/boot" >/dev/null 2>&1; then
+			"$TARGET" umount >/dev/null 2>&1 || true
+			die "btrfs check --repair failed; @ may still be unreadable"
+		fi
+		"$TARGET" umount >/dev/null 2>&1 || true
+		die "btrfs check --repair reported errors (rc=$repair_rc), but the kernel can read @; check /lost+found and restore a snapshot if needed"
 	fi
 	# btrfs check can exit 0 while the kernel still returns EIO for @ when it
 	# could not fix a damaged tree block. Check readability through the kernel
