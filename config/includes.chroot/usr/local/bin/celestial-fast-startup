@@ -688,6 +688,17 @@ fast_shutdown() {
 		return "$REFUSED"
 	fi
 
+	if [ -e /run/celestial-rollback.lock ]; then
+		warn "fast startup refused: a snapshot rollback changed the root; reboot before hibernating"
+		if [ "$dry" = 1 ]; then
+			say "would do a normal poweroff"
+			return "$REFUSED"
+		fi
+		say "doing a normal poweroff instead"
+		systemctl poweroff
+		return "$REFUSED"
+	fi
+
 	if lockdown_blocks; then
 		warn "kernel lockdown is active ($(cat /sys/kernel/security/lockdown 2>/dev/null)); the kernel refuses to resume an unsigned image"
 		if [ "$dry" = 1 ]; then
@@ -967,6 +978,10 @@ verify_resume() {
 # hibernate" fails cleanly instead of writing an image the next boot cannot find.
 guard_hibernate() {
 	is_live && return 0
+	if [ -e /run/celestial-rollback.lock ]; then
+		warn "hibernation refused: a snapshot rollback changed the root; reboot before hibernating"
+		return 1
+	fi
 	if ! resume_current; then
 		warn "hibernation refused: resume configuration is stale; run 'celestial-fast-startup setup'"
 		return 1
@@ -1153,6 +1168,10 @@ check() {
 			bad "swap file $SWAPFILE holds a stale hibernation image; the next boot discards it"
 			;;
 		esac
+	fi
+
+	if [ -e /run/celestial-rollback.lock ]; then
+		bad "a snapshot rollback changed the root; reboot before hibernating"
 	fi
 
 	noresume_boot=0

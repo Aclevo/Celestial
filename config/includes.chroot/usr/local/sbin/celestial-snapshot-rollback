@@ -100,6 +100,11 @@ btrfs property get -t s "$TOP/@snapshots/$N/snapshot" ro 2>/dev/null |
 	exit 1
 }
 
+# A hibernation image written while or after this rollback belongs to the old
+# root. Leave a lock in the running system's /run (cleared by the reboot the
+# rollback already requires); fast startup refuses to hibernate while it exists.
+: >/run/celestial-rollback.lock 2>/dev/null || true
+
 STAMP=$(date +%Y%m%d-%H%M%S)
 
 # A hibernation image in the installed swap file belongs to the old root. If it
