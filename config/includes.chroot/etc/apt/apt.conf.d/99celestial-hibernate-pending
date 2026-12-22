@@ -1,0 +1,6 @@
+// Celestial: mark root changes while a hibernation image is waiting.
+// If an image is pending, this requests the one-shot noresume cold boot so the
+// next boot discards it instead of resuming over changed files. It never
+// blocks apt or dpkg.
+DPkg::Pre-Invoke { "/usr/local/sbin/celestial-hibernate-pending >/dev/null 2>&1 || true"; };
+APT::Update::Pre-Invoke { "/usr/local/sbin/celestial-hibernate-pending >/dev/null 2>&1 || true"; };

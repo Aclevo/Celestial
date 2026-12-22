@@ -14,6 +14,9 @@ ConditionPathExists=/etc/sddm.conf
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# /etc is read-only when booting a snapshot entry.
+ExecCondition=/bin/sh -c '! grep -q "subvol=@snapshots/" /proc/cmdline'
+
 ExecStart=/bin/sh -c 'sed -i "s/^Session=.*/Session=plasmax11/" /etc/sddm.conf'
 
 [Install]

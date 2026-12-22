@@ -6,7 +6,7 @@ ConditionKernelCommandLine=!celestial.recovery=1
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'if [ -f /boot/grub/grubenv ] && grub-editenv /boot/grub/grubenv list 2>/dev/null | grep -q "^next_entry="; then grub-editenv /boot/grub/grubenv unset next_entry; fi'
+ExecStart=/bin/sh -c 'if [ -f /boot/grub/grubenv ] && grub-editenv /boot/grub/grubenv list 2>/dev/null | grep -q "^next_entry="; then grub-editenv /boot/grub/grubenv unset next_entry || true; fi'
 
 [Install]
 WantedBy=multi-user.target

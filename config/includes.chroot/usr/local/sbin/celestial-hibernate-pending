@@ -1,0 +1,43 @@
+#!/bin/sh
+# Mark root changes while a hibernation image waits and request one cold boot.
+#
+# APT/DPKG hooks, update-grub and celestial-initramfs call this before they
+# change the root filesystem. If a hibernation image is waiting (the sleep
+# hook's marker exists, or the configured swap file still has an image
+# signature), leave the marker in place and set the one-shot GRUB cold-boot
+# entry with noresume. The boot guard discards the stale image, rebuilds the
+# swap header and clears next_entry; the following boot is normal again.
+set -u
+
+MARKER=/etc/celestial/hibernate-image.pending
+GRUBENV=/boot/grub/grubenv
+GRUBCFG=/boot/grub/grub.cfg
+CONF=/etc/celestial/fast-startup.conf
+
+pending=0
+if [ -f "$MARKER" ]; then
+	pending=1
+fi
+if [ "$pending" = 0 ] && [ -r "$CONF" ]; then
+	sf=$(sed -n 's/^SWAPFILE=//p' "$CONF" | head -1)
+	[ -n "$sf" ] || sf=/swap/swap.img
+	if [ -f "$sf" ]; then
+		sig=$(dd if="$sf" bs=4096 count=1 2>/dev/null | tail -c 10 || true)
+		case $sig in
+		S1SUSP* | S2SUSP*) pending=1 ;;
+		esac
+	fi
+fi
+[ "$pending" = 1 ] || exit 0
+
+mkdir -p /etc/celestial 2>/dev/null || exit 0
+printf 'pending hibernation image for kernel %s\n' "$(uname -r)" \
+	>"$MARKER" 2>/dev/null || true
+
+[ -f "$GRUBCFG" ] || exit 0
+grep -Eq "^[[:space:]]*menuentry.*--id([= ]+)[\"']?celestial-coldboot[\"']?([[:space:]]|$)" \
+	"$GRUBCFG" || exit 0
+command -v grub-editenv >/dev/null 2>&1 || exit 0
+[ -f "$GRUBENV" ] || grub-editenv "$GRUBENV" create >/dev/null 2>&1 || true
+grub-editenv "$GRUBENV" set next_entry=celestial-coldboot >/dev/null 2>&1 || exit 0
+exit 0

@@ -306,6 +306,34 @@ choose_fallback() {
 	grubcfg_snapshot_entry "$n"
 }
 
+# A boot with 'noresume' (safe mode and snapshot entries) never opens the
+# swap area, so a pending hibernation image keeps its S1SUSP/S2SUSP signature
+# and swapon refuses the swap file. Rebuild the swap header so Fast Startup
+# stays usable after such a boot. Only swap files are handled here; a swap
+# partition is left alone.
+discard_hibernation_image() {
+	# A pending image marker means the root changed while an image waited.
+	# It is cleared on every installed boot; the snapshot root may be read-only.
+	rm -f /etc/celestial/hibernate-image.pending 2>/dev/null || true
+	rm -f /var/log/celestial-hibernate.stamp 2>/dev/null || true
+	sf=
+	if [ -r /etc/celestial/fast-startup.conf ]; then
+		sf=$(sed -n 's/^SWAPFILE=//p' /etc/celestial/fast-startup.conf | head -1)
+	fi
+	[ -n "$sf" ] || sf=/swap/swap.img
+	[ -f "$sf" ] || return 0
+	sig=$(dd if="$sf" bs=4096 count=1 2>/dev/null | tail -c 10 || true)
+	case $sig in
+	S1SUSP* | S2SUSP*)
+		if mkswap "$sf" >/dev/null 2>&1; then
+			log "discarded a pending hibernation image in $sf"
+		else
+			log "found a pending hibernation image in $sf but mkswap failed"
+		fi
+		;;
+	esac
+}
+
 write_notice() {
 	msg=$1
 	mkdir -p /run/celestial-bootguard 2>/dev/null || true
@@ -344,6 +372,7 @@ cmd_record() {
 	if is_safe_mode; then
 		# Safe mode is a deliberate troubleshooting boot. It clears the
 		# one-shot entry and does not count as a failed boot.
+		discard_hibernation_image
 		S_ATTEMPTS=0
 		S_PENDING=0
 		S_PENDING_ROOT=
@@ -375,6 +404,7 @@ cmd_record() {
 		S_PENDING=1
 		S_PENDING_ROOT="snapshot:$ROOT_SNAP"
 		S_ARMED=0
+		discard_hibernation_image
 		S_BOOT_ID=$cur_boot_id
 		save_state || true
 		notice="Celestial booted the read-only snapshot $ROOT_SNAP. @ was NOT modified. To make this snapshot the root, run: sudo celestial-snapshot-rollback $ROOT_SNAP"
@@ -383,7 +413,11 @@ cmd_record() {
 		exit 0
 	fi
 
-	# Normal @ boot.
+	# Normal @ boot. The initrd did not resume an image (cold boot, failed
+	# resume, kernel change, or a snapshot/safe boot without image cleanup), so
+	# a leftover S1SUSP/S2SUSP signature would keep swap inactive; rebuild it.
+	discard_hibernation_image
+
 	S_ATTEMPTS=$((S_ATTEMPTS + 1))
 	if [ "$was_armed" = 1 ] && [ "$S_ATTEMPTS" -gt "$MAX_FAILED" ]; then
 		# Back on @ after a fallback entry ran without this service (for

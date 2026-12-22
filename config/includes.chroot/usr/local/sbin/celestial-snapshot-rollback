@@ -106,6 +106,59 @@ KVER=${KERNEL##*/vmlinuz-}
 	exit 1
 }
 
+# A hibernation image written while or after this rollback belongs to the old
+# root. Leave a lock in the running system's /run (cleared by the reboot the
+# rollback already requires); fast startup refuses to hibernate while it exists.
+touch /run/celestial-rollback.lock 2>/dev/null || true
+
+# A hibernation image in the installed swap file belongs to the old root. If it
+# is left there, the next normal boot resumes the pre-rollback system instead of
+# the snapshot just switched in. Map SWAPFILE from the installed fstab into the
+# mounted top level and reformat only when the swap header carries an image
+# signature (S1SUSP/S2SUSP), which keeps the offset and swap size unchanged.
+if [ -f "$TOP/@/etc/fstab" ]; then
+swapfile=${SWAPFILE:-}
+if [ -z "$swapfile" ] && [ -r "$TOP/@/etc/celestial/fast-startup.conf" ]; then
+	swapfile=$(sed -n 's/^SWAPFILE=//p' "$TOP/@/etc/celestial/fast-startup.conf" | head -n 1)
+fi
+[ -n "$swapfile" ] || swapfile=/swap/swap.img
+best=
+bestsub=
+bestmp=
+while read -r spec mp fstype opts rest; do
+	case $spec in '' | '#'* | UUID=* | LABEL=* | PARTUUID=* | PARTLABEL=* | /*) ;; *) continue ;; esac
+	case $fstype in btrfs) ;; *) continue ;; esac
+	sub=$(printf '%s' "$opts" | sed -n 's/.*subvol=\([^,]*\).*/\1/p')
+	[ -n "$sub" ] || continue
+	case $swapfile in
+	"$mp"/*) rel=${swapfile#"$mp"/} ;;
+	*) continue ;;
+	esac
+	if [ "${#mp}" -gt "${#bestmp}" ]; then
+		best=$rel
+		bestsub=$sub
+		bestmp=$mp
+	fi
+done <"$TOP/@/etc/fstab"
+if [ -n "$best" ]; then
+	topswap="$TOP/${bestsub#/}/$best"
+	if [ -f "$topswap" ]; then
+		# The hibernation signature is the last 10 bytes of the swap header's
+		# first 4096-byte page (swsusp_header.sig), where swapon keeps SWAPSPACE2.
+		sig=$(dd if="$topswap" bs=4096 count=1 2>/dev/null | tail -c 10 || true)
+		case $sig in
+		S1SUSP* | S2SUSP*)
+			echo "Discarding the hibernation image in $swapfile (the old root's saved session)"
+			mkswap "$topswap" >/dev/null 2>&1 || {
+				echo "celestial-snapshot-rollback: cannot clear $swapfile; the old hibernation image would resume instead of this snapshot" >&2
+				exit 1
+			}
+			;;
+		esac
+	fi
+fi
+fi
+
 # The old @ may be gone (removed by hand or by a failed repair). Restoring a
 # snapshot must work in that case too; a new @ is simply created.
 OLD=0

@@ -13,6 +13,12 @@
 distrib=/usr/sbin/update-grub.distrib
 lock=/run/lock/celestial-grub.lock
 
+# A running update while a hibernation image waits changes the root. Mark it
+# and select the one-shot noresume cold boot; the helper is a no-op otherwise.
+if [ -x /usr/local/sbin/celestial-hibernate-pending ]; then
+	/usr/local/sbin/celestial-hibernate-pending >/dev/null 2>&1 || true
+fi
+
 if [ -d /run/lock ] || mkdir -p /run/lock 2>/dev/null; then
 	exec /usr/bin/flock -w 300 "$lock" "$distrib" "$@"
 fi

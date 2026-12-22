@@ -1,0 +1,192 @@
+#!/bin/sh
+# Celestial initrd pre-resume root-stamp check.
+#
+# The dracut module installs this file in the initrd as
+# /usr/lib/systemd/systemd-hibernate-resume (the real binary is kept at
+# /usr/lib/celestial/systemd-hibernate-resume.real). When the resume target holds a
+# hibernation image, compare the root stamp that the sleep hook wrote before
+# hibernating with the installed root now:
+#
+#   - Btrfs generation of the root subvolumes (the root @ and the other
+#     installed subvolumes, including @swap)
+#   - the newest kernel in /boot and the kernel that saved the image
+#
+# If they differ, or the stamp is missing or unreadable, do not resume. Boot
+# cold, clear the pending marker and print a clear line. With no image in the
+# swap area there is nothing to check, and systemd's own resume tool runs as
+# before. The file lives in the initrd only and takes no user input.
+set -u
+
+STAMP_REL=@log/celestial-hibernate.stamp
+MNT=/run/celestial-resume-check
+
+discard_message() {
+	if [ -n "${1:-}" ]; then
+		printf '<6>celestial-resume: %s\n' "$1" >/dev/kmsg 2>/dev/null || true
+	fi
+	printf '%s\n' 'Root changed since hibernate; the saved image was discarded.' \
+		>/dev/console 2>/dev/null || true
+	printf '<6>celestial-resume: Root changed since hibernate; the saved image was discarded.\n' \
+		>/dev/kmsg 2>/dev/null || true
+}
+
+rdev=${1:-}
+off=${2:-}
+
+# The initrd static drop-in runs this wrapper without arguments. Get the
+# resume target from the kernel command line first, then from the initramfs
+# copy of the Celestial resume configuration, the same way the generator does.
+if [ -z "$rdev" ]; then
+	for word in $(cat /proc/cmdline 2>/dev/null); do
+		case $word in
+		resume=*) rdev=${word#resume=} ;;
+		resume_offset=*) off=${word#resume_offset=} ;;
+		esac
+	done
+fi
+if [ -z "$rdev" ] && [ -r /etc/celestial/resume.conf ]; then
+	while IFS='=' read -r key val; do
+		case $key in
+		RESUME) rdev=$val ;;
+		RESUME_OFFSET) off=$val ;;
+		esac
+	done </etc/celestial/resume.conf
+fi
+case $rdev in
+UUID=*) rdev=/dev/disk/by-uuid/${rdev#UUID=} ;;
+PARTUUID=*) rdev=/dev/disk/by-partuuid/${rdev#PARTUUID=} ;;
+LABEL=*) rdev=/dev/disk/by-label/${rdev#LABEL=} ;;
+esac
+
+resume_exec() {
+	if [ -n "$off" ]; then
+		exec /usr/lib/celestial/systemd-hibernate-resume.real "$rdev" "$off"
+	fi
+	exec /usr/lib/systemd/systemd-hibernate-resume "$rdev"
+}
+
+# No resume target: let systemd's tool report it.
+if [ -z "$rdev" ]; then
+	exec /usr/lib/celestial/systemd-hibernate-resume.real "$@"
+fi
+
+# Look at the swap header's first page. A pending hibernation image is marked
+# S1SUSP or S2SUSP in the last 10 bytes (swsusp_header.sig). A swap partition
+# has no offset; a swap file carries resume_offset= in pages.
+skip=0
+[ -n "$off" ] && skip=$off
+sig=$(dd if="$rdev" bs=4096 skip="$skip" count=1 2>/dev/null |
+	tail -c 10 2>/dev/null | tr -d '\000' || true)
+case $sig in
+S1SUSP* | S2SUSP*)
+	printf '<6>celestial-resume: hibernation image present; checking root stamp\n' \
+		>/dev/kmsg 2>/dev/null || true
+	;;
+*)
+	# Nothing to resume: keep the normal cold boot path.
+	resume_exec
+	;;
+esac
+
+# Find the installed root device from the kernel command line.
+root_arg=
+for word in $(cat /proc/cmdline 2>/dev/null); do
+	case $word in
+	root=*) root_arg=${word#root=} ;;
+	esac
+done
+case $root_arg in
+UUID=*) rootdev=/dev/disk/by-uuid/${root_arg#UUID=} ;;
+PARTUUID=*) rootdev=/dev/disk/by-partuuid/${root_arg#PARTUUID=} ;;
+LABEL=*) rootdev=/dev/disk/by-label/${root_arg#LABEL=} ;;
+/*) rootdev=$root_arg ;;
+*) rootdev= ;;
+esac
+
+ok=0
+mounted=0
+reason=
+if [ -n "$rootdev" ]; then
+	i=0
+	while [ ! -b "$rootdev" ] && [ "$i" -lt 30 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+fi
+mkdir -p "$MNT" 2>/dev/null || true
+if [ -n "$rootdev" ] && [ -b "$rootdev" ] &&
+	mount -t btrfs -o ro,subvolid=5 "$rootdev" "$MNT" 2>/dev/null; then
+	mounted=1
+fi
+
+if [ "$mounted" = 1 ] && [ -r "$MNT/$STAMP_REL" ]; then
+	ok=1
+	version=
+	saved_kernel=
+	saved_running=
+	nsub=0
+	while IFS='=' read -r key val; do
+		case $key in
+		version) version=$val ;;
+		sub)
+			sub=${val%%:*}
+			gen=${val#*:}
+			if [ -z "$sub" ] || [ -z "$gen" ] || [ "$sub" = "$val" ]; then
+				ok=0
+				reason="bad stamp sub entry: $val"
+			else
+				cur=$(btrfs subvolume show "$MNT/$sub" 2>/dev/null |
+					sed -n 's/^[[:space:]]*Generation:[[:space:]]*//p' |
+					head -n 1)
+				if [ -z "$cur" ] || [ "$cur" != "$gen" ]; then
+					ok=0
+					[ -z "$reason" ] && reason="subvolume $sub saved $gen current ${cur:-unreadable}"
+				fi
+				nsub=$((nsub + 1))
+			fi
+			;;
+		kernel) saved_kernel=$val ;;
+		running) saved_running=$val ;;
+		esac
+	done <"$MNT/$STAMP_REL"
+	[ "$version" = 1 ] || { ok=0; [ -z "$reason" ] && reason="stamp version ${version:-missing}"; }
+	[ "$nsub" -gt 0 ] || { ok=0; [ -z "$reason" ] && reason="stamp has no subvolume generations"; }
+	[ -n "$saved_kernel" ] || { ok=0; [ -z "$reason" ] && reason="stamp has no kernel"; }
+	[ -n "$saved_running" ] || { ok=0; [ -z "$reason" ] && reason="stamp has no running kernel"; }
+	if [ "$ok" = 1 ]; then
+		latest=$(ls -1 "$MNT/@/boot"/vmlinuz-* 2>/dev/null | sort -V | tail -n 1)
+		latest=${latest##*/vmlinuz-}
+		if [ -z "$latest" ] || [ "$latest" != "$saved_kernel" ]; then
+			ok=0
+			reason="kernel on root $latest saved $saved_kernel"
+		fi
+		if [ "$(uname -r)" != "$saved_running" ]; then
+			ok=0
+			[ -z "$reason" ] && reason="running kernel $(uname -r) saved $saved_running"
+		fi
+	fi
+else
+	ok=0
+	reason="stamp missing or unreadable at /$STAMP_REL"
+fi
+
+if [ "$ok" = 1 ]; then
+	printf '<6>celestial-resume: root stamp matches; resuming\n' >/dev/kmsg 2>/dev/null || true
+	umount "$MNT" 2>/dev/null || true
+	resume_exec
+fi
+
+# Stamp missing, unreadable or different: never resume a stale image.
+[ -n "$reason" ] || reason="root stamp changed"
+discard_message "$reason"
+if [ "$mounted" = 1 ]; then
+	# Clear the pending marker and the stamp right here. If the remount fails,
+	# the boot guard clears both early on the cold boot instead.
+	if mount -o remount,rw "$MNT" 2>/dev/null; then
+		rm -f "$MNT/@/etc/celestial/hibernate-image.pending" \
+			"$MNT/$STAMP_REL" 2>/dev/null || true
+		sync
+	fi
+	umount "$MNT" 2>/dev/null || true
+fi
+exit 0

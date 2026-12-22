@@ -11,6 +11,7 @@ ConditionPathExists=/var/log
 
 [Service]
 Type=oneshot
+ExecStartPre=/usr/local/sbin/celestial-component-apply --recover
 ExecStart=/usr/local/sbin/celestial-bootguard record
 RemainAfterExit=yes
 

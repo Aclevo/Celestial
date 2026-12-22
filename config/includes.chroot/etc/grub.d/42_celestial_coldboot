@@ -1,0 +1,46 @@
+#!/bin/sh
+# Add the installed system's "Celestial (cold boot)" entry.
+#
+# This boots the normal @ root with noresume, so it never resumes a pending
+# hibernation image. /usr/local/sbin/celestial-initramfs puts
+# next_entry=celestial-coldboot in the GRUB environment for one boot when it
+# rebuilds the initramfs while a hibernation image is waiting. The boot guard
+# then discards the stale image, rebuilds the swap header and clears
+# next_entry, and the following boot uses the normal entry again.
+set -eu
+
+[ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = btrfs ] || exit 0
+[ -f /etc/fstab ] || exit 0
+UUID=$(grub-probe -t fs_uuid / 2>/dev/null) || exit 0
+[ -n "$UUID" ] || exit 0
+
+kernel=$(ls -1 /boot/vmlinuz-* 2>/dev/null | sort -V | tail -1 || true)
+[ -n "$kernel" ] || exit 0
+ver=${kernel##*/vmlinuz-}
+initrd=/boot/initrd.img-$ver
+[ -f "$initrd" ] || initrd=$(ls -1 /boot/initrd.img-* 2>/dev/null | sort -V | tail -1 || true)
+[ -f "$initrd" ] || exit 0
+
+GRUB_CMDLINE_LINUX=
+GRUB_CMDLINE_LINUX_DEFAULT=
+if [ -r /etc/default/grub ]; then
+	. /etc/default/grub
+fi
+for f in /etc/default/grub.d/*.cfg; do
+	if [ -r "$f" ]; then
+		. "$f"
+	fi
+done
+extra=$(printf '%s %s' "${GRUB_CMDLINE_LINUX_DEFAULT:-}" "${GRUB_CMDLINE_LINUX:-}" |
+	sed -E 's/(^|[[:space:]])(rootflags=[^[:space:]]*|resume=[^[:space:]]*|resume_offset=[^[:space:]]*)//g; s/[[:space:]]+/ /g; s/^ //; s/ $//')
+args="root=UUID=$UUID ro ${extra:+$extra }rootflags=subvol=@ noresume"
+args=$(printf '%s' "$args" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
+
+echo "menuentry 'Celestial (cold boot)' --id celestial-coldboot --class celestial --class gnu-linux --class os {"
+echo "  insmod btrfs"
+echo "  insmod part_gpt"
+echo "  insmod part_msdos"
+echo "  search --no-floppy --fs-uuid --set=root $UUID"
+echo "  linux /@/boot/vmlinuz-$ver $args"
+echo "  initrd /@/boot/initrd.img-$ver"
+echo "}"

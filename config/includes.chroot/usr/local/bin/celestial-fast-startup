@@ -50,6 +50,14 @@ SWAP_MARGIN_MB=256
 # instead of queueing it, so asking once would leave the machine running after
 # the program lets go; 0 gives up immediately.
 INHIBIT_WAIT_S=120
+# Seconds fast-shutdown waits for a running dpkg transaction to finish.
+# Logging the user out during an install makes dpkg stop halfway and leaves
+# packages half configured, so fast startup waits instead of interrupting it.
+UPDATE_WAIT_S=300
+# Seconds fast-shutdown waits for a running component apply to finish.
+# Logging out or hibernating halfway through an apply can leave the component
+# half written, so fast startup waits for it to finish first.
+COMPONENT_WAIT_S=300
 
 # Exit codes of fast-shutdown and greeter-shutdown: 0 means the kernel was
 # hibernated (or, with --dry-run, would be); 2 means fast startup refused and a
@@ -116,6 +124,19 @@ mem_total_mb() {
 need_mb() {
 	# One RAM-size of memory plus a little headroom.
 	printf '%d' "$(($(mem_total_mb) + SWAP_MARGIN_MB))"
+}
+
+# The kernel loads the uncompressed hibernation image back into RAM. On a
+# small machine that allocation fails with -ENOMEM. Tests put the boundary
+# between 683 and 692 MiB usable RAM (866 and 874 MiB of QEMU RAM with the
+# 128 MiB crashkernel reservation). Keep a safety margin above it.
+MIN_RAM_MB=704
+ram_too_small() {
+	[ "$(mem_total_mb)" -lt "$MIN_RAM_MB" ]
+}
+ram_refusal_text() {
+	printf 'the image cannot fit in %s MiB RAM; at least %s MiB RAM is needed' \
+		"$(mem_total_mb)" "$MIN_RAM_MB"
 }
 
 pagesize() {
@@ -583,6 +604,16 @@ shutdown_inhibitors() {
 		awk '$(NF) == "block" && /shutdown/ {print}'
 }
 
+package_update_running() {
+	pgrep -x 'dpkg' \
+		>/dev/null 2>&1
+}
+
+component_update_running() {
+	pgrep -f '[c]elestial-component-apply' \
+		>/dev/null 2>&1
+}
+
 user_sessions() {
 	# Only real login accounts (uid 1000 and up). System sessions such as
 	# SDDM's greeter (user sddm) must stay alive: killing the greeter leaves
@@ -657,8 +688,30 @@ fast_shutdown() {
 		return "$REFUSED"
 	fi
 
+	if [ -e /run/celestial-rollback.lock ]; then
+		warn "fast startup refused: a snapshot rollback changed the root; reboot before hibernating"
+		if [ "$dry" = 1 ]; then
+			say "would do a normal poweroff"
+			return "$REFUSED"
+		fi
+		say "doing a normal poweroff instead"
+		systemctl poweroff
+		return "$REFUSED"
+	fi
+
 	if lockdown_blocks; then
 		warn "kernel lockdown is active ($(cat /sys/kernel/security/lockdown 2>/dev/null)); the kernel refuses to resume an unsigned image"
+		if [ "$dry" = 1 ]; then
+			say "would do a normal poweroff"
+			return "$REFUSED"
+		fi
+		say "doing a normal poweroff instead"
+		systemctl poweroff
+		return "$REFUSED"
+	fi
+
+	if ram_too_small; then
+		warn "fast startup refused: $(ram_refusal_text)"
 		if [ "$dry" = 1 ]; then
 			say "would do a normal poweroff"
 			return "$REFUSED"
@@ -709,6 +762,50 @@ fast_shutdown() {
 			systemctl poweroff || true
 		fi
 		return "$REFUSED"
+	fi
+
+	if package_update_running; then
+		if [ "$dry" = 1 ]; then
+			warn "fast startup refused: dpkg is running a package update"
+			say "would wait for the package update to finish before hibernating"
+			return 1
+		fi
+		say "dpkg is running a package update; waiting for it to finish before fast startup"
+		i=0
+		while package_update_running && [ "$i" -lt "$UPDATE_WAIT_S" ]; do
+			if [ "$i" = 0 ] || [ $((i % 15)) = 0 ]; then
+				say "waiting for dpkg to finish the package update (${i}s of ${UPDATE_WAIT_S}s)"
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+		if package_update_running; then
+			warn "fast startup refused: dpkg is still running after ${UPDATE_WAIT_S}s"
+			return 1
+		fi
+		say "dpkg finished the package update; continuing fast startup"
+	fi
+
+	if component_update_running; then
+		if [ "$dry" = 1 ]; then
+			warn "fast startup refused: a component apply is running"
+			say "would wait for the component apply to finish before hibernating"
+			return 1
+		fi
+		say "a component apply is running; waiting for it to finish before fast startup"
+		i=0
+		while component_update_running && [ "$i" -lt "$COMPONENT_WAIT_S" ]; do
+			if [ "$i" = 0 ] || [ $((i % 15)) = 0 ]; then
+				say "waiting for the component apply to finish (${i}s of ${COMPONENT_WAIT_S}s)"
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+		if component_update_running; then
+			warn "fast startup refused: the component apply is still running after ${COMPONENT_WAIT_S}s"
+			return 1
+		fi
+		say "component apply finished; continuing fast startup"
 	fi
 
 	state=$(can_hibernate)
@@ -875,6 +972,56 @@ verify_resume() {
 	return 0
 }
 
+# Refuse hibernation when the configured resume target no longer matches the
+# swap area that would take the image, or when that swap area cannot hold it.
+# Called from a systemd-hibernate.service drop-in so a plain "systemctl
+# hibernate" fails cleanly instead of writing an image the next boot cannot find.
+guard_hibernate() {
+	is_live && return 0
+	if [ -e /run/celestial-rollback.lock ]; then
+		warn "hibernation refused: a snapshot rollback changed the root; reboot before hibernating"
+		return 1
+	fi
+	if ! resume_current; then
+		warn "hibernation refused: resume configuration is stale; run 'celestial-fast-startup setup'"
+		return 1
+	fi
+	if ram_too_small; then
+		warn "hibernation refused: $(ram_refusal_text)"
+		return 1
+	fi
+	need=$(need_mb)
+	dev=$(biggest_disk_swap)
+	if [ -n "$dev" ] && [ "$dev" != "$SWAPFILE" ]; then
+		size=$(swap_size_kb "$dev")
+		if [ "${size:-0}" -lt $((need * 1024)) ]; then
+			warn "hibernation refused: swap area $dev is smaller than the ${need} MiB image"
+			return 1
+		fi
+		return 0
+	fi
+	if [ ! -f "$SWAPFILE" ]; then
+		warn "hibernation refused: swap file $SWAPFILE is missing; run 'celestial-fast-startup setup'"
+		return 1
+	fi
+	size=$(swap_size_kb "$SWAPFILE")
+	if [ -z "$size" ]; then
+		warn "hibernation refused: swap file $SWAPFILE is not active; run 'celestial-fast-startup setup'"
+		return 1
+	fi
+	if [ "$size" -lt $((need * 1024)) ]; then
+		warn "hibernation refused: swap file $SWAPFILE is smaller than the ${need} MiB image; run 'celestial-fast-startup setup'"
+		return 1
+	fi
+	sys_off=$(tr -d ' \n' </sys/power/resume_offset 2>/dev/null)
+	rec_off=$(recorded_offset)
+	if [ -n "$sys_off" ] && [ -n "$rec_off" ] && [ "$sys_off" != "$rec_off" ]; then
+		warn "hibernation refused: running kernel still uses resume_offset=$sys_off; reboot to apply offset $rec_off"
+		return 1
+	fi
+	return 0
+}
+
 # ---------------------------------------------------------------------- reports
 
 status() {
@@ -885,7 +1032,7 @@ status() {
 	else
 		printf '  %-18s %s\n' "system" "installed"
 	fi
-	printf '  %-18s %s\n' "memory" "$(mem_total_mb) MiB (swap area needs about $(need_mb) MiB)"
+	printf '  %-18s %s\n' "memory" "$(mem_total_mb) MiB (swap area needs about $(need_mb) MiB; resume needs at least ${MIN_RAM_MB} MiB RAM)"
 	printf '  %-18s %s\n' "logind" "CanHibernate=$(can_hibernate)"
 	if [ -r /sys/kernel/security/lockdown ]; then
 		if lockdown_blocks; then
@@ -948,7 +1095,7 @@ status() {
 		printf '  %-18s %s\n' "kernel cmdline" "no resume= (a reboot is needed after setup)"
 	fi
 
-	if [ "$ENABLED" = yes ] && ! is_live && [ "$(can_hibernate)" = yes ] && resume_current; then
+	if [ "$ENABLED" = yes ] && ! is_live && ! ram_too_small && [ "$(can_hibernate)" = yes ] && resume_current; then
 		printf '  %-18s %s\n' "state" "ready: 'Shut Down (Fast Startup)' hibernates"
 	else
 		printf '  %-18s %s\n' "state" "not ready: 'Shut Down (Fast Startup)' would do a real poweroff"
@@ -981,6 +1128,12 @@ check() {
 		ok "no kernel lockdown"
 	fi
 
+	if ram_too_small; then
+		bad "$(ram_refusal_text)"
+	else
+		ok "RAM $(mem_total_mb) MiB can hold the image (needs at least ${MIN_RAM_MB} MiB)"
+	fi
+
 	need=$(need_mb)
 	dev=$(biggest_disk_swap)
 	dev_kb=${dev:+$(swap_size_kb "$dev")}
@@ -1008,15 +1161,48 @@ check() {
 		bad "no resume area has been provisioned yet; run 'celestial-fast-startup setup'"
 	fi
 
-	state=$(can_hibernate)
-	if [ "$state" = yes ]; then
-		ok "logind reports CanHibernate=yes"
-	else
-		bad "logind reports CanHibernate=$state"
+	if [ -f "$SWAPFILE" ]; then
+		sig=$(dd if="$SWAPFILE" bs=4096 count=1 2>/dev/null | tail -c 10 || true)
+		case $sig in
+		S1SUSP* | S2SUSP*)
+			bad "swap file $SWAPFILE holds a stale hibernation image; the next boot discards it"
+			;;
+		esac
 	fi
 
-	[ "$rc" = 0 ] && echo "READY" || echo "NOT READY"
-	return "$rc"
+	if [ -e /run/celestial-rollback.lock ]; then
+		bad "a snapshot rollback changed the root; reboot before hibernating"
+	fi
+
+	noresume_boot=0
+	if grep -qw -- noresume /proc/cmdline 2>/dev/null; then
+		noresume_boot=1
+		ok "hibernation is off for this boot (noresume on the kernel command line)"
+	else
+		sys_off=$(tr -d ' \n' </sys/power/resume_offset 2>/dev/null)
+		rec_off=$(recorded_offset)
+		if resume_current && [ -n "$sys_off" ] && [ -n "$rec_off" ] &&
+			[ "$sys_off" != "$rec_off" ]; then
+			bad "running kernel still uses resume_offset=$sys_off; reboot to apply offset $rec_off"
+		fi
+		state=$(can_hibernate)
+		if [ "$state" = yes ]; then
+			ok "logind reports CanHibernate=yes"
+		else
+			bad "logind reports CanHibernate=$state"
+		fi
+	fi
+
+	if [ "$rc" != 0 ]; then
+		echo "NOT READY"
+		return 1
+	fi
+	if [ "$noresume_boot" = 1 ]; then
+		echo "OFF: hibernation is off for this boot; the next normal boot turns Fast Startup on"
+	else
+		echo "READY"
+	fi
+	return 0
 }
 
 set_enabled() {
@@ -1043,6 +1229,7 @@ Usage: $PROG COMMAND
   status                     read-only report of every precondition
   check                      machine-readable self-test (exit 0 when ready)
   verify-resume              check that the resume configuration is current
+  guard-hibernate            refuse hibernation when the resume setup is stale
   enable | disable           turn the feature on or off for every caller
   help                       this text
 
@@ -1068,6 +1255,7 @@ setup) setup ;;
 status) status ;;
 check) check ;;
 verify-resume) verify_resume ;;
+guard-hibernate) guard_hibernate ;;
 enable) set_enabled yes enabled ;;
 disable) set_enabled no disabled ;;
 help | -h | --help) usage ;;

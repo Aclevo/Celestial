@@ -18,28 +18,37 @@ conf=${CELESTIAL_RESUME_CONF:-/etc/celestial/resume.conf}
 # Only act in an initramfs.
 [ -f "$initrd_release" ] || exit 0
 
-# If the kernel command line carries resume=, systemd's own generator handles
-# it; do not also generate a conflicting device dependency.
+# With noresume on the command line the kernel must not resume anything.
 case " $(cat "$proc_cmdline" 2>/dev/null) " in
-*" resume="*) exit 0 ;;
 *" noresume "*) exit 0 ;;
 esac
 
-[ -r "$conf" ] || exit 0
-
+# A resume= on the command line wins, exactly as systemd's own generator
+# reads it. Otherwise use the initramfs copy of the Celestial resume
+# configuration. Either way the service runs the Celestial wrapper, which
+# checks the root stamp before it lets systemd-hibernate-resume load an image.
 RESUME=
 RESUME_OFFSET=
-while IFS= read -r line || [ -n "$line" ]; do
-	case $line in
-	'' | '#'*) continue ;;
+for word in $(cat "$proc_cmdline" 2>/dev/null); do
+	case $word in
+	resume=*) RESUME=${word#resume=} ;;
+	resume_offset=*) RESUME_OFFSET=${word#resume_offset=} ;;
 	esac
-	key=${line%%=*}
-	val=${line#*=}
-	case $key in
-	RESUME) RESUME=$val ;;
-	RESUME_OFFSET) RESUME_OFFSET=$val ;;
-	esac
-done <"$conf"
+done
+
+if [ -z "$RESUME" ] && [ -r "$conf" ]; then
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in
+		'' | '#'*) continue ;;
+		esac
+		key=${line%%=*}
+		val=${line#*=}
+		case $key in
+		RESUME) RESUME=$val ;;
+		RESUME_OFFSET) RESUME_OFFSET=$val ;;
+		esac
+	done <"$conf"
+fi
 
 [ -n "$RESUME" ] || exit 0
 
@@ -65,8 +74,9 @@ cat >"$dest/systemd-hibernate-resume.service.d/90-celestial-resume.conf" <<EOF
 [Unit]
 BindsTo=$unit
 After=$unit
-# Resume before Plymouth opens the DRM device or takes over the console.
-Before=plymouth-start.service
+# Do not add Before=plymouth-start.service here: with the standard resume=
+# generator that creates an ordering cycle through systemd-battery-check.service
+# and systemd deletes the resume job, so the machine boots cold.
 
 [Service]
 ExecStart=

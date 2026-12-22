@@ -13,6 +13,7 @@ Type=oneshot
 # caller, including Debian's postinst, is serialised. Do not add a second
 # flock here: flock is not re-entrant and the wrapper would wait 300 s on
 # itself.
+ExecCondition=/bin/sh -c '! grep -q "subvol=@snapshots/" /proc/cmdline'
 ExecStartPre=/bin/sleep 5
 ExecStart=/usr/sbin/update-grub
 Nice=10
