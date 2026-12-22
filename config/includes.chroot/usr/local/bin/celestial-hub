@@ -1179,8 +1179,8 @@ class Hub:
             'you to confirm; a Btrfs snapshot is taken automatically before '
             'the first write. It does not change /home, /boot, the kernel, '
             'firmware, the boot loader or packages. After a successful '
-            'update, run sudo update-grub and sudo update-initramfs -u -k '
-            'all, then reboot.', 'body', 100), False, False, 0)
+            'update, run sudo update-grub and sudo celestial-initramfs, '
+            'then reboot.', 'body', 100), False, False, 0)
         iso_btn = self._button('Choose ISO and update...')
         iso_btn.connect('clicked', lambda *_: self.choose_iso())
         box.pack_start(iso_btn, False, False, 0)
@@ -1366,12 +1366,12 @@ class Hub:
                 num = snap.group(1) if snap else '?'
                 self.recovery_result.set_text(
                     'Update from ISO finished. Snapshot: #%s. Run sudo '
-                    'update-grub and sudo update-initramfs -u -k all, then '
+                    'update-grub and sudo celestial-initramfs, then '
                     'reboot. Undo: restore snapshot #%s.' % (num, num))
                 self.load_snapshots()
                 return ('Update finished. Snapshot #%s is the rollback point. '
-                        'Run sudo update-grub and sudo update-initramfs '
-                        '-u -k all, then reboot.' % num, 'good')
+                        'Run sudo update-grub and sudo celestial-initramfs, '
+                        'then reboot.' % num, 'good')
             self.recovery_result.set_text(
                 'Update from ISO failed (exit %d).' % rc)
             return ('Update from ISO failed (exit %d). If files were changed, '

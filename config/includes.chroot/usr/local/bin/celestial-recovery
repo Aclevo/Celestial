@@ -401,7 +401,7 @@ class Recovery:
             ('filesystem', 'Check the file system',
              'Scrub the btrfs file system, then check it read-only.'),
             ('initramfs', 'Rebuild the initramfs',
-             'Run update-initramfs for every installed kernel.'),
+             'Run dracut for every installed kernel.'),
         ]
         y = 176
         for key, title, sub in items:

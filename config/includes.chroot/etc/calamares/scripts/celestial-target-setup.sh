@@ -153,7 +153,7 @@ if [ -n "$CONSOLE" ]; then
 # Celestial test hook: serial console on the installed system.
 case " \$GRUB_CMDLINE_LINUX_DEFAULT " in
 *" console=$CONSOLE "*) ;;
-*) GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT console=$CONSOLE" ;;
+*) GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT console=tty0 console=$CONSOLE plymouth.ignore-serial-consoles" ;;
 esac
 EOF
 	say "console: console=$CONSOLE will be in the kernel command line"
@@ -181,7 +181,37 @@ SystemMaxUse=128M
 EOF
 say "journald: persistent journal on /var/log/journal, capped at 128M"
 
-# 8. Celestial Recovery on the installed disk: the read-only @recovery
+# 8. Dracut is the installed system's initramfs generator. The live image
+#    keeps initramfs-tools for its live-boot initrd, and Debian's dracut
+#    conflicts with initramfs-tools, so dracut ships as offline .deb files in
+#    /usr/share/celestial/install-packages. Install them here; apt removes
+#    initramfs-tools and cryptsetup-initramfs, and dracut provides
+#    linux-initramfs-tool. zstd is already installed from the package list, so
+#    dracut compresses the new initrd with zstd.
+pkgdir=/usr/share/celestial/install-packages
+if ! command -v dracut >/dev/null 2>&1; then
+	ls "$pkgdir"/dracut_*.deb "$pkgdir"/dracut-core_*.deb >/dev/null 2>&1 ||
+		die "no dracut packages in $pkgdir"
+	say "installing dracut from the offline packages"
+	printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
+	chmod 0755 /usr/sbin/policy-rc.d
+	if ! DEBIAN_FRONTEND=noninteractive apt-get -y \
+		-o Dpkg::Options::=--force-confdef \
+		-o Dpkg::Options::=--force-confold \
+		--no-install-recommends install \
+		"$pkgdir"/dracut_*.deb "$pkgdir"/dracut-core_*.deb; then
+		rm -f /usr/sbin/policy-rc.d
+		die "cannot install dracut from $pkgdir"
+	fi
+	rm -f /usr/sbin/policy-rc.d
+	command -v dracut >/dev/null 2>&1 || die "dracut is still missing after install"
+	[ -f /etc/dracut.conf.d/99-celestial.conf ] ||
+		die "/etc/dracut.conf.d/99-celestial.conf is missing after the install"
+	say "dracut installed; the installed system builds its initramfs with dracut and zstd"
+fi
+rm -rf "$pkgdir"
+
+# 9. Celestial Recovery on the installed disk: the read-only @recovery
 #    subvolume copied from the live medium, its /recovery mount and the GRUB
 #    entry wiring. This runs before the bootloader job so update-grub sees it.
 /bin/sh /etc/calamares/scripts/celestial-recovery-install.sh

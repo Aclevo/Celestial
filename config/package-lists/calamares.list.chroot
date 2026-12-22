@@ -14,6 +14,16 @@ calamares
 btrfs-progs
 squashfs-tools
 
+# zstd: the installed system's initramfs is compressed with zstd, and
+# initramfs-tools also compresses its live initrd with zstd when the binary is
+# present (Debian trixie defaults to COMPRESS=zstd). Without this package
+# update-initramfs warns "No zstd in /usr/bin:/sbin:/bin, using gzip" and the
+# installer's initramfs step fails or produces the wrong image. dracut (the
+# installed system's initramfs generator) is shipped as offline .deb files
+# under /usr/share/celestial/install-packages because Debian's dracut package
+# conflicts with initramfs-tools, which the live ISO still needs.
+zstd
+
 # Snapshots and the Btrfs layout.
 snapper
 

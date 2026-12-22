@@ -239,6 +239,14 @@ if printf '%s' "$halt_loop" | grep -Fq 'plymouth update --status="@chalt"' &&
 else
 	bad "halt screen helper does not resend @chalt"
 fi
+# Plymouth leaves the active VT in K_OFF, where the kernel suppresses
+# Ctrl+Alt+Delete.  The halt helper must restore a normal keyboard mode on
+# the active console (-f is required to leave K_OFF).
+for needle in '/sys/class/tty/tty0/active' 'kbd_mode -f -u -C'; do
+	printf '%s' "$halt_loop" | grep -Fq -- "$needle" &&
+		ok "halt screen helper restores keyboard mode: $needle" ||
+		bad "halt screen helper missing keyboard mode restore: $needle"
+done
 for needle in 'ExecStart=/usr/local/sbin/celestial-plymouth-log' \
 	'ConditionPathExists=/run/plymouth/pid' 'Before=sysinit.target'; do
 	grep -Fq -- "$needle" "$UNIT" &&
@@ -307,6 +315,43 @@ else
 	ok "live append has no quiet (plain text fallback stays visible)"
 fi
 
+# ---- installed system: dracut initrd carries Pango and fontconfig ---------
+DRACUT_CONF=$REPO/config/includes.chroot/etc/dracut.conf.d/99-celestial.conf
+for needle in \
+	'/usr/lib/x86_64-linux-gnu/plymouth/label-pango.so' \
+	'libpango-1.0.so.0' 'libpangocairo-1.0.so.0' 'libpangoft2-1.0.so.0' \
+	'libcairo.so.2' 'libglib-2.0.so.0' 'libgobject-2.0.so.0' \
+	'libharfbuzz.so.0' 'libfontconfig.so.1' 'libffi.so.8' 'libexpat.so.1' \
+	'libX11.so.6' 'libxcb.so.1' 'libXrender.so.1' 'libthai.so.0' \
+	'libdatrie.so.1' 'libpixman-1.so.0' 'libfribidi.so.0' \
+	'libgraphite2.so.3' 'libatomic.so.1' 'libgio-2.0.so.0' \
+	'libgmodule-2.0.so.0' 'libXau.so.6' 'libXdmcp.so.6' 'libXext.so.6' \
+	'/etc/fonts/fonts.conf' '/etc/fonts/conf.d/60-latin.conf' \
+	'/etc/systemd/system/plymouth-start.service.d/10-celestial-wait-drm.conf'; do
+	grep -Fq -- "$needle" "$DRACUT_CONF" &&
+		ok "dracut config installs $needle" ||
+		bad "dracut config misses $needle"
+done
+
+# ---- installed system: wait for DRM before plymouth-start --------------
+WAIT_DRM=$REPO/config/includes.chroot/etc/systemd/system/plymouth-start.service.d/10-celestial-wait-drm.conf
+if [ -f "$WAIT_DRM" ]; then
+	ok "plymouth-start waits for DRM via a drop-in"
+else
+	bad "plymouth-start DRM wait drop-in is missing"
+fi
+for needle in '[Service]' 'ExecStartPre=' '/dev/dri/card0' 'sleep 0.25'; do
+	grep -Fq -- "$needle" "$WAIT_DRM" &&
+		ok "DRM wait drop-in has: $needle" ||
+		bad "DRM wait drop-in missing: $needle"
+done
+if grep -Eq '^ExecStartPre=.*/dev/dri/card0' "$WAIT_DRM" &&
+	! grep -Eq '^ExecStartPre=.*(kill|reboot|poweroff)' "$WAIT_DRM"; then
+	ok "DRM wait drop-in only waits and does not stop boot"
+else
+	bad "DRM wait drop-in stops boot or has no wait"
+fi
+
 # ---- installed system: GRUB drop-in and entries ---------------------------
 for needle in '99-celestial-splash.cfg' \
 	'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT splash"' \
@@ -314,6 +359,14 @@ for needle in '99-celestial-splash.cfg' \
 	grep -Fq -- "$needle" "$TARGET_SETUP" &&
 		ok "target setup has: $needle" ||
 		bad "target setup missing: $needle"
+done
+# Serial test hook must keep tty0 and tell Plymouth to ignore the serial
+# console, or Plymouth forces its text details view and hides the theme.
+for needle in \
+	'console=tty0 console=$CONSOLE plymouth.ignore-serial-consoles'; do
+	grep -Fq -- "$needle" "$TARGET_SETUP" &&
+		ok "target setup serial hook has: $needle" ||
+		bad "target setup serial hook missing: $needle"
 done
 sh -n "$TARGET_SETUP" && ok "target setup parses" ||
 	bad "target setup has a syntax error"

@@ -1059,9 +1059,10 @@ class RefreshSession:
         self.chroot(['/bin/sh',
                      '/etc/calamares/scripts/celestial-target-setup.sh'],
                     env={'CELESTIAL_BTRFS_DEV': self.device})
-        # Initramfs for every kernel in the new root. Use -c: -u exits 0
-        # without creating an initrd when /boot has no initrd file yet.
-        self.chroot(['update-initramfs', '-c', '-k', 'all'])
+        # Initramfs for every kernel in the new root with dracut. The new
+        # root carries /usr/local/sbin/celestial-initramfs and the dracut
+        # settings; target setup installed dracut from the offline packages.
+        self.chroot(['/usr/local/sbin/celestial-initramfs'])
 
     def mount_new_root(self):
         os.makedirs(self.root, exist_ok=True)

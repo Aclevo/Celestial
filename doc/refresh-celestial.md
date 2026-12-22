@@ -58,7 +58,7 @@ The old `@` stays in place until the new root is ready:
    `live-config`, `live-config-systemd`, `live-tools`, `calamares`), run the
    normal `celestial-target-setup.sh` (snapper, GRUB drop-ins, persistent
    journal, `@recovery` from this medium), and build the initramfs with
-   `update-initramfs -c -k all`.
+   `/usr/local/sbin/celestial-initramfs` (dracut for every installed kernel).
 8. Unmount everything, then swap names: `@` → `@.before-refresh-<time>` and
    `@.refresh-new-<time>` → `@`. Sync.
 9. Mount the new `@` at the target root again, mount the data subvolumes and

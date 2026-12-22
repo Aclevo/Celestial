@@ -8,12 +8,29 @@ set -e
 
 echo "I: running $0"
 
-for tool in mkswap swaplabel filefrag blkid findmnt getconf update-initramfs update-grub loginctl systemd-inhibit; do
+for tool in mkswap swaplabel filefrag blkid findmnt getconf update-grub loginctl systemd-inhibit; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		echo "E: $tool is missing from the image; celestial-fast-startup cannot work" >&2
 		exit 1
 	fi
 done
+
+# The installed system builds its initramfs with dracut, installed by Calamares
+# from the offline .deb packages shipped with the live image.
+for pkg in dracut dracut-core; do
+	ls /usr/share/celestial/install-packages/${pkg}_*.deb >/dev/null 2>&1 || {
+		echo "E: no $pkg package in /usr/share/celestial/install-packages; the installed system cannot build its initramfs" >&2
+		exit 1
+	}
+done
+[ -f /etc/dracut.conf.d/99-celestial.conf ] || {
+	echo "E: /etc/dracut.conf.d/99-celestial.conf is missing from the image" >&2
+	exit 1
+}
+command -v celestial-initramfs >/dev/null 2>&1 || {
+	echo "E: /usr/local/sbin/celestial-initramfs is missing from the image" >&2
+	exit 1
+}
 
 helper=/usr/local/bin/celestial-fast-startup
 [ -x "$helper" ] || {
@@ -33,8 +50,7 @@ chmod 644 /etc/celestial/fast-startup.conf \
 # A resume target is a property of the installed machine, never of the image.
 rm -f /var/lib/celestial/swap.img
 rm -f /etc/default/grub.d/99-celestial-fast-startup.cfg
-if [ -e /etc/initramfs-tools/conf.d/resume ]; then
-	rm -f /etc/initramfs-tools/conf.d/resume
-fi
+rm -f /etc/initramfs-tools/conf.d/resume
+rm -f /etc/dracut.conf.d/99-celestial-fast-startup.conf
 
 echo "I: celestial-fast-startup installed; the resume area is provisioned on the installed system at first use"
