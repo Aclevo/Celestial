@@ -209,6 +209,9 @@ grubenv_sanitize_file() {
 	if [ -L "$f" ]; then
 		rm -f "$f" || return 1
 		log "repaired GRUB environment: removed symlink $f"
+	elif [ -d "$f" ]; then
+		log "cannot repair GRUB environment $f: it is a directory"
+		return 1
 	elif [ -f "$f" ] && { [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -ne 1024 ] ||
 		! grub-editenv "$f" list >/dev/null 2>&1; }; then
 		rm -f "$f" || return 1
@@ -217,7 +220,7 @@ grubenv_sanitize_file() {
 	if [ ! -e "$f" ]; then
 		grub-editenv "$f" create >/dev/null 2>&1 || return 1
 	fi
-	[ ! -L "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -eq 1024 ] &&
+	[ -f "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -eq 1024 ] &&
 		grub-editenv "$f" list >/dev/null 2>&1
 }
 

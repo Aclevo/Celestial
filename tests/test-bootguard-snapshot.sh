@@ -106,6 +106,19 @@ set -e
 [ "$rc" -eq 124 ] && ok "wait-good still waits on a normal @ boot" ||
 	bad "wait-good on a normal @ boot returned $rc (expected timeout 124)"
 
+# A directory at the grubenv path must fail cleanly, with no shell error.
+rm -rf "$T/grubenv-dir"
+mkdir "$T/grubenv-dir"
+printf 'attempts=1\npending=0\npending_root=\nlast_good_snapshot=\ngood_snapshots=\nbad_snapshots=\narmed_fallback=0\nboot_id=old\n' >"$state"
+out=$(env CELESTIAL_BOOTGUARD_STATE="$state" CELESTIAL_GRUBENV="$T/grubenv-dir" \
+	CELESTIAL_GRUBCFG="$T/no-grub.cfg" CELESTIAL_SNAPSHOTS_DIR="$T/snaps" \
+	sh "$BOOTGUARD" record 2>&1)
+rc=$?
+[ "$rc" -eq 0 ] && ok "directory grubenv record exits 0" || bad "directory grubenv record returned $rc"
+printf '%s\n' "$out" | grep -q 'Illegal number' && bad "directory grubenv emitted a shell error: $out" ||
+	ok "directory grubenv emits no shell error"
+[ -d "$T/grubenv-dir" ] && ok "directory grubenv is left in place" || bad "directory grubenv was removed"
+
 sh -n "$BOOTGUARD" && ok "boot guard parses" || bad "boot guard syntax error"
 
 if [ "$fails" -eq 0 ]; then
